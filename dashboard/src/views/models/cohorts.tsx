@@ -22,6 +22,8 @@ import {
   serviceTierLabel,
 } from "../../format";
 import { ModelsCohortsQuadrant } from "../../visualizations/theme-quadrants";
+import { ExpandChevron } from "../../visualizations/expand-chevron";
+import { HeaderWithTip } from "../../visualizations/column-tips";
 import {
   aggregateWorkloadMix,
   ariaSortFor,
@@ -109,12 +111,14 @@ function SortHeadCell<K extends string>({
       role="columnheader"
       aria-sort={ariaSortFor(active, sort.dir)}
     >
-      <button type="button" className={cls} onClick={onClick}>
-        {label}
-        <span className="models-sort-glyph" aria-hidden="true">
-          {sortGlyph(active, sort.dir)}
-        </span>
-      </button>
+      <HeaderWithTip label={label} align={numeric ? "right" : "left"}>
+        <button type="button" className={cls} onClick={onClick}>
+          {label}
+          <span className="models-sort-glyph" aria-hidden="true">
+            {sortGlyph(active, sort.dir)}
+          </span>
+        </button>
+      </HeaderWithTip>
     </div>
   );
 }
@@ -785,14 +789,7 @@ function CohortBarRow({
             aria-label={`${expanded ? "Collapse" : "Expand"} details for ${item.harnessName} ${item.model} (${item.effortName})`}
             onClick={onToggle}
           >
-            <span
-              className={
-                expanded ? "spark-expand-icon is-open" : "spark-expand-icon"
-              }
-              aria-hidden="true"
-            >
-              ▸
-            </span>
+            <ExpandChevron open={expanded} />
           </button>
           <div className="models-entity-stack">
             <span className="models-entity-primary" title={item.model}>

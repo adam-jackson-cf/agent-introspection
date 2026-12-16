@@ -784,10 +784,10 @@ describe("Session view Lab Notebook UX", () => {
     };
     const html = renderSession(fullSafetySession, { initialTab: "safety" });
     expect(html).toContain("Safety (347)");
-    expect(html).toContain("PII / email <strong>200</strong>");
-    expect(html).toContain("Secrets <strong>1</strong>");
-    expect(html).toContain("Sensitive <strong>146</strong>");
-    expect(html).toContain("Fixture warnings <strong>3</strong>");
+    expect(html).toContain("<span>PII / email</span><strong>200</strong>");
+    expect(html).toContain("<span>Secrets</span><strong>1</strong>");
+    expect(html).toContain("<span>Sensitive access</span><strong>146</strong>");
+    expect(html).toContain("<span>Fixture warnings</span><strong>3</strong>");
     expect(html).toContain("chronological, 100 per page");
     expect(html).toContain('title="codex.tool_result"');
   });

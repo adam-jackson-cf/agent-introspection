@@ -677,25 +677,35 @@
 }
 
 .ses-expand-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 1px solid var(--color-rule);
   border-radius: var(--rounded-sm);
-  background: var(--color-surface);
+  background: var(--color-paper);
   color: var(--color-text-2);
+  line-height: 1;
   flex-shrink: 0;
   cursor: pointer;
+  transition:
+    background 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
 }
 
 .ses-expand-btn:hover,
 .ses-expand-btn:focus-visible {
+  border-color: var(--color-rule-strong);
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.ses-expand-btn[aria-expanded="true"] {
   border-color: var(--color-primary);
   background: var(--color-selection);
-  color: var(--color-text);
+  color: var(--color-primary-soft);
 }
 
 .ses-turn-num {
@@ -991,7 +1001,7 @@
 
 .ses-search {
   width: 248px;
-  height: 30px;
+  height: 32px;
   padding: 0 10px;
   border: 1px solid var(--color-rule);
   border-radius: var(--rounded-sm);

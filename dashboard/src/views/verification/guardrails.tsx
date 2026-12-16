@@ -5,6 +5,7 @@ import {
   type Harness,
   type Row,
 } from "../../contracts";
+import { columnTipFor } from "../../visualizations/column-tips";
 import {
   displayHarnessLabel,
   failedSources,
@@ -261,24 +262,6 @@ const BYPASS_COLUMNS: AuditColumn[] = [
     render: renderHarnessCell,
   },
   {
-    key: "session_id",
-    label: "Session",
-    render: (row) => (
-      <SessionLink
-        harness={row["harness"]}
-        session={row["session_id"]}
-        tab="calls"
-        from="verification"
-        outcome={
-          String(row["outcome"] ?? "").toLowerCase() === "failed"
-            ? "failed"
-            : undefined
-        }
-        showCopy
-      />
-    ),
-  },
-  {
     key: "project_bucket",
     label: "Project bucket",
     render: (row) => (
@@ -298,6 +281,24 @@ const BYPASS_COLUMNS: AuditColumn[] = [
     label: "Outcome",
     sortValue: (row) => humanLabel(row["outcome"]),
     render: (row) => humanLabel(row["outcome"]),
+  },
+  {
+    key: "session_id",
+    label: "Session",
+    render: (row) => (
+      <SessionLink
+        harness={row["harness"]}
+        session={row["session_id"]}
+        tab="calls"
+        from="verification"
+        outcome={
+          String(row["outcome"] ?? "").toLowerCase() === "failed"
+            ? "failed"
+            : undefined
+        }
+        showCopy
+      />
+    ),
   },
 ];
 
@@ -414,20 +415,6 @@ const ABANDONED_COLUMNS: AuditColumn[] = [
     render: renderHarnessCell,
   },
   {
-    key: "session_id",
-    label: "Session",
-    render: (row) => (
-      <SessionLink
-        harness={row["harness"]}
-        session={row["session_id"]}
-        tab="calls"
-        from="verification"
-        outcome="failed"
-        showCopy
-      />
-    ),
-  },
-  {
     key: "project_bucket",
     label: "Project bucket",
     render: (row) => (
@@ -449,6 +436,20 @@ const ABANDONED_COLUMNS: AuditColumn[] = [
     key: "started",
     label: "Started (UTC)",
     render: (row) => renderTimeCell(row["started"]),
+  },
+  {
+    key: "session_id",
+    label: "Session",
+    render: (row) => (
+      <SessionLink
+        harness={row["harness"]}
+        session={row["session_id"]}
+        tab="calls"
+        from="verification"
+        outcome="failed"
+        showCopy
+      />
+    ),
   },
 ];
 
@@ -636,13 +637,20 @@ function AuditTableHead({
                 }
                 onClick={() => onToggle(col)}
               >
-                {col.tip ? (
-                  <HoverTip align="right" underline tip={col.tip}>
+                {(() => {
+                  const resolved = col.tip ?? columnTipFor(col.label);
+                  return resolved ? (
+                    <HoverTip
+                      align={col.numeric ? "right" : "left"}
+                      underline
+                      tip={resolved}
+                    >
+                      <span>{col.label}</span>
+                    </HoverTip>
+                  ) : (
                     <span>{col.label}</span>
-                  </HoverTip>
-                ) : (
-                  <span>{col.label}</span>
-                )}
+                  );
+                })()}
                 <span className="spark-sort-mark" aria-hidden="true">
                   {glyph}
                 </span>

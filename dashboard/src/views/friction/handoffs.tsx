@@ -33,6 +33,8 @@ import {
   humanHarnessName,
   rankSearchMatch,
 } from "./model";
+import { ExpandChevron } from "../../visualizations/expand-chevron";
+import { HeaderWithTip } from "../../visualizations/column-tips";
 
 type HandoffDimension =
   "handoff_intent" | "prompt_specificity" | "rework_severity";
@@ -137,12 +139,14 @@ function SortHeadCell<K extends string>({
       role="columnheader"
       aria-sort={ariaSortFor(active, sort.dir)}
     >
-      <button type="button" className={btnCls} onClick={onClick}>
-        {label}
-        <span className="fric-sort-glyph" aria-hidden="true">
-          {sortGlyph(active, sort.dir)}
-        </span>
-      </button>
+      <HeaderWithTip label={label} align={numeric ? "right" : "left"}>
+        <button type="button" className={btnCls} onClick={onClick}>
+          {label}
+          <span className="fric-sort-glyph" aria-hidden="true">
+            {sortGlyph(active, sort.dir)}
+          </span>
+        </button>
+      </HeaderWithTip>
     </div>
   );
 }
@@ -907,12 +911,6 @@ function RecentFrictionTasksPanel({ frictionTasks }: { frictionTasks: Row[] }) {
           >
             <div className="fric-tasks-head" role="row">
               <SortHeadCell
-                label="Session"
-                colKey="session"
-                sort={sort}
-                onClick={() => setSort((s) => nextSort(s, "session", "asc"))}
-              />
-              <SortHeadCell
                 label="Project"
                 colKey="project"
                 sort={sort}
@@ -952,6 +950,13 @@ function RecentFrictionTasksPanel({ frictionTasks }: { frictionTasks: Row[] }) {
                 hideNarrow
                 onClick={() => setSort((s) => nextSort(s, "started", "desc"))}
               />
+              <SortHeadCell
+                label="Session"
+                colKey="session"
+                sort={sort}
+                numeric
+                onClick={() => setSort((s) => nextSort(s, "session", "asc"))}
+              />
             </div>
 
             {visible.length === 0 ? (
@@ -980,47 +985,30 @@ function RecentFrictionTasksPanel({ frictionTasks }: { frictionTasks: Row[] }) {
                             )
                           }
                         >
-                          <span
-                            className={
-                              expanded
-                                ? "spark-expand-icon is-open"
-                                : "spark-expand-icon"
-                            }
-                            aria-hidden="true"
-                          >
-                            ▸
-                          </span>
+                          <ExpandChevron open={expanded} />
                         </button>
                         <div className="fric-session-cell">
-                          <span className="fric-session-top">
-                            <SessionLink
-                              harness={item.harness}
-                              session={item.sessionId}
-                              from="friction"
-                              turn={item.turnIndex}
-                              showCopy
-                            />
+                          <span className="fric-task-bucket">
+                            {item.projectBucket ? (
+                              <ViewLink
+                                view="friction"
+                                filterPatch={{
+                                  project_bucket: item.projectBucket,
+                                }}
+                                ariaLabel={`Filter Friction to ${item.projectBucket}`}
+                              >
+                                {item.projectBucket}
+                              </ViewLink>
+                            ) : (
+                              <span className="fric-task-text">
+                                {orDash(item.projectBucket)}
+                              </span>
+                            )}
                           </span>
                           <span className="fric-label-sub">
                             {item.harnessName}
                           </span>
                         </div>
-                      </div>
-
-                      <div className="fric-task-bucket" role="cell">
-                        {item.projectBucket ? (
-                          <ViewLink
-                            view="friction"
-                            filterPatch={{ project_bucket: item.projectBucket }}
-                            ariaLabel={`Filter Friction to ${item.projectBucket}`}
-                          >
-                            {item.projectBucket}
-                          </ViewLink>
-                        ) : (
-                          <span className="fric-task-text">
-                            {orDash(item.projectBucket)}
-                          </span>
-                        )}
                       </div>
 
                       <div
@@ -1056,6 +1044,16 @@ function RecentFrictionTasksPanel({ frictionTasks }: { frictionTasks: Row[] }) {
                         role="cell"
                       >
                         {item.startedShort}
+                      </div>
+
+                      <div className="fric-num-cell" role="cell">
+                        <SessionLink
+                          harness={item.harness}
+                          session={item.sessionId}
+                          from="friction"
+                          turn={item.turnIndex}
+                          showCopy
+                        />
                       </div>
                     </div>
                     {expanded && <TaskDrawer item={item} />}

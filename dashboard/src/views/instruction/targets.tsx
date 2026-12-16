@@ -1,6 +1,8 @@
 import { useState } from "react";
 import type { Row } from "../../contracts";
 import { HoverTip, Panel, Section } from "../../components";
+import { ExpandChevron } from "../../visualizations/expand-chevron";
+import { HeaderWithTip } from "../../visualizations/column-tips";
 import {
   compareNullableNumber,
   fmtCount,
@@ -205,12 +207,14 @@ function SortHeadCell<K extends string>({
       role="columnheader"
       aria-sort={ariaSortFor(active, sort.dir)}
     >
-      <button type="button" className={cls} onClick={onClick}>
-        {label}
-        <span className="instr-sort-glyph" aria-hidden="true">
-          {sortGlyph(active, sort.dir)}
-        </span>
-      </button>
+      <HeaderWithTip label={label} align={numeric ? "right" : "left"}>
+        <button type="button" className={cls} onClick={onClick}>
+          {label}
+          <span className="instr-sort-glyph" aria-hidden="true">
+            {sortGlyph(active, sort.dir)}
+          </span>
+        </button>
+      </HeaderWithTip>
     </div>
   );
 }
@@ -559,14 +563,7 @@ function TargetBarRow({
             aria-label={`${expanded ? "Collapse" : "Expand"} details for ${item.targetName}`}
             onClick={onToggle}
           >
-            <span
-              className={
-                expanded ? "spark-expand-icon is-open" : "spark-expand-icon"
-              }
-              aria-hidden="true"
-            >
-              ▸
-            </span>
+            <ExpandChevron open={expanded} />
           </button>
           <div className="instr-target-stack">
             <HoverTip align="left" tip={item.targetName}>

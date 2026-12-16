@@ -10,6 +10,7 @@ import {
   pillarDrilldownQuery,
   Section,
   ThemeIconBadge,
+  useView,
   ViewLink,
 } from "../../components";
 import { fmtPct, fmtTokens, maybe, num } from "../../format";
@@ -17,6 +18,11 @@ import {
   ComparisonRadar,
   type RadarSpoke,
 } from "../../visualizations/ComparisonRadar";
+import {
+  RadarProjectSelect,
+  resolveRadarProjectSelection,
+  toAllProjectsMedianSpokes,
+} from "../../visualizations/radar-picker";
 import { medianOf, niceCeiling } from "../../visualizations/quadrant-math";
 import {
   QuadrantScatter,
@@ -290,7 +296,10 @@ function buildLensPoints(
   return pts;
 }
 
-function renderProjectPillarLink(spoke: RadarSpoke, bucket: string) {
+function renderProjectPillarLink(
+  spoke: RadarSpoke,
+  bucket: string | undefined,
+) {
   const pillar = PILLARS.find((item) => item.id === spoke.id);
   if (!pillar) return <span>{spoke.label}</span>;
   return (
@@ -298,7 +307,7 @@ function renderProjectPillarLink(spoke: RadarSpoke, bucket: string) {
       <ThemeIconBadge theme={pillar.view} />
       <ViewLink
         view={pillar.view}
-        filterPatch={{ project_bucket: bucket }}
+        filterPatch={bucket ? { project_bucket: bucket } : undefined}
         query={pillarDrilldownQuery(pillar.id)}
       >
         {pillar.label}
@@ -346,6 +355,8 @@ function buildPortfolioLensSpec(
       max: maxPctX,
       lowerRight: true,
       format: (v: number) => fmtPct(v),
+      readoutFormat: (v: number) =>
+        `${fmtPct(v)} ${lens === "execution" ? "tool fail" : "cache cliffs"}`,
     },
     yAxis:
       lens === "execution"
@@ -354,11 +365,13 @@ function buildPortfolioLensSpec(
             max: maxPctY,
             higherUp: false,
             format: (v: number) => fmtPct(v),
+            readoutFormat: (v: number) => `${fmtPct(v)} corrections`,
           }
         : {
             label: b.yLabel,
             higherUp: false,
             format: (v: number) => fmtTokens(v),
+            readoutFormat: (v: number) => `${fmtTokens(v)}/task`,
           },
   };
 }
@@ -415,6 +428,17 @@ function PortfolioOmittedNote({
   );
 }
 
+const portfolioRadarSpokes = (
+  anchor: ProjectProfile | undefined,
+  profiles: readonly ProjectProfile[],
+  isAllMode: boolean,
+): RadarSpoke[] =>
+  !anchor
+    ? []
+    : isAllMode
+      ? toAllProjectsMedianSpokes(buildRadarSpokes(anchor, profiles))
+      : buildRadarSpokes(anchor, profiles);
+
 export function OverviewPortfolioMapSection({
   profileRows,
   trendRows,
@@ -426,6 +450,7 @@ export function OverviewPortfolioMapSection({
   scopedBucket?: string;
   scopeLabel?: string;
 }) {
+  const { filters, viewHref, navigate } = useView();
   const [lens, setLens] = useState<CrosshairLens>("execution");
   const trendMap = new Map(
     trendRows.map((r) => [
@@ -436,14 +461,19 @@ export function OverviewPortfolioMapSection({
   const profiles = profileRows
     .map((r) => toProjectProfile(r, trendMap))
     .filter((p) => p.bucket !== "");
-  const [selectedKey, setSelectedKey] = useState<string>(scopedBucket);
+  const [selectedKey, setSelectedKey] = useState<string>(
+    () => scopedBucket || profiles[0]?.bucket || "",
+  );
   useEffect(() => {
     if (scopedBucket) setSelectedKey(scopedBucket);
   }, [scopedBucket]);
-  const selected =
-    profiles.find((p) => p.bucket === selectedKey) ??
-    profiles.find((p) => p.bucket === scopedBucket) ??
-    profiles[0];
+  const sel = resolveRadarProjectSelection({
+    items: profiles,
+    getId: (p) => p.bucket,
+    selectedId: selectedKey,
+    globalProjectFilter: scopedBucket || undefined,
+  });
+  const anchorProfile = sel.anchor;
   const points = buildLensPoints(profiles, lens);
   const maxPctX = Math.min(
     100,
@@ -460,6 +490,14 @@ export function OverviewPortfolioMapSection({
     lens,
     onSwitch: () => setLens("context"),
   });
+  const radarSpokes = portfolioRadarSpokes(
+    anchorProfile,
+    profiles,
+    sel.isAllMode,
+  );
+  const stageTitle = sel.isAllMode
+    ? "All projects median · 0–100 (pick a project to compare)"
+    : "Selected project vs portfolio median · 0–100";
 
   return (
     <>
@@ -476,10 +514,10 @@ export function OverviewPortfolioMapSection({
           infoExtra={PORTFOLIO_MAP_DATA_NOTE}
           headerAction={<PortfolioLensToggle lens={lens} onChange={setLens} />}
         >
-          {selected ? (
+          {anchorProfile ? (
             <QuadrantScatter
               points={points}
-              selectedId={selected.bucket}
+              selectedId={sel.selected?.bucket}
               onSelect={setSelectedKey}
               ariaLabel={spec.aria}
               subtitle="Where projects in the active filter land across merged themes"
@@ -496,7 +534,7 @@ export function OverviewPortfolioMapSection({
         </Panel>
       </Section>
 
-      {selected && (
+      {anchorProfile && (
         <Section zone="map" dataQ="Q1 Q2" hideContributors>
           <Panel
             title="Project vs median"
@@ -509,38 +547,30 @@ export function OverviewPortfolioMapSection({
             chartGuide={RADAR_GUIDE}
             infoExtra={PORTFOLIO_MAP_DATA_NOTE}
             headerAction={
-              <div className="pm-radar-header-pickers">
-                <label className="pm-picker-inline">
-                  <span>Inspect project</span>
-                  <select
-                    aria-label="Inspect project on radar"
-                    value={selected.bucket}
-                    onChange={(e) => setSelectedKey(e.target.value)}
-                  >
-                    {profiles.map((p) => (
-                      <option key={p.bucket} value={p.bucket}>
-                        {p.bucket}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <ViewLink
-                  view="overview"
-                  filterPatch={{ project_bucket: selected.bucket }}
-                  ariaLabel={`Filter entire dashboard to ${selected.bucket}`}
-                >
-                  Filter to {selected.bucket} →
-                </ViewLink>
-              </div>
+              <RadarProjectSelect
+                projects={profiles.map((p) => ({
+                  id: p.bucket,
+                  label: p.bucket,
+                  count: p.tasks,
+                  unit: "tasks",
+                }))}
+                selectedId={sel.selectedId}
+                globalProjectFilter={scopedBucket || undefined}
+                onSelectLocal={setSelectedKey}
+                onClearGlobalProject={() => {
+                  const next = { ...filters, project_bucket: undefined };
+                  navigate(viewHref("overview", next), next);
+                }}
+              />
             }
           >
             <ComparisonRadar
-              spokes={buildRadarSpokes(selected, profiles)}
-              subjectLabel={selected.bucket}
+              spokes={radarSpokes}
+              subjectLabel={sel.subjectLabel}
               baselineLabel={`Scope median (${scopeLabel})`}
-              stageTitle="Selected project vs portfolio median · 0–100"
+              stageTitle={stageTitle}
               renderLabel={(spoke) =>
-                renderProjectPillarLink(spoke, selected.bucket)
+                renderProjectPillarLink(spoke, sel.selected?.bucket)
               }
             />
           </Panel>

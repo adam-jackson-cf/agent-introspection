@@ -627,6 +627,7 @@ export function Session({
             onOffsetChange={safetyPage.setOffset}
             selectedTurnLabel={selectedTurnLabel}
             onClearTurn={() => selectTurn(null)}
+            onJumpCalls={() => selectTab("calls")}
           />
         )}
       </div>

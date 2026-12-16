@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Harness, Row, WindowMode } from "../../contracts";
 import { displayHarnessLabel, HoverTip, Panel } from "../../components";
+import { HeaderWithTip } from "../../visualizations/column-tips";
 import {
   compareNullableNumber,
   fmtCount,
@@ -140,12 +141,14 @@ function DriftSortCell({
       role="columnheader"
       aria-sort={ariaSortFor(active, sort.dir)}
     >
-      <button type="button" className={cls} onClick={onClick}>
-        {label}
-        <span className="models-sort-glyph" aria-hidden="true">
-          {sortGlyph(active, sort.dir)}
-        </span>
-      </button>
+      <HeaderWithTip label={label} align={numeric ? "right" : "left"}>
+        <button type="button" className={cls} onClick={onClick}>
+          {label}
+          <span className="models-sort-glyph" aria-hidden="true">
+            {sortGlyph(active, sort.dir)}
+          </span>
+        </button>
+      </HeaderWithTip>
     </div>
   );
 }

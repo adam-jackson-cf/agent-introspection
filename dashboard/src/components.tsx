@@ -1315,13 +1315,14 @@ export function SessionLink({
         className="session-link"
         href={href}
         title={`Inspect session ${id}`}
+        aria-label={`View session ${shortUuid7(id)}`}
         onClick={(event) => {
           if (!isPlainClick(event)) return;
           event.preventDefault();
           navigate(href, filters);
         }}
       >
-        {children ?? `Inspect ${shortUuid7(id)}`}
+        {children ?? "View"}
       </a>
     </span>
   );

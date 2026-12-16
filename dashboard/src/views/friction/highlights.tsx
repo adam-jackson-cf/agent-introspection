@@ -21,6 +21,11 @@ import {
   type WindowBaselineLabels,
 } from "../../format";
 import {
+  HeroDelta,
+  splitDailyRateDelta,
+  splitDailyVolumeDelta,
+} from "../../visualizations/hero-delta";
+import {
   assistantCorrectionDen,
   assistantCorrectionNum,
   COMPACT_STATE_LABELS,
@@ -240,16 +245,21 @@ function fmtTrendPair(recent: number | null, prior: number | null): string {
 function HighlightHeroValue({
   isNa,
   value,
+  delta,
 }: {
   isNa: boolean;
   value: ReactNode;
+  delta?: ReactNode;
 }) {
   return (
     <div className={isNa ? "highlight-hero muted-rate" : "highlight-hero"}>
       {isNa ? (
         <span className="highlight-hero-unit">Not applicable</span>
       ) : (
-        value
+        <>
+          {value}
+          {delta}
+        </>
       )}
     </div>
   );
@@ -343,7 +353,18 @@ function AssistantCorrectionCard({
           </span>
         </HoverTip>
       </div>
-      <HighlightHeroValue isNa={isNa} value={fmtPct(selectedRate)} />
+      <HighlightHeroValue
+        isNa={isNa}
+        value={fmtPct(selectedRate)}
+        delta={
+          <HeroDelta
+            current={trendRecent ?? selectedRate}
+            prior={prior}
+            direction="lower"
+            windowLabel={baseline.compareShort}
+          />
+        }
+      />
       <MetaRows
         rows={[
           {
@@ -541,7 +562,18 @@ function ProactiveGapCard({
           </span>
         </HoverTip>
       </div>
-      <HighlightHeroValue isNa={isNa} value={fmtPct(gapRate)} />
+      <HighlightHeroValue
+        isNa={isNa}
+        value={fmtPct(gapRate)}
+        delta={
+          <HeroDelta
+            current={recentGap ?? gapRate}
+            prior={priorGap}
+            direction="lower"
+            windowLabel={baseline.compareShort}
+          />
+        }
+      />
       <MetaRows
         rows={[
           {
@@ -775,6 +807,22 @@ function MidTurnSignalsCard({
             </span>
           </>
         }
+        delta={
+          <HeroDelta
+            {...(() => {
+              const d = splitDailyVolumeDelta(
+                daily,
+                steerMissing
+                  ? ["interrupted_tasks"]
+                  : ["interrupted_tasks", "steered_tasks"],
+              );
+              return { current: d.recent, prior: d.prior };
+            })()}
+            direction="lower"
+            unit="pct"
+            windowLabel="Recent half vs. earlier half"
+          />
+        }
       />
       <MetaRows
         rows={[
@@ -969,10 +1017,12 @@ function FrustrationAttributionFooter({
 
 function FrustrationAttributionCard({
   kpi,
+  daily,
   frictionTargets,
   followUpMissing,
 }: {
   kpi: Row;
+  daily: Row[];
   frictionTargets: Row[];
   followUpMissing: SignalSupport[] | null;
 }) {
@@ -1032,7 +1082,25 @@ function FrustrationAttributionCard({
           </span>
         </HoverTip>
       </div>
-      <HighlightHeroValue isNa={isNa} value={fmtPct(frustratedRate)} />
+      <HighlightHeroValue
+        isNa={isNa}
+        value={fmtPct(frustratedRate)}
+        delta={
+          <HeroDelta
+            {...(() => {
+              const d = splitDailyRateDelta(
+                daily,
+                "frustrated_next_tasks",
+                "corrected_next_den",
+              );
+              return { current: d.recent, prior: d.prior };
+            })()}
+            direction="lower"
+            align="right"
+            windowLabel="Recent half vs. earlier half"
+          />
+        }
+      />
       <MetaRows
         rows={[
           {
@@ -1118,6 +1186,7 @@ export function FrictionHighlights({
       />
       <FrustrationAttributionCard
         kpi={kpi}
+        daily={daily}
         frictionTargets={frictionTargets}
         followUpMissing={followUpMissing}
       />

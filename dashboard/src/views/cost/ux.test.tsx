@@ -326,7 +326,8 @@ describe("Cost UX rendering", () => {
     expect(tailHtml).toContain("89.4% of selected tokens");
     expect(tailHtml).toContain("652 sessions (10.6% tokens)");
     expect(tailHtml).toContain("Tokens + time");
-    expect(tailHtml).toContain("Inspect 6adb…e11c");
+    expect(tailHtml).toContain('aria-label="View session 6adb…e11c"');
+    expect(tailHtml).toContain(">View<");
     expect(tailHtml).not.toContain("cost-tail-drawer-row");
   });
 
@@ -357,8 +358,9 @@ describe("Cost UX rendering", () => {
         <Cost data={data30d} initialTab="daily" />
       </ViewContext.Provider>,
     );
-    expect(html).toContain('<div class="highlight-hero">12.4%</div>');
-    expect(html).toContain('<div class="highlight-hero">50.0%</div>');
+    expect(html).toContain('<div class="highlight-hero">12.4%<span');
+    expect(html).toContain('<div class="highlight-hero">50.0%<span');
+    expect(html).toContain("hero-delta is-good");
     expect(html).toContain("14d vs 42d");
     expect(html).toContain("1.5% vs 3.0%");
     expect(html).toContain("10.0% vs 44.5%");

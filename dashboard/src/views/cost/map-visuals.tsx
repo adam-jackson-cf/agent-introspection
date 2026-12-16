@@ -1,6 +1,6 @@
 import type { Row } from "../../contracts";
 import { Panel, useView } from "../../components";
-import { fmtCount, fmtPct, fmtTokens } from "../../format";
+import { fmtPct, fmtTokens } from "../../format";
 import {
   QuadrantScatter,
   type QuadrantPoint,
@@ -36,7 +36,7 @@ export function CostMapVisuals({ rows }: { rows: Row[] }) {
         y: erroredShare,
         tasks: i.tasks,
         lowHistory: i.tasks < minRateN,
-        detail: `${fmtTokens(i.totalTokens)} total · ${fmtCount(i.tasks)} tasks`,
+        detail: `${fmtTokens(i.totalTokens)} total tokens`,
       };
     });
 
@@ -66,11 +66,13 @@ export function CostMapVisuals({ rows }: { rows: Row[] }) {
           label: "Tokens per task (leaner right →)",
           lowerRight: true,
           format: (v) => fmtTokens(v),
+          readoutFormat: (v) => `${fmtTokens(v)}/task`,
         }}
         yAxis={{
           label: "Errored token share (cleaner up ↑)",
           higherUp: false,
           format: (v) => fmtPct(v),
+          readoutFormat: (v) => `${fmtPct(v)} errored tokens`,
         }}
         quadrants={{
           topRight: "Lean & clean",

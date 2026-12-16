@@ -20,6 +20,7 @@ import {
   toolNameLabel,
 } from "../../format";
 import { ToolsRankingQuadrant } from "../../visualizations/theme-quadrants";
+import { ExpandChevron } from "../../visualizations/expand-chevron";
 import {
   fmtTinyPct,
   formatMcpScope,
@@ -362,14 +363,7 @@ function RankedToolRow({
             aria-label={`Inspect details for ${item.label} (${item.harnessLabel})`}
             onClick={onToggle}
           >
-            <span
-              className={
-                open ? "spark-expand-icon is-open" : "spark-expand-icon"
-              }
-              aria-hidden="true"
-            >
-              ▸
-            </span>
+            <ExpandChevron open={open} />
           </button>
         </div>
         <div className="tools-rank-tool" role="cell">

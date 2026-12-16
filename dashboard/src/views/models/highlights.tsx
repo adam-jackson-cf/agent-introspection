@@ -23,6 +23,7 @@ import {
   plural,
   windowBaselineLabels,
 } from "../../format";
+import { HeroDelta } from "../../visualizations/hero-delta";
 import {
   aggregateWorkloadMix,
   COMPACT_STATE_LABELS,
@@ -257,7 +258,15 @@ function RootErrorCard({
           </span>
         </HoverTip>
       </div>
-      <div className="highlight-hero">{fmtFinePct(selectedRate)}</div>
+      <div className="highlight-hero">
+        {fmtFinePct(selectedRate)}
+        <HeroDelta
+          current={recentGate ?? selectedRate}
+          prior={prior}
+          direction="lower"
+          windowLabel={comparatorText}
+        />
+      </div>
       <MetaRows
         rows={[
           {
@@ -368,7 +377,17 @@ function DelegatedErrorCard({
           </span>
         </HoverTip>
       </div>
-      <div className="highlight-hero">{fmtFinePct(selectedRate)}</div>
+      <div className="highlight-hero">
+        {fmtFinePct(selectedRate)}
+        <HeroDelta
+          current={
+            maybe(trend?.["recent_delegated_error_rate"]) ?? selectedRate
+          }
+          prior={prior}
+          direction="lower"
+          windowLabel={comparatorText}
+        />
+      </div>
       <MetaRows
         rows={[
           {
@@ -483,6 +502,14 @@ function StructuralCleanCard({
       </div>
       <div className="highlight-hero">
         {isCodexExecOnly ? "—" : fmtPct(cleanRate)}
+        {!isCodexExecOnly && (
+          <HeroDelta
+            current={null}
+            prior={null}
+            direction="higher"
+            windowLabel={priorLabel}
+          />
+        )}
       </div>
       <MetaRows
         rows={[
@@ -587,6 +614,13 @@ function WorkloadCard({
           <>
             {fmtTokens(totalTokens)}{" "}
             <span className="highlight-hero-unit">tokens</span>
+            <HeroDelta
+              current={null}
+              prior={null}
+              direction="neutral"
+              align="right"
+              windowLabel="Workload volume"
+            />
           </>
         ) : (
           "—"

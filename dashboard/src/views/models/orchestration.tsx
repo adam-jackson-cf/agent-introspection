@@ -7,6 +7,7 @@ import {
   Section,
   ViewLink,
 } from "../../components";
+import { HeaderWithTip } from "../../visualizations/column-tips";
 import {
   bucketClassLabel,
   compareNullableNumber,
@@ -108,12 +109,14 @@ function SortHeadCell<K extends string>({
       role="columnheader"
       aria-sort={ariaSortFor(active, sort.dir)}
     >
-      <button type="button" className={cls} onClick={onClick}>
-        {label}
-        <span className="models-sort-glyph" aria-hidden="true">
-          {sortGlyph(active, sort.dir)}
-        </span>
-      </button>
+      <HeaderWithTip label={label} align={numeric ? "right" : "left"}>
+        <button type="button" className={cls} onClick={onClick}>
+          {label}
+          <span className="models-sort-glyph" aria-hidden="true">
+            {sortGlyph(active, sort.dir)}
+          </span>
+        </button>
+      </HeaderWithTip>
     </div>
   );
 }

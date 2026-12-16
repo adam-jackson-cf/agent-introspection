@@ -1,12 +1,17 @@
 import { useEffect, useState } from "react";
 import type { Row } from "../../contracts";
-import { Panel, useView, ViewLink } from "../../components";
+import { Panel, useView } from "../../components";
 import { fmtCount, fmtPct } from "../../format";
 import { ComparisonRadar } from "../../visualizations/ComparisonRadar";
 import {
   QuadrantScatter,
   type QuadrantPoint,
 } from "../../visualizations/QuadrantScatter";
+import {
+  RadarProjectSelect,
+  resolveRadarProjectSelection,
+  toAllProjectsMedianSpokes,
+} from "../../visualizations/radar-picker";
 import { buildVerifRadarSpokes, toVerifProjectStats } from "./map-model";
 
 const VERIF_MAP_GUIDE = (
@@ -14,7 +19,8 @@ const VERIF_MAP_GUIDE = (
     <li>
       <strong>4-Quadrant Verification Map:</strong> plots projects with source
       edits using <strong>better discipline up and right</strong>. Dashed lines
-      mark active medians; dot shade and size scale with edited tasks.
+      mark active medians; dot shade and size scale with{" "}
+      <strong>edited tasks</strong> (source-editing subset of tasks).
     </li>
     <li>
       <strong>Top-right quadrant:</strong> exemplar verification discipline;{" "}
@@ -41,32 +47,13 @@ const VERIF_RADAR_GUIDE = (
   </ul>
 );
 
-function buildVerifFilterAction(
-  selectedBucket: string | undefined,
-  activeBucket: string | undefined,
-) {
-  if (!selectedBucket) return undefined;
-  const filteredToSelected = activeBucket === selectedBucket;
-  return (
-    <ViewLink
-      view="verification"
-      filterPatch={{
-        project_bucket: filteredToSelected ? undefined : selectedBucket,
-      }}
-      ariaLabel={
-        filteredToSelected
-          ? "Clear project filter to compare all projects"
-          : `Filter Verification to ${selectedBucket}`
-      }
-    >
-      {filteredToSelected
-        ? "Compare all projects"
-        : `Filter to ${selectedBucket} →`}
-    </ViewLink>
-  );
-}
-
-function verifRadarMeta(projectCount: number) {
+function verifRadarMeta(projectCount: number, isAllMode: boolean) {
+  if (isAllMode) {
+    return {
+      baselineLabel: "Active median",
+      stageTitle: "All projects median · 0–100 (pick a project to compare)",
+    };
+  }
   if (projectCount > 1) {
     return {
       baselineLabel: "Active median",
@@ -75,35 +62,7 @@ function verifRadarMeta(projectCount: number) {
   }
   return {
     baselineLabel: "Single project",
-    stageTitle:
-      "Single-project scope · click Compare all projects for peer median",
-  };
-}
-
-function resolveVerifSelection(
-  stats: ReturnType<typeof toVerifProjectStats>,
-  points: QuadrantPoint[],
-  selectedId: string,
-  filterBucket: string | undefined,
-) {
-  const firstPoint = points[0];
-  const firstStat = stats[0];
-  const defaultId = firstPoint
-    ? firstPoint.id
-    : firstStat
-      ? firstStat.bucket
-      : "";
-  const selected = stats.find((s) => s.bucket === selectedId) ?? firstStat;
-  const selectedBucket = selected ? selected.bucket : undefined;
-  return {
-    defaultId,
-    selected,
-    selectedBucket,
-    subjectLabel: selectedBucket ?? filterBucket ?? "Active scope",
-    emptyHint:
-      points.length === 0
-        ? "No projects with source-editing tasks in the active scope."
-        : undefined,
+    stageTitle: "Single-project scope · select All projects for peer median",
   };
 }
 
@@ -114,7 +73,7 @@ export function VerificationMapVisuals({
   rows: Row[];
   minRateN: number;
 }) {
-  const { filters } = useView();
+  const { filters, viewHref, navigate } = useView();
   const stats = toVerifProjectStats(rows);
   const points: QuadrantPoint[] = stats
     .filter((s) => s.verifyRate !== null && s.edited > 0)
@@ -128,28 +87,48 @@ export function VerificationMapVisuals({
       detail: `${fmtCount(s.abandonedCount)} red · ${fmtCount(s.bypassCount)} bypasses`,
     }));
 
-  const [selectedId, setSelectedId] = useState<string>(
-    () => points[0]?.id ?? stats[0]?.bucket ?? "",
-  );
-  const sel = resolveVerifSelection(
-    stats,
-    points,
+  const firstId = points[0]?.id ?? stats[0]?.bucket ?? "";
+  const [selectedId, setSelectedId] = useState<string>(firstId);
+  const sel = resolveRadarProjectSelection({
+    items: stats,
+    getId: (s) => s.bucket,
     selectedId,
-    filters.project_bucket,
-  );
-
+    globalProjectFilter: filters.project_bucket,
+    defaultId: firstId,
+  });
   useEffect(() => {
-    if (!stats.some((s) => s.bucket === selectedId)) {
+    if (selectedId !== "" && !stats.some((s) => s.bucket === selectedId)) {
       setSelectedId(sel.defaultId);
     }
   }, [sel.defaultId, selectedId, stats]);
 
-  const spokes = buildVerifRadarSpokes(sel.selected, stats);
-  const filterAction = buildVerifFilterAction(
-    sel.selectedBucket,
-    filters.project_bucket,
+  const baseSpokes = buildVerifRadarSpokes(sel.anchor, stats);
+  const spokes = sel.isAllMode
+    ? toAllProjectsMedianSpokes(baseSpokes)
+    : baseSpokes;
+  const radarMeta = verifRadarMeta(stats.length, sel.isAllMode);
+  const emptyHint =
+    points.length === 0
+      ? "No projects with source-editing tasks in the active scope."
+      : undefined;
+
+  const projectPicker = (
+    <RadarProjectSelect
+      projects={stats.map((s) => ({
+        id: s.bucket,
+        label: s.bucket,
+        count: s.tasks,
+        unit: "tasks",
+      }))}
+      selectedId={sel.selectedId}
+      globalProjectFilter={filters.project_bucket}
+      onSelectLocal={setSelectedId}
+      onClearGlobalProject={() => {
+        const next = { ...filters, project_bucket: undefined };
+        navigate(viewHref("verification", next), next);
+      }}
+    />
   );
-  const radarMeta = verifRadarMeta(stats.length);
 
   return (
     <>
@@ -171,15 +150,17 @@ export function VerificationMapVisuals({
       >
         <QuadrantScatter
           points={points}
-          selectedId={sel.selectedBucket}
+          selectedId={sel.selected?.bucket}
           onSelect={setSelectedId}
+          unitLabel="edited tasks"
           ariaLabel="Project verification compliance versus guardrail risk quadrant"
-          subtitle="Project verification discipline vs. abandoned-red & bypass rate (click any dot to inspect below)"
-          emptyHint={sel.emptyHint}
+          subtitle="Project verification discipline vs. abandoned-red & bypass rate"
+          emptyHint={emptyHint}
           xAxis={{
             label: "Abandoned red + bypass rate (cleaner right →)",
             lowerRight: true,
             format: (v) => fmtPct(v),
+            readoutFormat: (v) => `${fmtPct(v)} red/bypass`,
           }}
           yAxis={{
             label: "Verified after edit (higher up ↑)",
@@ -187,6 +168,7 @@ export function VerificationMapVisuals({
             min: 0,
             max: 100,
             format: (v) => fmtPct(v, 0),
+            readoutFormat: (v) => `${fmtPct(v, 0)} verified`,
           }}
           quadrants={{
             topRight: "Exemplar discipline",
@@ -211,7 +193,7 @@ export function VerificationMapVisuals({
         dataQ="Q4 Q6"
         hideContributors
         chartGuide={VERIF_RADAR_GUIDE}
-        headerAction={filterAction}
+        headerAction={projectPicker}
       >
         <ComparisonRadar
           spokes={spokes}

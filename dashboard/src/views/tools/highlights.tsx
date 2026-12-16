@@ -18,6 +18,11 @@ import {
   type WindowBaselineLabels,
 } from "../../format";
 import {
+  HeroDelta,
+  splitDailyRateDelta,
+  splitDailyVolumeDelta,
+} from "../../visualizations/hero-delta";
+import {
   classifyEnvDirection,
   compactStateLabel,
   findHarnessRatePockets,
@@ -260,6 +265,12 @@ function FailureHighlightCard(props: {
         }
       >
         {fmtPct(m.shownRate)}
+        <HeroDelta
+          current={m.recentRate ?? m.shownRate}
+          prior={m.priorRate}
+          direction="lower"
+          windowLabel={baseline.compareShort}
+        />
       </div>
       <HighlightStatList
         rows={[
@@ -359,7 +370,15 @@ function EnvironmentHighlightCard({
           </HoverTip>
         </span>
       </div>
-      <div className="highlight-hero">{fmtPct(kpiEnvRate)}</div>
+      <div className="highlight-hero">
+        {fmtPct(kpiEnvRate)}
+        <HeroDelta
+          current={recentEnvRate ?? kpiEnvRate}
+          prior={priorEnvRate}
+          direction="lower"
+          windowLabel={baseline.compareShort}
+        />
+      </div>
       <HighlightStatList
         rows={[
           {
@@ -406,10 +425,12 @@ function EnvironmentHighlightCard({
 
 function BurstsHighlightCard({
   kpi,
+  daily,
   signaturesTotal,
   repeatedTotal,
 }: {
   kpi: Row;
+  daily: Row[];
   signaturesTotal: number;
   repeatedTotal: number;
 }) {
@@ -451,7 +472,17 @@ function BurstsHighlightCard({
           </HoverTip>
         </span>
       </div>
-      <div className="highlight-hero">{fmtPct(burstRate)}</div>
+      <div className="highlight-hero">
+        {fmtPct(burstRate)}
+        <HeroDelta
+          {...(() => {
+            const d = splitDailyRateDelta(daily, "error_burst_tasks", "tasks");
+            return { current: d.recent, prior: d.prior };
+          })()}
+          direction="lower"
+          windowLabel="Recent half vs. earlier half"
+        />
+      </div>
       <HighlightStatList
         rows={[
           {
@@ -502,11 +533,13 @@ function BurstsHighlightCard({
 function RecoveryHighlightCard({
   kpi,
   kpiRows,
+  daily,
   rangeText,
   singleHarness,
 }: {
   kpi: Row;
   kpiRows: Row[];
+  daily: Row[];
   rangeText: string;
   singleHarness: boolean;
 }) {
@@ -555,6 +588,16 @@ function RecoveryHighlightCard({
       <div className="highlight-hero">
         {fmtSeconds(seconds)}
         <span className="highlight-hero-unit">total</span>
+        <HeroDelta
+          {...(() => {
+            const d = splitDailyVolumeDelta(daily, "failure_recovery_seconds");
+            return { current: d.recent, prior: d.prior };
+          })()}
+          direction="lower"
+          unit="pct"
+          align="right"
+          windowLabel="Recent half vs. earlier half"
+        />
       </div>
       <HighlightStatList
         rows={[
@@ -642,12 +685,14 @@ export function ToolHighlights({ data }: { data: Record<string, Row[]> }) {
       <EnvironmentHighlightCard kpi={kpi} trend={trend} baseline={baseline} />
       <BurstsHighlightCard
         kpi={kpi}
+        daily={data["daily"] ?? []}
         signaturesTotal={signaturesTotal}
         repeatedTotal={repeatedTotal}
       />
       <RecoveryHighlightCard
         kpi={kpi}
         kpiRows={kpiRows}
+        daily={data["daily"] ?? []}
         rangeText={rangeText}
         singleHarness={singleHarness}
       />

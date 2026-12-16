@@ -6,6 +6,7 @@ import {
   TrajectoryWindowBar,
   useTrajectoryWindow,
 } from "./trajectory-window";
+import { columnTipFor } from "../../visualizations/column-tips";
 import {
   bucketClassLabel,
   correctionKindLabel,
@@ -1023,9 +1024,10 @@ function TurnHeaderLabel({
   tip?: string | undefined;
   numeric: boolean;
 }) {
-  if (!tip) return <>{label}</>;
+  const resolved = tip ?? columnTipFor(label);
+  if (!resolved) return <>{label}</>;
   return (
-    <HoverTip align={numeric ? "right" : "left"} underline tip={tip}>
+    <HoverTip align={numeric ? "right" : "left"} underline tip={resolved}>
       <span>{label}</span>
     </HoverTip>
   );

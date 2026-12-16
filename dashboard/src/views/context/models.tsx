@@ -11,6 +11,8 @@ import {
   plural,
 } from "../../format";
 import { ContextModelsQuadrant } from "../../visualizations/theme-quadrants";
+import { ExpandChevron } from "../../visualizations/expand-chevron";
+import { HeaderWithTip } from "../../visualizations/column-tips";
 import {
   aggregateUncachedMix,
   CTX_COLORS,
@@ -185,12 +187,14 @@ function SortHeadCell<K extends string>({
       role="columnheader"
       aria-sort={ariaSortFor(active, sort.dir)}
     >
-      <button type="button" className={btnCls} onClick={onClick}>
-        {label}
-        <span className="ctx-sort-glyph" aria-hidden="true">
-          {sortGlyph(active, sort.dir)}
-        </span>
-      </button>
+      <HeaderWithTip label={label} align={numeric ? "right" : "left"}>
+        <button type="button" className={btnCls} onClick={onClick}>
+          {label}
+          <span className="ctx-sort-glyph" aria-hidden="true">
+            {sortGlyph(active, sort.dir)}
+          </span>
+        </button>
+      </HeaderWithTip>
     </div>
   );
 }
@@ -375,14 +379,7 @@ function ModelComparisonRow({
             aria-label={`${expanded ? "Collapse" : "Expand"} details for ${item.harnessLabel} ${item.model}`}
             onClick={onToggle}
           >
-            <span
-              className={
-                expanded ? "spark-expand-icon is-open" : "spark-expand-icon"
-              }
-              aria-hidden="true"
-            >
-              ▸
-            </span>
+            <ExpandChevron open={expanded} />
           </button>
           <div className="ctx-model-stack">
             <HoverTip align="left" tip={`${item.harnessLabel} · ${item.model}`}>

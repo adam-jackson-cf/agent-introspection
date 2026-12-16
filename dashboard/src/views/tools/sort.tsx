@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { HoverTip } from "../../components";
+import { columnTipFor } from "../../visualizations/column-tips";
 import type { SortDir } from "./model";
 
 function sortMeta(active: boolean, dir: SortDir) {
@@ -47,9 +48,10 @@ function SortButtonContent<K extends string>({
     </button>
   );
 
-  if (!tip) return button;
+  const resolvedTip = tip ?? columnTipFor(label);
+  if (!resolvedTip) return button;
   return (
-    <HoverTip align={align} underline tip={tip}>
+    <HoverTip align={align} underline tip={resolvedTip}>
       {button}
     </HoverTip>
   );

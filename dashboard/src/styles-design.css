@@ -259,8 +259,6 @@ tr.arrival-highlight > td {
   margin: 12px 0 14px;
   background: color-mix(in srgb, var(--color-ink) 95%, transparent);
   backdrop-filter: blur(8px);
-  border-top: 1px solid var(--color-rule);
-  border-bottom: 1px solid var(--color-rule);
 }
 .aa-filters .aa-bar-reset {
   display: inline-flex;
@@ -279,22 +277,24 @@ tr.arrival-highlight > td {
   display: inline-flex;
   align-items: stretch;
   height: 34px;
-  border: 1px solid var(--color-rule);
+  border: 1.5px solid var(--color-primary);
   border-radius: var(--rounded-md);
   background: var(--color-surface);
 }
 .aa-filter-split:hover,
 .aa-filter-split.open {
-  border-color: var(--color-rule-strong);
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 1px
+    color-mix(in srgb, var(--color-primary) 18%, transparent);
 }
 .aa-filter-split .aa-filter-trigger {
   height: 100%;
   border: 0;
-  border-radius: calc(var(--rounded-md) - 1px) 0 0 calc(var(--rounded-md) - 1px);
+  border-radius: calc(var(--rounded-md) - 2px) 0 0 calc(var(--rounded-md) - 2px);
   background: transparent;
 }
 .aa-filter-split .aa-filter-trigger:only-child {
-  border-radius: calc(var(--rounded-md) - 1px);
+  border-radius: calc(var(--rounded-md) - 2px);
 }
 .aa-filter-split .aa-filter-summary {
   max-width: 220px;
@@ -305,7 +305,8 @@ tr.arrival-highlight > td {
 .aa-filter-scope-cell {
   display: inline-flex;
   align-items: stretch;
-  border-left: 1px solid var(--color-rule);
+  border-left: 1.5px solid
+    color-mix(in srgb, var(--color-primary) 55%, var(--color-rule));
 }
 .aa-filter-scope-cell > .hover-tip-wrap {
   display: inline-flex;
@@ -318,20 +319,22 @@ tr.arrival-highlight > td {
   height: 100%;
   padding: 0 11px;
   border: 0;
-  border-radius: 0 calc(var(--rounded-md) - 1px) calc(var(--rounded-md) - 1px) 0;
-  background: var(--color-paper);
-  color: var(--color-text);
+  border-radius: 0 calc(var(--rounded-md) - 2px) calc(var(--rounded-md) - 2px) 0;
+  background: color-mix(in srgb, var(--color-primary) 6%, var(--color-surface));
+  color: var(--color-primary);
   font-family: var(--type-mono-family);
   font-size: var(--type-caption-size);
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
 }
 .aa-filter-scope-btn:hover {
-  background: var(--color-raised);
+  background: var(--color-selection);
 }
 .aa-filter-scope-text {
   line-height: 1.2;
+  font-weight: 700;
 }
 .aa-filter-scope-meter {
   position: absolute;

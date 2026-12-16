@@ -1,9 +1,5 @@
 /* Overview view-scoped layout & responsive overrides (uses tokens.css custom properties only) */
 
-.pm-radar-svg {
-  max-width: 560px;
-}
-
 .overview-highlights-notice {
   margin-bottom: 14px;
 }

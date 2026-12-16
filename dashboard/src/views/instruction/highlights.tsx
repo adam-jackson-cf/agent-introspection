@@ -22,6 +22,10 @@ import {
   type WindowBaselineLabels,
 } from "../../format";
 import {
+  HeroDelta,
+  splitDailyVolumeDelta,
+} from "../../visualizations/hero-delta";
+import {
   COMPACT_STATE_LABELS,
   fmtPriorWithDelta,
   fmtShortIsoDay,
@@ -263,7 +267,15 @@ function IgnoredHighlightCard({
           </span>
         </HoverTip>
       </div>
-      <div className="highlight-hero">{fmtPct(selectedRate)}</div>
+      <div className="highlight-hero">
+        {fmtPct(selectedRate)}
+        <HeroDelta
+          current={trendRecent ?? selectedRate}
+          prior={prior}
+          direction="lower"
+          windowLabel={wl.compareShort}
+        />
+      </div>
       <MetaRows
         rows={[
           {
@@ -374,7 +386,15 @@ function MissedContextHighlightCard({
           </span>
         </HoverTip>
       </div>
-      <div className="highlight-hero">{fmtPct(missedRate)}</div>
+      <div className="highlight-hero">
+        {fmtPct(missedRate)}
+        <HeroDelta
+          current={recentMissed ?? missedRate}
+          prior={priorMissed}
+          direction="lower"
+          windowLabel={wl.compareShort}
+        />
+      </div>
       <MetaRows
         rows={[
           {
@@ -416,14 +436,15 @@ function MissedContextHighlightCard({
 function LoadsHighlightCard({
   kpi,
   byBucket,
-  dailyCount,
+  daily,
   scopedBucket,
 }: {
   kpi: Row;
   byBucket: Row[];
-  dailyCount: number;
+  daily: Row[];
   scopedBucket: string;
 }) {
+  const dailyCount = daily.length;
   const totalLoads = num(kpi["instruction_load_calls"]);
   const tasks = num(kpi["tasks"]);
   const intensity = tasks > 0 ? totalLoads / tasks : null;
@@ -465,6 +486,15 @@ function LoadsHighlightCard({
       <div className="highlight-hero">
         {fmtCount(totalLoads)}{" "}
         <span className="highlight-hero-unit">loads</span>
+        <HeroDelta
+          {...(() => {
+            const d = splitDailyVolumeDelta(daily, "instruction_load_calls");
+            return { current: d.recent, prior: d.prior };
+          })()}
+          direction="neutral"
+          unit="pct"
+          windowLabel="Recent half vs. earlier half"
+        />
       </div>
       <MetaRows
         rows={[
@@ -665,6 +695,19 @@ function CompactionsHighlightCard({
       </div>
       <div className="highlight-hero">
         {fmtCount(total)} <span className="highlight-hero-unit">events</span>
+        <HeroDelta
+          {...(() => {
+            const d = splitDailyVolumeDelta(daily, [
+              "explicit_compactions",
+              "inferred_compactions",
+            ]);
+            return { current: d.recent, prior: d.prior };
+          })()}
+          direction="lower"
+          unit="pct"
+          align="right"
+          windowLabel="Recent half vs. earlier half"
+        />
       </div>
       <MetaRows
         rows={[
@@ -770,7 +813,7 @@ export function InstructionHighlights({
       <LoadsHighlightCard
         kpi={kpi}
         byBucket={byBucket}
-        dailyCount={daily.length}
+        daily={daily}
         scopedBucket={scopedBucket}
       />
       <CompactionsHighlightCard

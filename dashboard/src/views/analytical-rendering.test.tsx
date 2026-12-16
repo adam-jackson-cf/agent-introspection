@@ -863,7 +863,8 @@ describe("Verification view", () => {
     expect(depthHtml).not.toContain(">V_RED<");
 
     const abandonedHtml = renderTab("guardrails", "abandoned");
-    expect(abandonedHtml).toContain("Inspect sess…5678");
+    expect(abandonedHtml).toContain('aria-label="View session sess…5678"');
+    expect(abandonedHtml).toContain(">View<");
     expect(abandonedHtml).not.toContain(">code_repo<");
 
     const denialsHtml = renderTab("guardrails", "denials");
@@ -1219,8 +1220,8 @@ describe("Tools view", () => {
     expect(toolsTabHtml).toContain("Top failing MCP servers");
     expect(toolsTabHtml).toContain("ECONNREFUSED");
     expect(sigHtml).toContain("Timeout or out of memory");
-    expect(sigHtml).toContain("Session tool…7766");
-    expect(loopsHtml).toContain("Session repe…3344");
+    expect(sigHtml).toContain('aria-label="View session tool…7766"');
+    expect(loopsHtml).toContain('aria-label="View session repe…3344"');
     expect(hostsHtml).toContain("Config and tooling");
     expect(hostsHtml).toContain("5 / 18");
     expect(combined).not.toContain(">permission_sandbox<");
@@ -1795,7 +1796,8 @@ describe("Cost view", () => {
     expect(tailHtml).toContain("77.2% of selected tokens");
     expect(tailHtml).toContain("6.4M");
     expect(tailHtml).toContain("1.2 h");
-    expect(tailHtml).toContain("Inspect tail…ef12");
+    expect(tailHtml).toContain('aria-label="View session tail…ef12"');
+    expect(tailHtml).toContain(">View<");
     expectNoLegacyLabels(dailyHtml + breakdownHtml + tailHtml);
   });
 

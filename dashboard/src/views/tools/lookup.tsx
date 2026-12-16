@@ -18,7 +18,6 @@ import {
   maybe,
   num,
   shortTime,
-  shortUuid7,
   toolNameLabel,
 } from "../../format";
 import {
@@ -141,9 +140,7 @@ function SessionCell({
       from={from}
       outcome={outcome}
       showCopy
-    >
-      {`Session ${shortUuid7(id)}`}
-    </SessionLink>
+    />
   );
 }
 
@@ -484,13 +481,6 @@ function LoopsTable({
                 defaultDir="asc"
               />
               <SortTh
-                label="Session"
-                colKey="exampleSession"
-                sort={sort}
-                onSort={onSort}
-                defaultDir="asc"
-              />
-              <SortTh
                 label="Tool"
                 colKey="tool"
                 sort={sort}
@@ -535,6 +525,13 @@ function LoopsTable({
                 sort={sort}
                 onSort={onSort}
               />
+              <SortTh
+                label="Session"
+                colKey="exampleSession"
+                sort={sort}
+                onSort={onSort}
+                defaultDir="asc"
+              />
             </tr>
           </thead>
           <tbody>
@@ -542,15 +539,6 @@ function LoopsTable({
               <tr key={item.key}>
                 <td>
                   <HarnessName value={item.harness} />
-                </td>
-                <td>
-                  <SessionCell
-                    harness={item.harness}
-                    session={item.exampleSession}
-                    tab="calls"
-                    from="tools"
-                    outcome={item.failed > 0 ? "failed" : undefined}
-                  />
                 </td>
                 <td title={item.rawTool}>{item.toolLabel}</td>
                 {hasCommand && (
@@ -568,6 +556,15 @@ function LoopsTable({
                 <td className="tools-num">{fmtCount(item.longestRun)}</td>
                 <td className="tools-num">{fmtCount(item.failed)}</td>
                 <td>{item.startedText}</td>
+                <td>
+                  <SessionCell
+                    harness={item.harness}
+                    session={item.exampleSession}
+                    tab="calls"
+                    from="tools"
+                    outcome={item.failed > 0 ? "failed" : undefined}
+                  />
+                </td>
               </tr>
             ))}
           </tbody>

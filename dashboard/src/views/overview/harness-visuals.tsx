@@ -255,11 +255,13 @@ const LENS_COPY = {
       label: "Tool failure rate (cleaner right →)",
       lowerRight: true,
       format: (v: number) => fmtPct(v),
+      readoutFormat: (v: number) => `${fmtPct(v)} tool fail`,
     },
     yAxis: {
       label: "Assistant corrections (cleaner up ↑)",
       higherUp: false,
       format: (v: number) => fmtPct(v),
+      readoutFormat: (v: number) => `${fmtPct(v)} corrections`,
     },
     quadrants: {
       topRight: "Exemplars",
@@ -274,11 +276,13 @@ const LENS_COPY = {
       label: "Cache cliff rate (cleaner right →)",
       lowerRight: true,
       format: (v: number) => fmtPct(v),
+      readoutFormat: (v: number) => `${fmtPct(v)} cache cliffs`,
     },
     yAxis: {
       label: "Tokens per task (leaner up ↑)",
       higherUp: false,
       format: (v: number) => fmtTokens(v),
+      readoutFormat: (v: number) => `${fmtTokens(v)}/task`,
     },
     quadrants: {
       topRight: "Lean & cached",

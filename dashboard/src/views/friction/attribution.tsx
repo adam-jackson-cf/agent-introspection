@@ -17,6 +17,8 @@ import {
   regimeLabel,
 } from "../../format";
 import { FrictionKindsQuadrant } from "../../visualizations/theme-quadrants";
+import { ExpandChevron } from "../../visualizations/expand-chevron";
+import { HeaderWithTip } from "../../visualizations/column-tips";
 import {
   buildTargetSlices,
   correctionKindMeta,
@@ -129,12 +131,14 @@ function SortHeadCell<K extends string>({
       role="columnheader"
       aria-sort={ariaSortFor(active, sort.dir)}
     >
-      <button type="button" className={cls} onClick={onClick}>
-        {label}
-        <span className="fric-sort-glyph" aria-hidden="true">
-          {sortGlyph(active, sort.dir)}
-        </span>
-      </button>
+      <HeaderWithTip label={label} align={numeric ? "right" : "left"}>
+        <button type="button" className={cls} onClick={onClick}>
+          {label}
+          <span className="fric-sort-glyph" aria-hidden="true">
+            {sortGlyph(active, sort.dir)}
+          </span>
+        </button>
+      </HeaderWithTip>
     </div>
   );
 }
@@ -583,14 +587,7 @@ function CorrectionKindRow({
             aria-label={`${expanded ? "Collapse" : "Expand"} details for ${item.label}`}
             onClick={onToggle}
           >
-            <span
-              className={
-                expanded ? "spark-expand-icon is-open" : "spark-expand-icon"
-              }
-              aria-hidden="true"
-            >
-              ▸
-            </span>
+            <ExpandChevron open={expanded} />
           </button>
           <span className="fric-label-primary">
             <span className="fric-label-primary-text">{item.label}</span>
@@ -1150,16 +1147,7 @@ function BehavioralRegimesPanel({
                             )
                           }
                         >
-                          <span
-                            className={
-                              expanded
-                                ? "spark-expand-icon is-open"
-                                : "spark-expand-icon"
-                            }
-                            aria-hidden="true"
-                          >
-                            ▸
-                          </span>
+                          <ExpandChevron open={expanded} />
                         </button>
                         <div className="fric-label-stack">
                           <span className="fric-label-primary-text">

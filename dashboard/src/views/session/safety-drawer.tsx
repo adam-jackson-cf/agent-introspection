@@ -1,0 +1,260 @@
+import type { Row } from "../../contracts";
+import { HoverTip } from "../../components";
+import type { RichColumn } from "../../visualizations/expandable-table";
+import {
+  familyColor,
+  formatShortTimestamp,
+  humanExposureTier,
+  humanSafetyFamily,
+  humanSafetyKind,
+  humanSafetySurface,
+  SAFETY_COLORS,
+  type ExposureTier,
+} from "../safety/model";
+
+export function rowExposureTier(row: Row): ExposureTier {
+  return String(row["exposure_tier"] ?? "") === "test_fixture_warning"
+    ? "test_fixture_warning"
+    : "compromise";
+}
+
+export function formatToolColumn(row: Row): string {
+  const tool = String(row["tool_name"] ?? "").trim();
+  const cmd = String(row["command_head"] ?? "").trim();
+  if (tool && cmd) return `${tool} · ${cmd}`;
+  return tool || cmd || "—";
+}
+
+function parseTargets(row: Row): string[] {
+  const rawTargets = row["targets"];
+  if (!Array.isArray(rawTargets)) return [];
+  return rawTargets
+    .map((item) => String(item ?? "").trim())
+    .filter((item) => item.length > 0);
+}
+
+function formatContextPreview(row: Row): string {
+  const snippet = String(row["snippet"] ?? "").trim();
+  if (snippet)
+    return snippet.length > 96 ? `${snippet.slice(0, 93)}…` : snippet;
+  const targets = parseTargets(row);
+  if (targets.length > 0) {
+    const joined = targets.slice(0, 3).join(", ");
+    return joined.length > 96 ? `${joined.slice(0, 93)}…` : joined;
+  }
+  return "—";
+}
+
+function formatDetailPreview(row: Row): string {
+  const detail = String(row["detail"] ?? "").trim();
+  if (!detail) return "—";
+  return detail.length > 96 ? `${detail.slice(0, 93)}…` : detail;
+}
+
+function swatchColorForRow(row: Row): string {
+  return rowExposureTier(row) === "test_fixture_warning"
+    ? SAFETY_COLORS.fixtureWarning
+    : familyColor(row["event_family"]);
+}
+
+export const SESSION_SAFETY_COLUMNS: RichColumn[] = [
+  {
+    key: "at",
+    label: "Time (UTC)",
+    headerTip: "Exact UTC timestamp when this safety event was recorded.",
+    render: (row) => {
+      const raw = String(row["at"] ?? "").trim();
+      return (
+        <span className="mono" title={raw || undefined}>
+          {formatShortTimestamp(row["at"])}
+        </span>
+      );
+    },
+  },
+  {
+    key: "kind",
+    label: "Trigger",
+    headerTip:
+      "Exposure family colour square (hover for exact trigger kind and guardrail rule; matches colour legend above).",
+    sortValue: (row) => humanSafetyKind(row["kind"]),
+    render: (row) => {
+      const familyLabel = humanSafetyFamily(row["event_family"]);
+      const kindLabel = humanSafetyKind(row["kind"]);
+      const ruleId = String(row["rule_id"] ?? "").trim();
+      const tip = `${familyLabel} · ${kindLabel}${ruleId ? ` (${ruleId})` : ""}`;
+      return (
+        <span className="safety-trigger-cell">
+          <HoverTip align="left" underline={false} tip={tip}>
+            <span
+              className="safety-swatch-icon"
+              style={{ background: swatchColorForRow(row) }}
+              tabIndex={0}
+              role="img"
+              aria-label={tip}
+            />
+          </HoverTip>
+          {ruleId && (
+            <span
+              className="safety-rule-badge"
+              title={`Guardrail rule: ${ruleId}`}
+            >
+              {ruleId}
+            </span>
+          )}
+        </span>
+      );
+    },
+  },
+  {
+    key: "exposure_tier",
+    label: "Tier",
+    headerTip:
+      "Compromise = genuine exposure candidate outside test paths; Fixture warning = secret-like hit inside tests or eval sandboxes.",
+    sortValue: (row) => humanExposureTier(rowExposureTier(row)),
+    render: (row) => {
+      const tier = rowExposureTier(row);
+      return (
+        <span
+          className={
+            tier === "test_fixture_warning"
+              ? "safety-tier-badge safety-tier-badge-fixture"
+              : "safety-tier-badge safety-tier-badge-compromise"
+          }
+        >
+          {humanExposureTier(tier)}
+        </span>
+      );
+    },
+  },
+  {
+    key: "surface",
+    label: "Surface",
+    headerTip:
+      "Where the detector matched (prompt, tool arguments, tool output, error output, or approval/sandbox).",
+    sortValue: (row) => humanSafetySurface(row["surface"]),
+    render: (row) => humanSafetySurface(row["surface"]),
+  },
+  {
+    key: "tool_name",
+    label: "Tool / command",
+    headerTip:
+      "Tool name and shell command head active when the detector fired.",
+    render: (row) => {
+      const text = formatToolColumn(row);
+      return (
+        <span
+          className="mono ses-safety-tool"
+          title={text !== "—" ? text : undefined}
+        >
+          {text}
+        </span>
+      );
+    },
+  },
+  {
+    key: "snippet",
+    label: "Context (redacted)",
+    headerTip:
+      "Redacted context snippet or target paths captured before sanitization. Expand the row to read the full redacted payload.",
+    render: (row) => {
+      const preview = formatContextPreview(row);
+      return (
+        <span
+          className="mono ses-safety-context"
+          title={preview !== "—" ? preview : undefined}
+        >
+          {preview}
+        </span>
+      );
+    },
+  },
+  {
+    key: "detail",
+    label: "Detail",
+    headerTip:
+      "Telemetry event source or guardrail signal that recorded this event.",
+    render: (row) => {
+      const full = String(row["detail"] ?? "").trim();
+      return (
+        <span className="mono ses-safety-detail" title={full || undefined}>
+          {formatDetailPreview(row)}
+        </span>
+      );
+    },
+  },
+];
+
+export function SafetyEventDrawer({
+  row,
+  onJumpCalls,
+}: {
+  row: Row;
+  onJumpCalls?: (() => void) | undefined;
+}) {
+  const snippet = String(row["snippet"] ?? "").trim();
+  const targets = parseTargets(row);
+  const ruleId = String(row["rule_id"] ?? "").trim();
+  const detail = String(row["detail"] ?? "").trim();
+  const tier = rowExposureTier(row);
+
+  return (
+    <div className="exp-drawer-box">
+      <div className="exp-drawer-head">
+        <span>
+          <strong>{humanSafetyFamily(row["event_family"])}</strong> ·{" "}
+          {humanSafetyKind(row["kind"])} ({humanExposureTier(tier)})
+        </span>
+        {onJumpCalls && (
+          <button
+            type="button"
+            className="safety-scope-expand-btn"
+            onClick={onJumpCalls}
+          >
+            Inspect tool calls →
+          </button>
+        )}
+      </div>
+      {snippet ? (
+        <pre className="exp-snippet-pre">{snippet}</pre>
+      ) : (
+        <p className="exp-snippet-note">
+          No redacted text snippet was captured for this event (metadata-only
+          telemetry or a surface without snippet export; raw secret values are
+          never persisted). Use <strong>Inspect tool calls</strong> to review
+          surrounding sanitized tool calls at{" "}
+          <span className="mono">{formatShortTimestamp(row["at"])} UTC</span>.
+        </p>
+      )}
+      <dl className="exp-drawer-meta">
+        <div>
+          <dt>Exact timestamp (UTC)</dt>
+          <dd className="mono">{String(row["at"] ?? "—")}</dd>
+        </div>
+        <div>
+          <dt>Surface</dt>
+          <dd>{humanSafetySurface(row["surface"])}</dd>
+        </div>
+        <div>
+          <dt>Tool / command</dt>
+          <dd className="mono">{formatToolColumn(row)}</dd>
+        </div>
+        <div>
+          <dt>Event source</dt>
+          <dd className="mono">{detail || "—"}</dd>
+        </div>
+        {ruleId && (
+          <div>
+            <dt>Rule ID</dt>
+            <dd className="mono">{ruleId}</dd>
+          </div>
+        )}
+        {targets.length > 0 && (
+          <div>
+            <dt>Matched targets</dt>
+            <dd className="mono">{targets.join(", ")}</dd>
+          </div>
+        )}
+      </dl>
+    </div>
+  );
+}

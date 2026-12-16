@@ -874,7 +874,8 @@ describe("Verification view", () => {
     expect(html).toContain("Approval decisions");
     expect(html).toContain("User denied");
     expect(html).toContain("Interactive prompt");
-    expect(html).toContain("Inspect bypa…5432");
+    expect(html).toContain('aria-label="View session bypa…5432"');
+    expect(html).toContain(">View<");
     expect(html).not.toContain(">V_GREEN_FULL_GATE<");
     expect(html).not.toContain(">V_STALE<");
     expect(html).not.toContain(">unit_test<");

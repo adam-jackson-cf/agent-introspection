@@ -7,6 +7,7 @@ import {
   Section,
   ViewLink,
 } from "../../components";
+import { columnTipFor } from "../../visualizations/column-tips";
 import {
   errorCategoryLabel,
   fmtCount,
@@ -243,9 +244,10 @@ function SortHeaderLabel({
   numeric: boolean;
   tip?: string | undefined;
 }) {
-  if (!tip) return <>{label}</>;
+  const resolved = tip ?? columnTipFor(label);
+  if (!resolved) return <>{label}</>;
   return (
-    <HoverTip align={numeric ? "right" : "left"} underline tip={tip}>
+    <HoverTip align={numeric ? "right" : "left"} underline tip={resolved}>
       <span>{label}</span>
     </HoverTip>
   );
@@ -539,12 +541,12 @@ export function SessionCallsTab({
   const outcomeSelect =
     showControls && callOutcomes.length > 0 ? (
       <select
-        className="ses-panel-select"
+        className="ui-filter-select"
         aria-label="Filter tool calls by outcome"
         value={outcomeFilter}
         onChange={(event) => onOutcomeChange(event.target.value)}
       >
-        <option value="">All outcomes</option>
+        <option value="">All outcomes ({callOutcomes.length})</option>
         {callOutcomes.map((outcome) => (
           <option key={outcome} value={outcome}>
             {sentenceCase(outcome)}
@@ -563,7 +565,6 @@ export function SessionCallsTab({
         zone="lookup"
         dataQ="Q29"
         hideContributors
-        headerAction={outcomeSelect}
         chartGuide={CALLS_GUIDE}
         infoExtra={CALLS_DATA_NOTE}
       >
@@ -578,6 +579,7 @@ export function SessionCallsTab({
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
+              {outcomeSelect}
               {selectedTurnLabel && (
                 <span className="ses-scope-note">
                   Scoped to {selectedTurnLabel}
@@ -932,12 +934,12 @@ function SignalTypeSelect({
   if (!showControls || signalTypes.length === 0) return null;
   return (
     <select
-      className="ses-panel-select"
+      className="ui-filter-select"
       aria-label="Filter user signals by type"
       value={value}
       onChange={(event) => onChange(event.target.value)}
     >
-      <option value="">All signal types</option>
+      <option value="">All signal types ({signalTypes.length})</option>
       {signalTypes.map((sigType) => (
         <option key={sigType} value={sigType}>
           {humanLabel(sigType)}
@@ -1026,7 +1028,6 @@ export function SessionSignalsTab({
         zone="lookup"
         dataQ="Q29"
         hideContributors
-        headerAction={typeSelect}
         chartGuide={SIGNALS_GUIDE}
         infoExtra={SIGNALS_DATA_NOTE}
       >
@@ -1041,6 +1042,7 @@ export function SessionSignalsTab({
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
+              {typeSelect}
               {selectedTurnLabel && (
                 <span className="ses-scope-note">
                   Scoped to {selectedTurnLabel}

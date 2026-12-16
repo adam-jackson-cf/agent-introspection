@@ -23,6 +23,8 @@ import {
   humanHarnessName,
   rankSearchMatch,
 } from "./model";
+import { ExpandChevron } from "../../visualizations/expand-chevron";
+import { HeaderWithTip } from "../../visualizations/column-tips";
 
 type SessionSortKey =
   | "sessionId"
@@ -44,8 +46,8 @@ const SESSIONS_GUIDE = (
       are better).
     </li>
     <li>
-      <strong>Inspect sessions:</strong> click any abbreviated session ID to
-      open its turn-by-turn Session timeline.
+      <strong>Inspect sessions:</strong> click View to open its turn-by-turn
+      Session timeline.
     </li>
     <li>
       <strong>Expand any row (▸)</strong> for models used, cached input, output
@@ -152,12 +154,14 @@ function SortHeadCell({
       role="columnheader"
       aria-sort={ariaSortFor(active, sort.dir)}
     >
-      <button type="button" className={btnCls} onClick={onClick}>
-        {label}
-        <span className="ctx-sort-glyph" aria-hidden="true">
-          {sortGlyph(active, sort.dir)}
-        </span>
-      </button>
+      <HeaderWithTip label={label} align={numeric ? "right" : "left"}>
+        <button type="button" className={btnCls} onClick={onClick}>
+          {label}
+          <span className="ctx-sort-glyph" aria-hidden="true">
+            {sortGlyph(active, sort.dir)}
+          </span>
+        </button>
+      </HeaderWithTip>
     </div>
   );
 }
@@ -221,29 +225,14 @@ function SessionLookupRow({
             aria-label={`${expanded ? "Collapse" : "Expand"} details for session ${item.sessionId}`}
             onClick={onToggle}
           >
-            <span
-              className={
-                expanded ? "spark-expand-icon is-open" : "spark-expand-icon"
-              }
-              aria-hidden="true"
-            >
-              ▸
-            </span>
+            <ExpandChevron open={expanded} />
           </button>
-          <SessionLink
-            harness={item.harness}
-            session={item.sessionId}
-            tab="usage"
-            showCopy
-          />
-        </div>
-
-        <div
-          className="ctx-hide-narrow bucket-key ctx-session-project"
-          role="cell"
-          title={orDash(item.projectBucket)}
-        >
-          {orDash(item.projectBucket)}
+          <span
+            className="bucket-key ctx-session-project"
+            title={orDash(item.projectBucket)}
+          >
+            {orDash(item.projectBucket)}
+          </span>
         </div>
 
         <div
@@ -299,6 +288,15 @@ function SessionLookupRow({
 
         <div className="ctx-num-cell ctx-hide-narrow" role="cell">
           {fmtCount(item.operations)}
+        </div>
+
+        <div className="ctx-num-cell" role="cell">
+          <SessionLink
+            harness={item.harness}
+            session={item.sessionId}
+            tab="usage"
+            showCopy
+          />
         </div>
       </div>
       {expanded && <SessionRowDrawer item={item} />}
@@ -472,18 +470,9 @@ export function ContextSessionsTab({
               >
                 <div className="ctx-sessions-head" role="row">
                   <SortHeadCell
-                    label="Session"
-                    colKey="sessionId"
-                    sort={sort}
-                    onClick={() =>
-                      setSort((s) => nextSort(s, "sessionId", "asc"))
-                    }
-                  />
-                  <SortHeadCell
                     label="Project"
                     colKey="projectBucket"
                     sort={sort}
-                    hideClass="ctx-hide-narrow"
                     onClick={() =>
                       setSort((s) => nextSort(s, "projectBucket", "asc"))
                     }
@@ -549,6 +538,15 @@ export function ContextSessionsTab({
                     hideClass="ctx-hide-narrow"
                     onClick={() =>
                       setSort((s) => nextSort(s, "operations", "desc"))
+                    }
+                  />
+                  <SortHeadCell
+                    label="Session"
+                    colKey="sessionId"
+                    sort={sort}
+                    numeric
+                    onClick={() =>
+                      setSort((s) => nextSort(s, "sessionId", "asc"))
                     }
                   />
                 </div>

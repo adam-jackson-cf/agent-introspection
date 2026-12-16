@@ -347,7 +347,8 @@ describe("Context view Lab Notebook UX", () => {
   test("renders Top uncached sessions lookup table on Tab 3 with copyable session link and scope note", () => {
     const html = renderContext("sessions");
     expect(html).toContain("Top uncached sessions");
-    expect(html).toContain("Inspect 6adb…e11c");
+    expect(html).toContain('aria-label="View session 6adb…e11c"');
+    expect(html).toContain(">View<");
     expect(html).toContain("Uncached tokens");
     expect(html).toContain("Input tokens");
     expect(html).toContain("Write tokens");

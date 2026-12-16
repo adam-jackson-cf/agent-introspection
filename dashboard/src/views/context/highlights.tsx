@@ -21,6 +21,10 @@ import {
   windowBaselineLabels,
 } from "../../format";
 import {
+  HeroDelta,
+  splitDailyVolumeDelta,
+} from "../../visualizations/hero-delta";
+import {
   cacheHitShiftState,
   COMPACT_STATE_LABELS,
   CTX_COLORS,
@@ -266,7 +270,15 @@ function CacheCliffCard({
           </span>
         </HoverTip>
       </div>
-      <div className="highlight-hero">{fmtPct(selectedRate)}</div>
+      <div className="highlight-hero">
+        {fmtPct(selectedRate)}
+        <HeroDelta
+          current={trendRecent ?? selectedRate}
+          prior={prior}
+          direction="lower"
+          windowLabel={comparatorText}
+        />
+      </div>
       <MetaRows
         rows={[
           {
@@ -356,7 +368,15 @@ function CacheHitCard({
           </span>
         </HoverTip>
       </div>
-      <div className="highlight-hero">{fmtPct(selectedRate)}</div>
+      <div className="highlight-hero">
+        {fmtPct(selectedRate)}
+        <HeroDelta
+          current={selectedRate}
+          prior={prior}
+          direction="higher"
+          windowLabel={comparatorText}
+        />
+      </div>
       <MetaRows
         rows={[
           {
@@ -479,10 +499,12 @@ function WriteTelemetryTag({
 
 function CacheWritesCard({
   kpi,
+  daily,
   cacheWritesObserved,
   activeHarness,
 }: {
   kpi: Row;
+  daily: Row[];
   cacheWritesObserved: boolean;
   activeHarness: Harness | "";
 }) {
@@ -527,6 +549,15 @@ function CacheWritesCard({
           <>
             {fmtTokensPrecise(writesTotal)}{" "}
             <span className="highlight-hero-unit">tokens</span>
+            <HeroDelta
+              {...(() => {
+                const d = splitDailyVolumeDelta(daily, "cache_creation_input");
+                return { current: d.recent, prior: d.prior };
+              })()}
+              direction="lower"
+              unit="pct"
+              windowLabel="Recent half vs. earlier half"
+            />
           </>
         ) : (
           "Unmeasured"
@@ -629,6 +660,19 @@ function CompactionsCard({
       </div>
       <div className="highlight-hero">
         {fmtCount(total)} <span className="highlight-hero-unit">events</span>
+        <HeroDelta
+          {...(() => {
+            const d = splitDailyVolumeDelta(daily, [
+              "explicit_compactions",
+              "inferred_compactions",
+            ]);
+            return { current: d.recent, prior: d.prior };
+          })()}
+          direction="lower"
+          unit="pct"
+          align="right"
+          windowLabel="Recent half vs. earlier half"
+        />
       </div>
       <MetaRows
         rows={[
@@ -756,6 +800,7 @@ export function ContextHighlights({
       />
       <CacheWritesCard
         kpi={kpi}
+        daily={daily}
         cacheWritesObserved={cacheWritesObserved}
         activeHarness={activeHarness}
       />

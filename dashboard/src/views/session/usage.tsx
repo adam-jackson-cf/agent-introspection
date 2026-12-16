@@ -11,6 +11,7 @@ import {
   plural,
   sentenceCase,
 } from "../../format";
+import { HeaderWithTip } from "../../visualizations/column-tips";
 import {
   buildModelUsageRows,
   buildTokenKindSlices,
@@ -197,29 +198,24 @@ function SortTh<K extends string>({
   tip?: string;
 }) {
   const active = sort?.key === colKey;
-  const content = tip ? (
-    <HoverTip align={numeric ? "right" : "left"} underline tip={tip}>
-      <span>{label}</span>
-    </HoverTip>
-  ) : (
-    label
-  );
   return (
     <th
       scope="col"
       className={numeric ? "num" : undefined}
       aria-sort={sortAria(active, sort?.dir)}
     >
-      <button
-        type="button"
-        className={`ses-sort-btn${numeric ? " num" : ""}${active ? " active" : ""}`}
-        onClick={() => onToggle(colKey, numeric ? "desc" : "asc")}
-      >
-        {content}
-        <span className="ses-sort-glyph" aria-hidden="true">
-          {sortMark(active, sort?.dir)}
-        </span>
-      </button>
+      <HeaderWithTip label={label} tip={tip} align={numeric ? "right" : "left"}>
+        <button
+          type="button"
+          className={`ses-sort-btn${numeric ? " num" : ""}${active ? " active" : ""}`}
+          onClick={() => onToggle(colKey, numeric ? "desc" : "asc")}
+        >
+          {label}
+          <span className="ses-sort-glyph" aria-hidden="true">
+            {sortMark(active, sort?.dir)}
+          </span>
+        </button>
+      </HeaderWithTip>
     </th>
   );
 }

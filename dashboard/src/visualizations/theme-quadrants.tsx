@@ -34,12 +34,14 @@ export function VerificationProjectsQuadrant({
     <div className="tv-visual-block">
       <QuadrantScatter
         points={points}
+        unitLabel="edited tasks"
         ariaLabel="Project verification compliance versus guardrail risk quadrant"
         subtitle="Project verification discipline vs. abandoned-red & bypass rate"
         xAxis={{
           label: "Abandoned red + bypass rate (cleaner right →)",
           lowerRight: true,
           format: (v) => fmtPct(v),
+          readoutFormat: (v) => `${fmtPct(v)} red/bypass`,
         }}
         yAxis={{
           label: "Verified after edit (higher up ↑)",
@@ -47,6 +49,7 @@ export function VerificationProjectsQuadrant({
           min: 0,
           max: 100,
           format: (v) => fmtPct(v, 0),
+          readoutFormat: (v) => `${fmtPct(v, 0)} verified`,
         }}
         quadrants={{
           topRight: "Exemplar discipline",
@@ -94,11 +97,13 @@ export function InstructionProjectsQuadrant({
           label: "Ignored instruction rate (cleaner right →)",
           lowerRight: true,
           format: (v) => fmtPct(v),
+          readoutFormat: (v) => `${fmtPct(v)} ignored`,
         }}
         yAxis={{
           label: "Missed context rate (cleaner up ↑)",
           higherUp: false,
           format: (v) => fmtPct(v),
+          readoutFormat: (v) => `${fmtPct(v)} missed context`,
         }}
         quadrants={{
           topRight: "Compliant",
@@ -147,6 +152,7 @@ export function ContextModelsQuadrant({
           label: "Cache cliff rate (cleaner right →)",
           lowerRight: true,
           format: (v) => fmtPct(v),
+          readoutFormat: (v) => `${fmtPct(v)} cache cliffs`,
         }}
         yAxis={{
           label: "Cache hit rate (higher up ↑)",
@@ -154,6 +160,7 @@ export function ContextModelsQuadrant({
           min: 0,
           max: 100,
           format: (v) => fmtPct(v, 0),
+          readoutFormat: (v) => `${fmtPct(v, 0)} cache hit`,
         }}
         quadrants={{
           topRight: "Stable cache",
@@ -204,6 +211,7 @@ export function ModelsCohortsQuadrant({
           label: "Task error rate (cleaner right →)",
           lowerRight: true,
           format: (v) => fmtPct(v),
+          readoutFormat: (v) => `${fmtPct(v)} task errors`,
         }}
         yAxis={{
           label: "Structural clean share (higher up ↑)",
@@ -211,6 +219,7 @@ export function ModelsCohortsQuadrant({
           min: 0,
           max: 100,
           format: (v) => fmtPct(v, 0),
+          readoutFormat: (v) => `${fmtPct(v, 0)} clean`,
         }}
         quadrants={{
           topRight: "Clean & reliable",
@@ -246,25 +255,27 @@ export function ToolsRankingQuadrant({
       y: i.failed,
       tasks: i.calls,
       lowHistory: i.thin,
-      detail: `${i.harnessLabel} · ${fmtCount(i.calls)} calls`,
+      detail: i.harnessLabel,
     }));
   if (points.length === 0) return null;
   return (
     <div className="tv-visual-block">
       <QuadrantScatter
         points={points}
-        unitLabel="calls"
+        unitLabel="tool calls"
         ariaLabel="Tools failure rate versus failed call volume quadrant"
-        subtitle="Top tools by failure rate vs. failed call volume (dot shade/size = call volume)"
+        subtitle="Top tools by failure rate vs. failed call volume (dot shade/size = tool calls)"
         xAxis={{
           label: "Failure rate (cleaner right →)",
           lowerRight: true,
           format: (v) => fmtPct(v),
+          readoutFormat: (v) => `${fmtPct(v)} fail`,
         }}
         yAxis={{
           label: "Failed calls (fewer up ↑)",
           higherUp: false,
           format: (v) => fmtCount(Math.round(v)),
+          readoutFormat: (v) => `${fmtCount(Math.round(v))} failed`,
         }}
         quadrants={{
           topRight: "Reliable tools",
@@ -311,6 +322,7 @@ export function FrictionKindsQuadrant({
           label: "Share of corrections (rarer right →)",
           lowerRight: true,
           format: (v) => fmtPct(v),
+          readoutFormat: (v) => `${fmtPct(v)} share`,
         }}
         yAxis={{
           label: "Mean rework severity (lighter up ↑)",
@@ -318,6 +330,7 @@ export function FrictionKindsQuadrant({
           min: 0,
           max: 2,
           format: (v) => v.toFixed(2),
+          readoutFormat: (v) => `${v.toFixed(2)} severity`,
         }}
         quadrants={{
           topRight: "Rare & minor",
@@ -336,6 +349,7 @@ export function SafetyProjectsQuadrant({ rows }: { rows: Row[] }) {
     const bucket = String(row["project_bucket"] ?? "");
     const calls = num(row["tool_calls"]);
     const sessions = Math.max(1, num(row["sessions"]));
+    const tasks = num(row["tasks"]) > 0 ? num(row["tasks"]) : sessions;
     if (!bucket || calls <= 0) continue;
     const secrets = num(row["secret_exposures"]);
     const pii = num(row["pii_exposures"]);
@@ -347,9 +361,9 @@ export function SafetyProjectsQuadrant({ rows }: { rows: Row[] }) {
       label: bucket,
       x: ratePer1k,
       y: secrets + pii,
-      tasks: sessions,
-      lowHistory: sessions < 5,
-      detail: `${fmtCount(totalEvents)} events / ${fmtCount(calls)} calls`,
+      tasks,
+      lowHistory: tasks < 5,
+      detail: secrets > 0 ? `${fmtCount(secrets)} secrets` : undefined,
     });
   }
   if (points.length === 0) return null;
@@ -357,18 +371,20 @@ export function SafetyProjectsQuadrant({ rows }: { rows: Row[] }) {
     <div className="tv-visual-block">
       <QuadrantScatter
         points={points}
-        unitLabel="sessions"
+        unitLabel="tasks"
         ariaLabel="Project safety event rate versus secret and PII exposures quadrant"
-        subtitle="Project safety event rate per 1k tool calls vs. credential & PII exposure count"
+        subtitle="Project safety density (per 1k tool calls) vs. secret & PII exposure count"
         xAxis={{
-          label: "Safety events / 1k calls (cleaner right →)",
+          label: "Safety events / 1k tool calls (cleaner right →)",
           lowerRight: true,
-          format: (v) => v.toFixed(1),
+          format: (v) => `${v.toFixed(1)}/1k`,
+          readoutFormat: (v) => `${v.toFixed(1)} events/1k calls`,
         }}
         yAxis={{
           label: "Secret + PII exposures (fewer up ↑)",
           higherUp: false,
           format: (v) => fmtCount(Math.round(v)),
+          readoutFormat: (v) => `${fmtCount(Math.round(v))} secret+PII`,
         }}
         quadrants={{
           topRight: "Low exposure",

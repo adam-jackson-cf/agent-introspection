@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { HoverTip } from "../components";
 import { fmtPct } from "../format";
 import { useChartInspection } from "./useChartInspection";
 
@@ -6,6 +7,7 @@ export type DonutSlice = {
   id: string;
   label: string;
   labelNode?: ReactNode;
+  tip?: ReactNode | string | undefined;
   value: number;
   sharePct: number;
   color: string;
@@ -138,6 +140,81 @@ function DonutSvg({
   );
 }
 
+function DonutSliceLabel({ slice }: { slice: DonutSlice }) {
+  const content = slice.labelNode ?? slice.label;
+  if (!slice.tip) return <span>{content}</span>;
+  return (
+    <HoverTip align="left" underline tip={slice.tip}>
+      <span tabIndex={0}>{content}</span>
+    </HoverTip>
+  );
+}
+
+function DonutSliceRow({
+  slice,
+  active,
+  hasSecondary,
+  onHover,
+  onPin,
+}: {
+  slice: DonutSlice;
+  active: string | null;
+  hasSecondary: boolean;
+  onHover: (id: string | null) => void;
+  onPin: (id: string) => void;
+}) {
+  const isHot = active === slice.id;
+  const dimmed = active !== null && !isHot;
+  const cls = [
+    "db-row",
+    hasSecondary ? "db-has-sec" : "",
+    isHot ? "is-hot" : "",
+    dimmed ? "is-dim" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return (
+    <div
+      role="listitem"
+      className={cls}
+      onMouseEnter={() => onHover(slice.id)}
+      onMouseLeave={() => onHover(null)}
+      onClick={() => onPin(slice.id)}
+    >
+      <span className="db-item-label">
+        <i
+          className="db-swatch"
+          style={{ background: slice.color }}
+          aria-hidden="true"
+        />
+        <DonutSliceLabel slice={slice} />
+      </span>
+      <span className="db-share-cell">
+        <strong>{fmtPct(slice.sharePct)}</strong>
+        <span className="db-sub">{slice.valueText}</span>
+      </span>
+      <div className="db-bar-track">
+        <i className="db-bar-mid" />
+        <span
+          className="db-bar-fill"
+          style={{
+            width: `${Math.max(1.5, Math.min(100, slice.sharePct))}%`,
+            background: slice.color,
+          }}
+        />
+      </div>
+      {hasSecondary && (
+        <span className="db-sec-cell">
+          <strong>{slice.secondaryText ?? "—"}</strong>
+          {slice.secondarySub && (
+            <span className="db-sub">{slice.secondarySub}</span>
+          )}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function DonutBreakdown({
   slices,
   centerValue,
@@ -196,59 +273,16 @@ export function DonutBreakdown({
             </span>
             {hasSecondary && <span className="num">{secondaryHeader}</span>}
           </div>
-          {slices.map((slice) => {
-            const isHot = active === slice.id;
-            const dimmed = active !== null && !isHot;
-            const cls = [
-              "db-row",
-              hasSecondary ? "db-has-sec" : "",
-              isHot ? "is-hot" : "",
-              dimmed ? "is-dim" : "",
-            ]
-              .filter(Boolean)
-              .join(" ");
-            return (
-              <div
-                key={slice.id}
-                role="listitem"
-                className={cls}
-                onMouseEnter={() => onHover(slice.id)}
-                onMouseLeave={() => onHover(null)}
-                onClick={() => onPin(slice.id)}
-              >
-                <span className="db-item-label">
-                  <i
-                    className="db-swatch"
-                    style={{ background: slice.color }}
-                    aria-hidden="true"
-                  />
-                  <span>{slice.labelNode ?? slice.label}</span>
-                </span>
-                <span className="db-share-cell">
-                  <strong>{fmtPct(slice.sharePct)}</strong>
-                  <span className="db-sub">{slice.valueText}</span>
-                </span>
-                <div className="db-bar-track">
-                  <i className="db-bar-mid" />
-                  <span
-                    className="db-bar-fill"
-                    style={{
-                      width: `${Math.max(1.5, Math.min(100, slice.sharePct))}%`,
-                      background: slice.color,
-                    }}
-                  />
-                </div>
-                {hasSecondary && (
-                  <span className="db-sec-cell">
-                    <strong>{slice.secondaryText ?? "—"}</strong>
-                    {slice.secondarySub && (
-                      <span className="db-sub">{slice.secondarySub}</span>
-                    )}
-                  </span>
-                )}
-              </div>
-            );
-          })}
+          {slices.map((slice) => (
+            <DonutSliceRow
+              key={slice.id}
+              slice={slice}
+              active={active}
+              hasSecondary={hasSecondary}
+              onHover={onHover}
+              onPin={onPin}
+            />
+          ))}
         </div>
       </div>
       {footer && <div className="db-foot">{footer}</div>}

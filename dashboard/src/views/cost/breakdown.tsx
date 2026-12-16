@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { Row } from "../../contracts";
 import { HoverTip, Panel, Section, ViewLink, useView } from "../../components";
+import { HeaderWithTip } from "../../visualizations/column-tips";
 import {
   compareNullableNumber,
   fmtCount,
@@ -173,13 +174,9 @@ function SortHeadCell<K extends string>({
       role="columnheader"
       aria-sort={ariaSortFor(active, sort.dir)}
     >
-      {tip ? (
-        <HoverTip align={numeric ? "right" : "left"} underline tip={tip}>
-          {button}
-        </HoverTip>
-      ) : (
-        button
-      )}
+      <HeaderWithTip label={label} tip={tip} align={numeric ? "right" : "left"}>
+        {button}
+      </HeaderWithTip>
     </div>
   );
 }

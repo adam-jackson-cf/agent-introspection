@@ -11,6 +11,10 @@ import {
   type WindowBaselineLabels,
 } from "../../format";
 import {
+  HeroDelta,
+  splitDailyVolumeDelta,
+} from "../../visualizations/hero-delta";
+import {
   buildBucketItems,
   classifySubagentShift,
   COMPACT_STATE_LABELS,
@@ -209,7 +213,15 @@ function ErroredWasteCard({
           </HoverTip>
         </span>
       </div>
-      <div className="highlight-hero">{fmtPct(shownRate)}</div>
+      <div className="highlight-hero">
+        {fmtPct(shownRate)}
+        <HeroDelta
+          current={trendRecent ?? shownRate}
+          prior={priorRate}
+          direction="lower"
+          windowLabel={baseline.compareShort}
+        />
+      </div>
       <HighlightMetaRows
         rows={[
           {
@@ -254,10 +266,12 @@ function tokenSplitText(part: number | null, total: number | null): string {
 
 function TotalSpendCard({
   kpi,
+  daily,
   buckets,
   scopedBucket,
 }: {
   kpi: Row;
+  daily: Row[];
   buckets: BucketSpendItem[];
   scopedBucket: string;
 }) {
@@ -308,6 +322,15 @@ function TotalSpendCard({
       <div className="highlight-hero">
         {totalTokens !== null ? fmtTokens(totalTokens) : "—"}
         <span className="highlight-hero-unit">tokens</span>
+        <HeroDelta
+          {...(() => {
+            const d = splitDailyVolumeDelta(daily, "total_tokens");
+            return { current: d.recent, prior: d.prior };
+          })()}
+          direction="neutral"
+          unit="pct"
+          windowLabel="Recent half vs. earlier half"
+        />
       </div>
       <HighlightMetaRows
         rows={[
@@ -409,7 +432,15 @@ function SubagentShareCard({
           </HoverTip>
         </span>
       </div>
-      <div className="highlight-hero">{fmtPct(shownShare)}</div>
+      <div className="highlight-hero">
+        {fmtPct(shownShare)}
+        <HeroDelta
+          current={recentShare ?? shownShare}
+          prior={priorShare}
+          direction="neutral"
+          windowLabel={baseline.compareShort}
+        />
+      </div>
       <HighlightMetaRows
         rows={[
           {
@@ -533,6 +564,13 @@ function UnitEfficiencyCard({
       <div className="highlight-hero">
         {perClean !== null ? fmtTokens(perClean) : "—"}
         <span className="highlight-hero-unit">tokens</span>
+        <HeroDelta
+          current={null}
+          prior={null}
+          direction="lower"
+          align="right"
+          windowLabel="Unit token baseline"
+        />
       </div>
       <HighlightMetaRows
         tipAlign="right"
@@ -612,7 +650,12 @@ export function CostHighlights({ data }: { data: Record<string, Row[]> }) {
         buckets={buckets}
         baseline={baseline}
       />
-      <TotalSpendCard kpi={kpi} buckets={buckets} scopedBucket={scopedBucket} />
+      <TotalSpendCard
+        kpi={kpi}
+        daily={data["daily"] ?? []}
+        buckets={buckets}
+        scopedBucket={scopedBucket}
+      />
       <SubagentShareCard
         kpi={kpi}
         trend={trend}

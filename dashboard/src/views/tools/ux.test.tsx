@@ -405,7 +405,8 @@ describe("Tools UX rendering", () => {
         />
       </ViewContext.Provider>,
     );
-    expect(html).toContain('<div class="highlight-hero">3.4%</div>');
+    expect(html).toContain('<div class="highlight-hero">3.4%<span');
+    expect(html).toContain("hero-delta is-good");
     expect(html).toContain("2.9% (−0.7 pp)");
   });
 

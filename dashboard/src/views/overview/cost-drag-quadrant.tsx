@@ -57,11 +57,13 @@ export function CostDragQuadrant({ projectRows }: { projectRows: Row[] }) {
           label: "Tokens per task (leaner right →)",
           lowerRight: true,
           format: (v) => fmtTokens(v),
+          readoutFormat: (v) => `${fmtTokens(v)}/task`,
         }}
         yAxis={{
           label: "Recovery time share (cleaner up ↑)",
           higherUp: false,
           format: (v) => fmtPct(v),
+          readoutFormat: (v) => `${fmtPct(v)} recovery time`,
         }}
         quadrants={{
           topRight: "Lean & smooth",

@@ -32,6 +32,7 @@ import {
   windowBaselineLabels,
   type WindowBaselineLabels,
 } from "../../format";
+import { HeroDelta } from "../../visualizations/hero-delta";
 import { VerificationDepthSection } from "./depth";
 import { VerificationGuardrailsSection, type AuditSubTab } from "./guardrails";
 import { VerificationProjectsSection } from "./projects";
@@ -359,7 +360,15 @@ function AbandonedRedCard({
           </HoverTip>
         </span>
       </div>
-      <div className="highlight-hero">{fmtPct(heroRate)}</div>
+      <div className="highlight-hero">
+        {fmtPct(heroRate)}
+        <HeroDelta
+          current={gateRecent ?? heroRate}
+          prior={prior}
+          direction="lower"
+          windowLabel={wl.compareShort}
+        />
+      </div>
       <HighlightMetaRows
         rows={[
           {
@@ -439,7 +448,15 @@ function VerifiedAfterEditCard({
           </HoverTip>
         </span>
       </div>
-      <div className="highlight-hero">{fmtPct(selectedRate)}</div>
+      <div className="highlight-hero">
+        {fmtPct(selectedRate)}
+        <HeroDelta
+          current={maybe(trend?.["recent_verify_rate"]) ?? selectedRate}
+          prior={verifyPrior}
+          direction="higher"
+          windowLabel={wl.compareShort}
+        />
+      </div>
       <HighlightMetaRows
         rows={[
           {
@@ -524,6 +541,12 @@ function PostEditDiffCard({
       </div>
       <div className="highlight-hero">
         {fmtPct(maybe(kpi["vcs_diff_rate"] ?? kpi["post_edit_diff_rate"]))}
+        <HeroDelta
+          current={null}
+          prior={null}
+          direction="higher"
+          windowLabel={wl.compareShort}
+        />
       </div>
       <HighlightMetaRows
         rows={[
@@ -604,7 +627,16 @@ function GateBypassesCard({
           </HoverTip>
         </span>
       </div>
-      <div className="highlight-hero">{fmtPct(selectedRate)}</div>
+      <div className="highlight-hero">
+        {fmtPct(selectedRate)}
+        <HeroDelta
+          current={maybe(trend?.["recent_gate_bypass_rate"]) ?? selectedRate}
+          prior={bypassPrior}
+          direction="lower"
+          align="right"
+          windowLabel={wl.compareShort}
+        />
+      </div>
       <HighlightMetaRows
         rows={[
           {

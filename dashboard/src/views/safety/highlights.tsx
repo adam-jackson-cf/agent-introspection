@@ -8,6 +8,7 @@ import {
   plural,
   windowBaselineLabels,
 } from "../../format";
+import { HeroDelta, safetyRatePair } from "../../visualizations/hero-delta";
 import {
   compareRate14dVs42d,
   DELTA_TO_CARD_STATE,
@@ -214,6 +215,16 @@ function SecretCard({
         <span className="highlight-hero-unit">
           {toolCalls > 0 ? `${fmtPer1k(per1k)} / 1k calls` : "events"}
         </span>
+        <HeroDelta
+          {...safetyRatePair(
+            summary,
+            "recent_14d_secrets",
+            "prior_42d_secrets",
+          )}
+          direction="lower"
+          unit="per1k"
+          windowLabel={trendLabel}
+        />
       </div>
       <MetaRows
         rows={[
@@ -289,6 +300,16 @@ function FixtureWarningCard({
         <span className="highlight-hero-unit">
           {toolCalls > 0 ? `${fmtPer1k(per1k)} / 1k calls` : "warnings"}
         </span>
+        <HeroDelta
+          {...safetyRatePair(
+            summary,
+            "recent_14d_fixture_warnings",
+            "prior_42d_fixture_warnings",
+          )}
+          direction="lower"
+          unit="per1k"
+          windowLabel={trendLabel}
+        />
       </div>
       <MetaRows
         rows={[
@@ -358,6 +379,12 @@ function PiiCard({
         <span className="highlight-hero-unit">
           {toolCalls > 0 ? `${fmtPer1k(per1k)} / 1k calls` : "email hits"}
         </span>
+        <HeroDelta
+          {...safetyRatePair(summary, "recent_14d_pii", "prior_42d_pii")}
+          direction="lower"
+          unit="per1k"
+          windowLabel={trendLabel}
+        />
       </div>
       <MetaRows
         rows={[
@@ -484,6 +511,19 @@ function RefusalCard({
         <span className="highlight-hero-unit">
           {refusalHeroUnit(missing, toolCalls, summary)}
         </span>
+        {!missing && (
+          <HeroDelta
+            {...safetyRatePair(
+              summary,
+              "recent_14d_refusals",
+              "prior_42d_refusals",
+              100,
+            )}
+            direction="lower"
+            unit="pp"
+            windowLabel={trendLabel}
+          />
+        )}
       </div>
       <MetaRows
         rows={[
@@ -556,6 +596,17 @@ function SensitiveCard({
         <span className="highlight-hero-unit">
           {toolCalls > 0 ? `${fmtPer1k(per1k)} / 1k calls` : "file & cmd hits"}
         </span>
+        <HeroDelta
+          {...safetyRatePair(
+            summary,
+            "recent_14d_sensitive",
+            "prior_42d_sensitive",
+          )}
+          direction="lower"
+          unit="per1k"
+          align="right"
+          windowLabel={trendLabel}
+        />
       </div>
       <MetaRows
         rows={[
@@ -566,9 +617,12 @@ function SensitiveCard({
             value: `${fmtCount(toolCalls)} tool calls`,
           },
           {
-            key: "sessions",
-            label: "Sessions",
-            value: plural(num(summary["sessions"]), "session"),
+            key: "tasks",
+            label: num(summary["tasks"]) > 0 ? "Tasks" : "Sessions",
+            value:
+              num(summary["tasks"]) > 0
+                ? plural(num(summary["tasks"]), "task")
+                : plural(num(summary["sessions"]), "session"),
           },
         ]}
       />

@@ -9,6 +9,7 @@ import {
   SessionLink,
   useView,
 } from "../../components";
+import { HeaderWithTip } from "../../visualizations/column-tips";
 import {
   compareNullableNumber,
   fmtCount,
@@ -121,13 +122,9 @@ function TailSortTh({
       className={numeric ? "cost-num" : undefined}
       aria-sort={ariaSortFor(active, sort.dir)}
     >
-      {tip ? (
-        <HoverTip align={numeric ? "right" : "left"} underline tip={tip}>
-          {button}
-        </HoverTip>
-      ) : (
-        button
-      )}
+      <HeaderWithTip label={label} tip={tip} align={numeric ? "right" : "left"}>
+        {button}
+      </HeaderWithTip>
     </th>
   );
 }
@@ -258,14 +255,6 @@ function TailSessionRow({
           </button>
         </td>
         <td>
-          <SessionLink
-            harness={item.harness}
-            session={item.sessionId}
-            tab="usage"
-            showCopy
-          />
-        </td>
-        <td>
           <HarnessName value={item.harness} />
         </td>
         <td>
@@ -294,6 +283,14 @@ function TailSessionRow({
           >
             <span>{fmtPct(item.cacheHitRate)}</span>
           </HoverTip>
+        </td>
+        <td>
+          <SessionLink
+            harness={item.harness}
+            session={item.sessionId}
+            tab="usage"
+            showCopy
+          />
         </td>
       </tr>
       {open && (
@@ -337,12 +334,11 @@ function TailSessionRow({
 const TRIGGER_OPTIONS: {
   id: TailTriggerFilter;
   label: string;
-  dotClass?: string;
 }[] = [
-  { id: "all", label: "All" },
-  { id: "both", label: "Tokens + time", dotClass: "cost-trigger-both" },
-  { id: "tokens", label: "Tokens", dotClass: "cost-trigger-tokens" },
-  { id: "duration", label: "Duration", dotClass: "cost-trigger-duration" },
+  { id: "all", label: "All triggers" },
+  { id: "both", label: "Tokens + time" },
+  { id: "tokens", label: "Tokens" },
+  { id: "duration", label: "Duration" },
 ];
 
 export function filterTailSessions(
@@ -404,37 +400,18 @@ function TailTableControls({
           placeholder="Search project, harness, model, or session..."
           aria-label="Search long-tail sessions"
         />
-        <div
-          className="cost-seg"
-          role="group"
+        <select
+          className="ui-filter-select"
           aria-label="Filter by tail trigger"
+          value={triggerFilter}
+          onChange={(e) => onTrigger(e.target.value as TailTriggerFilter)}
         >
           {TRIGGER_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              className={
-                triggerFilter === opt.id
-                  ? "cost-seg-btn active"
-                  : "cost-seg-btn"
-              }
-              data-label={opt.label}
-              data-has-dot={opt.dotClass ? "true" : undefined}
-              aria-pressed={triggerFilter === opt.id}
-              onClick={() => onTrigger(opt.id)}
-            >
-              <span className="cost-seg-inner">
-                {opt.dotClass && (
-                  <span
-                    className={`cost-trigger-dot ${opt.dotClass}`}
-                    aria-hidden="true"
-                  />
-                )}
-                {opt.label}
-              </span>
-            </button>
+            <option key={opt.id} value={opt.id}>
+              {opt.label}
+            </option>
           ))}
-        </div>
+        </select>
       </div>
       <span className="cost-scope-count">
         Showing {fmtCount(visibleCount)} of {fmtCount(filteredCount)} loaded
@@ -527,12 +504,6 @@ function TailSessionsTable({
             <tr>
               <th scope="col" aria-label="Expand" />
               <TailSortTh
-                label="Session"
-                colKey="sessionId"
-                sort={sort}
-                onClick={() => onSort("sessionId", "asc")}
-              />
-              <TailSortTh
                 label="Harness"
                 colKey="harness"
                 sort={sort}
@@ -578,6 +549,12 @@ function TailSessionsTable({
                 numeric
                 onClick={() => onSort("cacheHitRate")}
                 tip="Cached input tokens divided by total input tokens for this session. Higher is better ↑."
+              />
+              <TailSortTh
+                label="Session"
+                colKey="sessionId"
+                sort={sort}
+                onClick={() => onSort("sessionId", "asc")}
               />
             </tr>
           </thead>

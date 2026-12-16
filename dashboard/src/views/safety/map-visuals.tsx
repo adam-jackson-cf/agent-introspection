@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Row, SignalSupport } from "../../contracts";
-import { Panel, useView, ViewLink } from "../../components";
+import { Panel, useView } from "../../components";
 import { fmtCount } from "../../format";
 import { ComparisonRadar } from "../../visualizations/ComparisonRadar";
 import { DonutBreakdown } from "../../visualizations/DonutBreakdown";
@@ -8,6 +8,11 @@ import {
   QuadrantScatter,
   type QuadrantPoint,
 } from "../../visualizations/QuadrantScatter";
+import {
+  RadarProjectSelect,
+  resolveRadarProjectSelection,
+  toAllProjectsMedianSpokes,
+} from "../../visualizations/radar-picker";
 import {
   buildSafetyMixSlices,
   buildSafetyRadarSpokes,
@@ -33,7 +38,16 @@ const SAFETY_MAP_GUIDE = (
     <li>
       <strong>4-Quadrant Safety Map:</strong> plots projects with recorded tool
       calls using <strong>fewer exposures up and right</strong>. Dashed lines
-      mark active medians; dot shade and size scale with session count.
+      mark active medians; dot shade and size scale with{" "}
+      <strong>task volume</strong> (matching the top-right scope counter), while
+      density is normalized per 1,000 tool calls (actions executed inside
+      tasks).
+    </li>
+    <li>
+      <strong>Extreme outliers &amp; zoom:</strong> when one repo skews the
+      axes, the chart auto-focuses the main cluster and pins extreme outliers to
+      the edge — use <strong>Show all</strong> or <strong>+/−</strong> (or drag
+      across the plot) to zoom.
     </li>
     <li>
       <strong>Click any dot</strong> to inspect its 5-pillar safety profile
@@ -50,8 +64,8 @@ const SAFETY_RADAR_GUIDE = (
       scale (outward = fewer exposures &amp; cleaner sessions).
     </li>
     <li>
-      <strong>Hover or click any vertex</strong> for observed rates and delta
-      versus median.
+      <strong>Hover or click any vertex</strong> for observed rates (per 1k tool
+      calls) and delta versus median.
     </li>
   </ul>
 );
@@ -60,32 +74,13 @@ function resolveMixSource(summary: Row | undefined, byProject: Row[]): Row[] {
   return summary && Object.keys(summary).length > 0 ? [summary] : byProject;
 }
 
-function buildSafetyFilterAction(
-  selectedBucket: string | undefined,
-  activeBucket: string | undefined,
-) {
-  if (!selectedBucket) return undefined;
-  const filteredToSelected = activeBucket === selectedBucket;
-  return (
-    <ViewLink
-      view="safety"
-      filterPatch={{
-        project_bucket: filteredToSelected ? undefined : selectedBucket,
-      }}
-      ariaLabel={
-        filteredToSelected
-          ? "Clear project filter to compare all projects"
-          : `Filter Safety to ${selectedBucket}`
-      }
-    >
-      {filteredToSelected
-        ? "Compare all projects"
-        : `Filter to ${selectedBucket} →`}
-    </ViewLink>
-  );
-}
-
-function safetyRadarMeta(projectCount: number) {
+function safetyRadarMeta(projectCount: number, isAllMode: boolean) {
+  if (isAllMode) {
+    return {
+      baselineLabel: "Active median",
+      stageTitle: "All projects median · 0–100 (pick a project to compare)",
+    };
+  }
   if (projectCount > 1) {
     return {
       baselineLabel: "Active median",
@@ -94,35 +89,7 @@ function safetyRadarMeta(projectCount: number) {
   }
   return {
     baselineLabel: "Single project",
-    stageTitle:
-      "Single-project scope · click Compare all projects for peer median",
-  };
-}
-
-function resolveSafetySelection(
-  stats: ReturnType<typeof toSafetyProjectStats>,
-  points: QuadrantPoint[],
-  selectedId: string,
-  filterBucket: string | undefined,
-) {
-  const firstPoint = points[0];
-  const firstStat = stats[0];
-  const defaultId = firstPoint
-    ? firstPoint.id
-    : firstStat
-      ? firstStat.bucket
-      : "";
-  const selected = stats.find((s) => s.bucket === selectedId) ?? firstStat;
-  const selectedBucket = selected ? selected.bucket : undefined;
-  return {
-    defaultId,
-    selected,
-    selectedBucket,
-    subjectLabel: selectedBucket ?? filterBucket ?? "Active scope",
-    emptyHint:
-      points.length === 0
-        ? "No project-level safety records with tool calls in the active scope."
-        : undefined,
+    stageTitle: "Single-project scope · select All projects for peer median",
   };
 }
 
@@ -137,7 +104,7 @@ export function SafetyMapVisuals({
   toolRefusalsMissing: SignalSupport[] | null;
   panelSignals: string[];
 }) {
-  const { filters } = useView();
+  const { filters, viewHref, navigate } = useView();
   const stats = toSafetyProjectStats(byProject);
   const { slices, total } = buildSafetyMixSlices(
     resolveMixSource(summary, byProject),
@@ -148,31 +115,57 @@ export function SafetyMapVisuals({
     label: s.bucket,
     x: s.ratePer1k,
     y: s.secrets + s.pii,
-    tasks: s.sessions,
-    lowHistory: s.sessions < 5,
-    detail: `${fmtCount(s.calls)} calls · ${fmtCount(s.secrets)} secrets`,
+    tasks: s.tasks,
+    lowHistory: s.tasks < 5,
+    detail: s.secrets > 0 ? `${fmtCount(s.secrets)} secrets` : undefined,
   }));
 
-  const [selectedId, setSelectedId] = useState<string>(
-    () => points[0]?.id ?? stats[0]?.bucket ?? "",
-  );
-  const sel = resolveSafetySelection(
-    stats,
-    points,
+  const firstId = points[0]?.id ?? stats[0]?.bucket ?? "";
+  const [selectedId, setSelectedId] = useState<string>(firstId);
+  const sel = resolveRadarProjectSelection({
+    items: stats,
+    getId: (s) => s.bucket,
     selectedId,
-    filters.project_bucket,
-  );
+    globalProjectFilter: filters.project_bucket,
+    defaultId: firstId,
+  });
   useEffect(() => {
-    if (!stats.some((s) => s.bucket === selectedId)) {
+    if (selectedId !== "" && !stats.some((s) => s.bucket === selectedId)) {
       setSelectedId(sel.defaultId);
     }
   }, [sel.defaultId, selectedId, stats]);
 
-  const filterAction = buildSafetyFilterAction(
-    sel.selectedBucket,
-    filters.project_bucket,
+  const baseSpokes = buildSafetyRadarSpokes(
+    sel.anchor,
+    stats,
+    toolRefusalsMissing,
   );
-  const radarMeta = safetyRadarMeta(stats.length);
+  const spokes = sel.isAllMode
+    ? toAllProjectsMedianSpokes(baseSpokes)
+    : baseSpokes;
+  const radarMeta = safetyRadarMeta(stats.length, sel.isAllMode);
+  const emptyHint =
+    points.length === 0
+      ? "No project-level safety records with tool calls in the active scope."
+      : undefined;
+
+  const projectPicker = (
+    <RadarProjectSelect
+      projects={stats.map((s) => ({
+        id: s.bucket,
+        label: s.bucket,
+        count: s.tasks,
+        unit: "tasks",
+      }))}
+      selectedId={sel.selectedId}
+      globalProjectFilter={filters.project_bucket}
+      onSelectLocal={setSelectedId}
+      onClearGlobalProject={() => {
+        const next = { ...filters, project_bucket: undefined };
+        navigate(viewHref("safety", next), next);
+      }}
+    />
+  );
 
   return (
     <>
@@ -202,7 +195,7 @@ export function SafetyMapVisuals({
       <Panel
         id="safety-map-quadrant"
         title="Safety map"
-        titleTip="Compare project safety event density against secret & PII exposure count. Click any dot to inspect its 5-pillar radar below."
+        titleTip="Compare project safety event density (per 1k tool calls) against secret & PII exposure count. Dot size scales with task volume; click any dot to inspect its 5-pillar radar below."
         signals={panelSignals}
         source="by_project"
         span={12}
@@ -213,21 +206,23 @@ export function SafetyMapVisuals({
       >
         <QuadrantScatter
           points={points}
-          selectedId={sel.selectedBucket}
+          selectedId={sel.selected?.bucket}
           onSelect={setSelectedId}
-          unitLabel="sessions"
+          unitLabel="tasks"
           ariaLabel="Project safety event density versus secret and PII exposures quadrant"
-          subtitle="Projects by safety event density vs. secret + PII count (click any dot to inspect below)"
-          emptyHint={sel.emptyHint}
+          subtitle="Projects by safety density (per 1k tool calls) vs. secret + PII count"
+          emptyHint={emptyHint}
           xAxis={{
-            label: "Safety events per 1k calls (cleaner right →)",
+            label: "Safety events per 1k tool calls (cleaner right →)",
             lowerRight: true,
             format: (v) => `${v.toFixed(1)}/1k`,
+            readoutFormat: (v) => `${v.toFixed(1)} events/1k calls`,
           }}
           yAxis={{
             label: "Secret + PII exposures (fewer up ↑)",
             higherUp: false,
             format: (v) => fmtCount(Math.round(v)),
+            readoutFormat: (v) => `${fmtCount(Math.round(v))} secret+PII`,
           }}
           quadrants={{
             topRight: "Clean posture",
@@ -248,14 +243,10 @@ export function SafetyMapVisuals({
         dataQ="TH-13"
         hideContributors
         chartGuide={SAFETY_RADAR_GUIDE}
-        headerAction={filterAction}
+        headerAction={projectPicker}
       >
         <ComparisonRadar
-          spokes={buildSafetyRadarSpokes(
-            sel.selected,
-            stats,
-            toolRefusalsMissing,
-          )}
+          spokes={spokes}
           subjectLabel={sel.subjectLabel}
           baselineLabel={radarMeta.baselineLabel}
           stageTitle={radarMeta.stageTitle}

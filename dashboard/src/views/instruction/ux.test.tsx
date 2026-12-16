@@ -413,9 +413,10 @@ describe("Instruction view tabs (Lab Notebook exemplar)", () => {
         <Instruction data={diverged} initialTab="compliance" />
       </ViewContext.Provider>,
     );
-    expect(html).toContain('<div class="highlight-hero">9.0%</div>');
+    expect(html).toContain('<div class="highlight-hero">9.0%<span');
     expect(html).toContain("28.0% vs 14.0%");
-    expect(html).toContain('<div class="highlight-hero">1.0%</div>');
+    expect(html).toContain('<div class="highlight-hero">1.0%<span');
+    expect(html).toContain("hero-delta is-bad");
     expect(html).toContain("6.0% vs 2.0%");
     expect(html).not.toContain("14.0% (−5.0 pp)");
   });

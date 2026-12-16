@@ -13,6 +13,13 @@ import {
   DAY_KEY_MOVES,
   useDayInteraction,
 } from "./visualizations/useChartInspection";
+import {
+  buildDailyZoomProps,
+  ChartTrackHeader,
+  dailyDataMax,
+  MAX_DAILY_ZOOM,
+} from "./visualizations/daily-zoom";
+import { ExpandChevron } from "./visualizations/expand-chevron";
 
 export type Series = {
   key: string;
@@ -884,36 +891,6 @@ function ThinMarkerNote({
   );
 }
 
-function ChartTrackHeader({
-  title,
-  swatch,
-  stat,
-  hint,
-}: {
-  title?: string | undefined;
-  swatch?: string | undefined;
-  stat?: ReactNode;
-  hint?: string | undefined;
-}) {
-  if (!title && !hint && !stat) return null;
-  return (
-    <div className="chart-track-head">
-      <div className="chart-track-left">
-        {swatch && (
-          <i
-            className="chart-track-swatch"
-            style={{ background: swatch }}
-            aria-hidden="true"
-          />
-        )}
-        <span className="chart-track-title">{title ?? ""}</span>
-        {stat && <span className="chart-track-stat">{stat}</span>}
-      </div>
-      {hint && <span className="chart-track-hint">{hint}</span>}
-    </div>
-  );
-}
-
 const resolveSyncedIndex = (
   rows: Row[],
   localHover: number | null,
@@ -986,19 +963,37 @@ export function DailyChart({
   hideLegend?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const [yZoom, setYZoom] = useState(0);
   const rows = continuousDays(sparse, useContext(DayRangeContext));
   const measuredWidth = useWidth(ref, rows.length > 0);
   const width = fixedWidth ?? measuredWidth;
   const panel = useContext(PanelContext);
   const resolvedKind = resolveChartKind(seriesKind, kind);
   const dayUi = useDayInteraction({ rows, onHoverDay, pinnedDay, onPinDay });
-  const plot = makePlot(
+  const padRight = padRightFor(baselineRef);
+  const basePlot = makePlot(
     rows,
     series,
     resolvedKind,
-    { max, fixed, height, padRight: padRightFor(baselineRef) },
+    { max, fixed, height, padRight },
     width,
   );
+  const zoom = buildDailyZoomProps({
+    baseTop: basePlot.top,
+    rawMax: dailyDataMax(rows, series, resolvedKind),
+    height,
+    zoomLevel: yZoom,
+  });
+  const plot =
+    yZoom === 0
+      ? basePlot
+      : makePlot(
+          rows,
+          series,
+          resolvedKind,
+          { max: zoom.top, fixed: true, height, padRight },
+          width,
+        );
   const shown = resolveSyncedIndex(
     rows,
     dayUi.hoverIdx,
@@ -1039,6 +1034,10 @@ export function DailyChart({
         swatch={trackSwatch}
         stat={trackStat}
         hint={polarityHint}
+        zoom={zoom.headerZoom}
+        onZoomIn={() => setYZoom((z) => Math.min(MAX_DAILY_ZOOM, z + 1))}
+        onZoomOut={() => setYZoom((z) => z - 1)}
+        onReset={() => setYZoom(0)}
       />
       {showLegend && <Legend series={series} />}
       {width > 0 && (
@@ -1396,21 +1395,21 @@ export function TrackedBarList({
           <div key={row.key} className="bar-row-wrap" role="listitem">
             <div className="bar-row" style={gridStyle}>
               <span className="bar-col-label">
-                {row.stateMark && (
-                  <span className="bar-state-mark">{row.stateMark}</span>
-                )}
-                <span className="bar-label-text">{row.label}</span>
                 {hasDetail && (
                   <button
                     type="button"
-                    className="bar-detail-toggle"
+                    className="spark-expand-btn"
                     aria-expanded={isOpen}
                     aria-label={`Toggle details for ${row.ariaLabel ?? (typeof row.label === "string" ? row.label : row.key)}`}
                     onClick={() => setExpanded(isOpen ? null : row.key)}
                   >
-                    {isOpen ? "▾" : "▸"}
+                    <ExpandChevron open={isOpen} />
                   </button>
                 )}
+                {row.stateMark && (
+                  <span className="bar-state-mark">{row.stateMark}</span>
+                )}
+                <span className="bar-label-text">{row.label}</span>
               </span>
               {row.bars.map((bar, index) => (
                 <TrackedBarCell key={index} bar={bar} />

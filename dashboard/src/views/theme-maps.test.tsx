@@ -81,7 +81,7 @@ describe("Theme tab ordering (Map/Overview first, Daily trajectories last)", () 
 });
 
 describe("Theme map visual modules", () => {
-  test("VerificationMapVisuals renders QuadrantScatter, 5-axis ComparisonRadar, and project filter link", () => {
+  test("VerificationMapVisuals renders QuadrantScatter, 5-axis ComparisonRadar, and unified project dropdown", () => {
     const rows: Row[] = [
       {
         project_bucket: "agent-introspection",
@@ -112,7 +112,9 @@ describe("Theme map visual modules", () => {
     expect(html).toContain("Verification map");
     expect(html).toContain("Project vs median");
     expect(html).toContain("Selected project vs verification median");
-    expect(html).toContain("Filter to agent-introspection");
+    expect(html).toContain('aria-label="Inspect project on radar"');
+    expect(html).toContain("All projects (2)");
+    expect(html).not.toContain("Filter to agent-introspection");
     expect(html).toContain("Verified after edit");
     expect(html).toContain("Gate discipline");
   });
@@ -147,13 +149,16 @@ describe("Theme map visual modules", () => {
     expect(html).toContain("Project vs median");
     expect(html).toContain("Rule adherence");
     expect(html).toContain("Context recall");
-    expect(html).toContain("Filter to agent-introspection");
+    expect(html).toContain('aria-label="Inspect project on radar"');
+    expect(html).toContain("All projects (2)");
+    expect(html).not.toContain("Filter to agent-introspection");
   });
 
   test("SafetyMapVisuals renders exposure mix Donut, QuadrantScatter, and 5-axis ComparisonRadar", () => {
     const byProject: Row[] = [
       {
         project_bucket: "agent-introspection",
+        tasks: 80,
         sessions: 25,
         flagged_sessions: 3,
         tool_calls: 1200,
@@ -165,6 +170,7 @@ describe("Theme map visual modules", () => {
       },
       {
         project_bucket: "core-api",
+        tasks: 55,
         sessions: 18,
         flagged_sessions: 6,
         tool_calls: 900,
@@ -186,7 +192,13 @@ describe("Theme map visual modules", () => {
     expect(html).toContain("Safety map");
     expect(html).toContain("Project vs median");
     expect(html).toContain("Secret hygiene");
-    expect(html).toContain("Filter to agent-introspection");
+    expect(html).toContain("Darker &amp; larger = more tasks");
+    expect(html).toContain("80 tasks");
+    expect(html).toContain("events/1k calls");
+    expect(html).toContain("secret+PII");
+    expect(html).toContain('aria-label="Inspect project on radar"');
+    expect(html).toContain("All projects (2)");
+    expect(html).not.toContain("Filter to agent-introspection");
   });
 
   test("CostMapVisuals renders Cost efficiency map quadrant for multi-project buckets", () => {

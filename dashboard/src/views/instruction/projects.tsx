@@ -11,6 +11,8 @@ import {
   plural,
 } from "../../format";
 import { InstructionMapVisuals } from "./map-visuals";
+import { ExpandChevron } from "../../visualizations/expand-chevron";
+import { HeaderWithTip } from "../../visualizations/column-tips";
 import {
   INSTR_COLORS,
   medianOf,
@@ -366,14 +368,7 @@ function ProjectComparisonRow({
             aria-label={`${expanded ? "Collapse" : "Expand"} details for ${item.bucket || "project"}`}
             onClick={onToggle}
           >
-            <span
-              className={
-                expanded ? "spark-expand-icon is-open" : "spark-expand-icon"
-              }
-              aria-hidden="true"
-            >
-              ▸
-            </span>
+            <ExpandChevron open={expanded} />
           </button>
           <div className="instr-project-stack">
             {item.bucket ? (
@@ -472,12 +467,14 @@ function ProjectSortCell({
       role="columnheader"
       aria-sort={ariaSortFor(active, sort.dir)}
     >
-      <button type="button" className={btnCls} onClick={onClick}>
-        {label}
-        <span className="instr-sort-glyph" aria-hidden="true">
-          {sortGlyph(active, sort.dir)}
-        </span>
-      </button>
+      <HeaderWithTip label={label} align={numeric ? "right" : "left"}>
+        <button type="button" className={btnCls} onClick={onClick}>
+          {label}
+          <span className="instr-sort-glyph" aria-hidden="true">
+            {sortGlyph(active, sort.dir)}
+          </span>
+        </button>
+      </HeaderWithTip>
     </div>
   );
 }

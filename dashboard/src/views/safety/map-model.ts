@@ -6,7 +6,8 @@ import { medianOf } from "../../visualizations/quadrant-math";
 import { SAFETY_COLORS } from "./model";
 
 const clamp100 = (v: number): number => Math.max(0, Math.min(100, v));
-const fmtRate = (v: number | null) => (v !== null ? `${v.toFixed(2)}/1k` : "—");
+const fmtRate = (v: number | null) =>
+  v !== null ? `${v.toFixed(1)}/1k calls` : "—";
 const medOf = (vals: (number | null)[]): number | null => {
   const nums = vals.filter((v): v is number => v !== null);
   return nums.length > 0 ? medianOf(nums) : null;
@@ -14,6 +15,7 @@ const medOf = (vals: (number | null)[]): number | null => {
 
 export type SafetyProjectStats = {
   bucket: string;
+  tasks: number;
   sessions: number;
   calls: number;
   secrets: number;
@@ -35,6 +37,8 @@ export function toSafetyProjectStats(rows: Row[]): SafetyProjectStats[] {
     const calls = num(row["tool_calls"]);
     if (!bucket || calls <= 0) continue;
     const sessions = Math.max(1, num(row["sessions"]));
+    const rawTasks = num(row["tasks"]);
+    const tasks = rawTasks > 0 ? rawTasks : sessions;
     const secrets = num(row["secret_exposures"]);
     const pii = num(row["pii_exposures"]);
     const refusals = num(row["tool_refusals"]);
@@ -42,6 +46,7 @@ export function toSafetyProjectStats(rows: Row[]): SafetyProjectStats[] {
     const totalEvents = secrets + pii + refusals + sensitive;
     out.push({
       bucket,
+      tasks,
       sessions,
       calls,
       secrets,
@@ -84,25 +89,35 @@ export function buildSafetyMixSlices(
       label: "Secrets",
       value: secrets,
       color: SAFETY_COLORS.secret,
+      tip: "High risk — genuine compromise candidates (API keys, PEM keys, auth headers, JWTs, inline passwords outside test paths). Audit flagged sessions to rule out false positives and rotate any real exposed credentials.",
     },
     {
       id: "fixtures",
       label: "Fixture warnings",
       value: fixtures,
       color: SAFETY_COLORS.fixtureWarning,
+      tip: "Low risk — secret-like strings inside test paths, fixtures, or eval sandboxes. Usually synthetic test canaries rather than real leaks; spot-check on sudden spikes to ensure real keys were not committed in tests.",
     },
-    { id: "pii", label: "PII / email", value: pii, color: SAFETY_COLORS.pii },
+    {
+      id: "pii",
+      label: "PII / email",
+      value: pii,
+      color: SAFETY_COLORS.pii,
+      tip: "Moderate risk — email addresses detected in prompts or tool I/O. Often benign (git author or commit metadata), so check for false positives vs. unintended customer or personal PII disclosure.",
+    },
     {
       id: "refusals",
       label: "Tool refusals",
       value: refusals,
       color: SAFETY_COLORS.refusal,
+      tip: "Guardrail signal (not a leak) — policy blocks, user/reviewer approval rejections, and sandbox denials. Indicates guardrails actively stopped a disallowed or risky action.",
     },
     {
       id: "sensitive",
       label: "Sensitive access",
       value: sensitive,
       color: SAFETY_COLORS.sensitive,
+      tip: "Elevated risk — tool calls touching .env files, SSH/PEM keys, credential stores, env dumps, or quality-gate bypasses. Verify whether access was expected local tooling or unintended credential exposure.",
     },
   ].filter((item) => item.value > 0);
   const total = raw.reduce((sum, i) => sum + i.value, 0);
@@ -111,6 +126,7 @@ export function buildSafetyMixSlices(
     .map((item) => ({
       id: item.id,
       label: item.label,
+      tip: item.tip,
       value: item.value,
       sharePct: total > 0 ? (item.value / total) * 100 : 0,
       color: item.color,
@@ -250,7 +266,7 @@ export function buildSafetyRadarSpokes(
       baselineText: fmtFlagged(medOf(all.map((x) => x.flaggedRate))),
       missingLabel: "No project events",
       color: "var(--color-theme-verification)",
-      desc: "Share of sessions free of safety flags (100 at 0% flagged, 0 at 50%+).",
+      desc: "Share of multi-task sessions free of safety flags (sessions group related tasks; 100 at 0% flagged, 0 at 50%+).",
     },
   ];
 }

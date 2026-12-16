@@ -513,9 +513,10 @@ describe("Friction view tabs (Lab Notebook exemplar)", () => {
         <Friction data={diverged} initialTab="trends" />
       </ViewContext.Provider>,
     );
-    expect(html).toContain('<div class="highlight-hero">10.0%</div>');
+    expect(html).toContain('<div class="highlight-hero">10.0%<span');
     expect(html).toContain("30.0% vs 15.0%");
-    expect(html).toContain('<div class="highlight-hero">12.0%</div>');
+    expect(html).toContain('<div class="highlight-hero">12.0%<span');
+    expect(html).toContain("hero-delta is-bad");
     expect(html).toContain("25.0% vs 15.0%");
     expect(html).toContain("Up +10.0 pp");
     expect(html).not.toContain("15.0% (−5.0 pp)");

@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
-import { Panel, useView, ViewLink } from "../../components";
+import { Panel, useView } from "../../components";
 import { fmtCount, fmtPct } from "../../format";
 import { ComparisonRadar } from "../../visualizations/ComparisonRadar";
 import {
   QuadrantScatter,
   type QuadrantPoint,
 } from "../../visualizations/QuadrantScatter";
+import {
+  RadarProjectSelect,
+  resolveRadarProjectSelection,
+  toAllProjectsMedianSpokes,
+} from "../../visualizations/radar-picker";
 import {
   buildInstructionRadarSpokes,
   type InstructionProjectDatum,
@@ -18,7 +23,8 @@ const INSTR_MAP_GUIDE = (
     <li>
       <strong>4-Quadrant Instruction Map:</strong> plots projects with labelled
       follow-up prompts using <strong>cleaner compliance up and right</strong>.
-      Dashed lines mark active medians; dot shade and size scale with tasks.
+      Dashed lines mark active medians; dot shade and size scale with{" "}
+      <strong>task volume</strong>.
     </li>
     <li>
       <strong>Top-right quadrant:</strong> compliant projects;{" "}
@@ -45,32 +51,13 @@ const INSTR_RADAR_GUIDE = (
   </ul>
 );
 
-function buildInstructionFilterAction(
-  selectedBucket: string | undefined,
-  activeBucket: string | undefined,
-) {
-  if (!selectedBucket) return undefined;
-  const filteredToSelected = activeBucket === selectedBucket;
-  return (
-    <ViewLink
-      view="instruction"
-      filterPatch={{
-        project_bucket: filteredToSelected ? undefined : selectedBucket,
-      }}
-      ariaLabel={
-        filteredToSelected
-          ? "Clear project filter to compare all projects"
-          : `Filter Instruction to ${selectedBucket}`
-      }
-    >
-      {filteredToSelected
-        ? "Compare all projects"
-        : `Filter to ${selectedBucket} →`}
-    </ViewLink>
-  );
-}
-
-function instrRadarMeta(projectCount: number) {
+function instrRadarMeta(projectCount: number, isAllMode: boolean) {
+  if (isAllMode) {
+    return {
+      baselineLabel: "Active median",
+      stageTitle: "All projects median · 0–100 (pick a project to compare)",
+    };
+  }
   if (projectCount > 1) {
     return {
       baselineLabel: "Active median",
@@ -79,35 +66,7 @@ function instrRadarMeta(projectCount: number) {
   }
   return {
     baselineLabel: "Single project",
-    stageTitle:
-      "Single-project scope · click Compare all projects for peer median",
-  };
-}
-
-function resolveInstructionSelection(
-  items: InstructionProjectDatum[],
-  points: QuadrantPoint[],
-  selectedId: string,
-  filterBucket: string | undefined,
-) {
-  const firstPoint = points[0];
-  const firstItem = items[0];
-  const defaultId = firstPoint
-    ? firstPoint.id
-    : firstItem
-      ? firstItem.bucket
-      : "";
-  const selected = items.find((i) => i.bucket === selectedId) ?? firstItem;
-  const selectedBucket = selected ? selected.bucket : undefined;
-  return {
-    defaultId,
-    selected,
-    selectedBucket,
-    subjectLabel: selectedBucket ?? filterBucket ?? "Active scope",
-    emptyHint:
-      points.length === 0
-        ? "No projects with labelled follow-up prompts in the active scope."
-        : undefined,
+    stageTitle: "Single-project scope · select All projects for peer median",
   };
 }
 
@@ -118,7 +77,7 @@ export function InstructionMapVisuals({
   items: InstructionProjectDatum[];
   minRateN: number;
 }) {
-  const { filters } = useView();
+  const { filters, viewHref, navigate } = useView();
   const points: QuadrantPoint[] = items
     .filter((i) => i.ignoredRate !== null && i.missedRate !== null)
     .map((i) => ({
@@ -128,31 +87,51 @@ export function InstructionMapVisuals({
       y: i.missedRate!,
       tasks: i.tasks,
       lowHistory: i.labelled < minRateN,
-      detail: `${fmtCount(i.labelled)} labelled`,
+      detail: `${fmtCount(i.labelled)} labelled prompts`,
     }));
 
-  const [selectedId, setSelectedId] = useState<string>(
-    () => points[0]?.id ?? items[0]?.bucket ?? "",
-  );
-  const sel = resolveInstructionSelection(
+  const firstId = points[0]?.id ?? items[0]?.bucket ?? "";
+  const [selectedId, setSelectedId] = useState<string>(firstId);
+  const sel = resolveRadarProjectSelection({
     items,
-    points,
+    getId: (i) => i.bucket,
     selectedId,
-    filters.project_bucket,
-  );
-
+    globalProjectFilter: filters.project_bucket,
+    defaultId: firstId,
+  });
   useEffect(() => {
-    if (!items.some((i) => i.bucket === selectedId)) {
+    if (selectedId !== "" && !items.some((i) => i.bucket === selectedId)) {
       setSelectedId(sel.defaultId);
     }
   }, [sel.defaultId, items, selectedId]);
 
-  const spokes = buildInstructionRadarSpokes(sel.selected, items);
-  const filterAction = buildInstructionFilterAction(
-    sel.selectedBucket,
-    filters.project_bucket,
+  const baseSpokes = buildInstructionRadarSpokes(sel.anchor, items);
+  const spokes = sel.isAllMode
+    ? toAllProjectsMedianSpokes(baseSpokes)
+    : baseSpokes;
+  const radarMeta = instrRadarMeta(items.length, sel.isAllMode);
+  const emptyHint =
+    points.length === 0
+      ? "No projects with labelled follow-up prompts in the active scope."
+      : undefined;
+
+  const projectPicker = (
+    <RadarProjectSelect
+      projects={items.map((i) => ({
+        id: i.bucket,
+        label: i.bucket,
+        count: i.tasks,
+        unit: "tasks",
+      }))}
+      selectedId={sel.selectedId}
+      globalProjectFilter={filters.project_bucket}
+      onSelectLocal={setSelectedId}
+      onClearGlobalProject={() => {
+        const next = { ...filters, project_bucket: undefined };
+        navigate(viewHref("instruction", next), next);
+      }}
+    />
   );
-  const radarMeta = instrRadarMeta(items.length);
 
   return (
     <>
@@ -170,20 +149,22 @@ export function InstructionMapVisuals({
       >
         <QuadrantScatter
           points={points}
-          selectedId={sel.selectedBucket}
+          selectedId={sel.selected?.bucket}
           onSelect={setSelectedId}
           ariaLabel="Project ignored instructions versus missed context quadrant"
-          subtitle="Where projects land on ignored instructions vs. missed context (click any dot to inspect below)"
-          emptyHint={sel.emptyHint}
+          subtitle="Where projects land on ignored instructions vs. missed context"
+          emptyHint={emptyHint}
           xAxis={{
             label: "Ignored instruction rate (cleaner right →)",
             lowerRight: true,
             format: (v) => fmtPct(v),
+            readoutFormat: (v) => `${fmtPct(v)} ignored`,
           }}
           yAxis={{
             label: "Missed context rate (cleaner up ↑)",
             higherUp: false,
             format: (v) => fmtPct(v),
+            readoutFormat: (v) => `${fmtPct(v)} missed context`,
           }}
           quadrants={{
             topRight: "Compliant",
@@ -204,7 +185,7 @@ export function InstructionMapVisuals({
         dataQ="Q9"
         hideContributors
         chartGuide={INSTR_RADAR_GUIDE}
-        headerAction={filterAction}
+        headerAction={projectPicker}
       >
         <ComparisonRadar
           spokes={spokes}

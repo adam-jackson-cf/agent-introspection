@@ -783,7 +783,7 @@ function QuickRangePills({
   const keys = QUICK_RANGE_KEYS.filter((k) => k in presets);
   return (
     <div className="aa-range-group">
-      <HoverTip align="left" tip={tip}>
+      <HoverTip align="left" underline={false} tip={tip}>
         <div
           className="aa-segmented"
           role="group"
