@@ -181,7 +181,7 @@ export function collectMovedComments(
   const comments = new Map<string, string[]>();
   let pending: string[] = [];
   let covered = -1;
-  for (const index of [...dropped].toSorted((a, b) => a - b)) {
+  for (const index of [...dropped].sort((a, b) => a - b)) {
     const statement = starts.get(index);
     if (statement !== undefined) {
       const found: string[] = [];

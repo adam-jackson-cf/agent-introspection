@@ -288,7 +288,7 @@ export function sqlParts(): Record<string, string> {
     git_mutating_subs: sqlList(GIT_MUTATING_SUBS),
     git_chain_subs: sqlList(GIT_CHAIN_SUBS),
     script_runners: sqlList(SCRIPT_RUNNERS),
-    subcommand_heads: sqlList(SUBCOMMAND_HEADS.toSorted()),
+    subcommand_heads: sqlList([...SUBCOMMAND_HEADS].sort()),
     kinds: kindArraySql(),
     gate: GATE_PATTERNS.map((p) => `match(j, ${lit(p)})`).join(" OR "),
   };

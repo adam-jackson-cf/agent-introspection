@@ -325,7 +325,7 @@ describe("config-writers.ts core JSON, TOML, dotenv, backup, atomicWrite", () =>
       expect(readFileSync(bak, "utf8")).toBe("before");
       expect(readFileSync(target, "utf8")).toBe("after");
       expect(statSync(target).mode & 0o777).toBe(0o640);
-      expect(readdirSync(dir).toSorted()).toEqual([
+      expect([...readdirSync(dir)].sort()).toEqual([
         "settings.json",
         basename(bak),
       ]);

@@ -204,7 +204,7 @@ function rankDominantFeatures(
   if (total <= m.EIG_TOL) return [];
   const ranked = contrib
     .map((score, idx): [number, number] => [score / total, activeCols[idx]!])
-    .toSorted((a, b) => b[0] - a[0] || a[1] - b[1]);
+    .sort((a, b) => b[0] - a[0] || a[1] - b[1]);
   const selected = ranked
     .filter(([share]) => share >= 0.15)
     .slice(0, 3)

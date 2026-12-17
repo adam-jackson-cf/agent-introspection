@@ -80,7 +80,7 @@ export function sampleStdev(values: readonly number[], mean: number): number {
 }
 
 export function medianOf(values: readonly number[]): number {
-  const sorted = [...values].toSorted((a, b) => a - b);
+  const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1
     ? sorted[mid]!
@@ -273,7 +273,7 @@ export function jacobiEigen(
     if (best < EIG_TOL) break;
     jacobiRotate(mat, vecs, p, q);
   }
-  const order = Array.from({ length: dim }, (_, idx) => idx).toSorted(
+  const order = Array.from({ length: dim }, (_, idx) => idx).sort(
     (a, b) => mat[b]![b]! - mat[a]![a]!,
   );
   const eigenvalues = order.map((idx) => Math.max(0.0, mat[idx]![idx]!));

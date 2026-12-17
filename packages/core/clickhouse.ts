@@ -6,6 +6,13 @@
  */
 
 import { spawnSync } from "node:child_process";
+import {
+  ConfigurationError,
+  requireHost,
+  type AppConfig,
+  type MachineConfig,
+  type SigNozConfig,
+} from "./config";
 
 export const INSERT_CHUNK_ROWS = 300;
 export const INSERT_CHUNK_BYTES = 192 * 1024;
@@ -28,17 +35,18 @@ export type FetchLike = (
   init?: RequestInit,
 ) => Promise<Response>;
 
-export interface ClickHouseSigNozConfig {
-  readonly clickhouse_url: string;
-  readonly clickhouse_user: string;
-  readonly clickhouse_password_env?: string | null | undefined;
-  readonly clickhouse_password_command?: readonly string[] | null | undefined;
-}
+export type ClickHouseSigNozConfig = Pick<
+  SigNozConfig,
+  | "clickhouseUrl"
+  | "clickhouseUser"
+  | "clickhousePasswordEnv"
+  | "clickhousePasswordCommand"
+>;
 
-export interface ClickHouseMachineConfig {
-  readonly role?: string | undefined;
-  readonly additional?: boolean | undefined;
-}
+export type ClickHouseMachineConfig = Pick<
+  MachineConfig,
+  "role" | "additional"
+>;
 
 export interface ClickHouseAppConfig {
   readonly signoz: ClickHouseSigNozConfig;
@@ -52,12 +60,7 @@ export interface ClickHouseAccess {
   readonly timeoutMs?: number | undefined;
 }
 
-export class ClickHouseConfigError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ConfigurationError";
-  }
-}
+export { ConfigurationError as ClickHouseConfigError };
 
 export class FactsError extends Error {
   constructor(message: string) {
@@ -175,7 +178,7 @@ function passwordFromEnv(envVar: string, access: ClickHouseAccess): string {
   const env = access.env ?? process.env;
   const value = env[envVar];
   if (!value) {
-    throw new ClickHouseConfigError(
+    throw new ConfigurationError(
       `environment variable ${envVar} (signoz.clickhouse_password_env) is not set`,
     );
   }
@@ -191,13 +194,13 @@ function passwordFromCommand(
   try {
     result = runCommand(command);
   } catch {
-    throw new ClickHouseConfigError(
+    throw new ConfigurationError(
       "signoz.clickhouse_password_command could not run",
     );
   }
   const password = result.stdout.trim();
   if (result.returncode !== 0 || !password) {
-    throw new ClickHouseConfigError(
+    throw new ConfigurationError(
       `signoz.clickhouse_password_command printed no password (exit ${result.returncode})`,
     );
   }
@@ -209,11 +212,11 @@ export function clickhousePassword(
   signoz: ClickHouseSigNozConfig,
   access: ClickHouseAccess = SYSTEM_CLICKHOUSE,
 ): string {
-  if (signoz.clickhouse_password_env != null) {
-    return passwordFromEnv(signoz.clickhouse_password_env, access);
+  if (signoz.clickhousePasswordEnv != null) {
+    return passwordFromEnv(signoz.clickhousePasswordEnv, access);
   }
-  if (signoz.clickhouse_password_command != null) {
-    return passwordFromCommand(signoz.clickhouse_password_command, access);
+  if (signoz.clickhousePasswordCommand != null) {
+    return passwordFromCommand(signoz.clickhousePasswordCommand, access);
   }
   return "";
 }
@@ -275,10 +278,10 @@ export function httpRunner(
   const { signoz } = config;
   const password = clickhousePassword(signoz, access);
   const token = Buffer.from(
-    `${signoz.clickhouse_user}:${password}`,
+    `${signoz.clickhouseUser}:${password}`,
     "utf8",
   ).toString("base64");
-  const baseUrl = signoz.clickhouse_url.replace(/\/+$/, "");
+  const baseUrl = signoz.clickhouseUrl.replace(/\/+$/, "");
   const url = `${baseUrl}/?wait_end_of_query=1`;
   const authHeader = `Basic ${token}`;
   const fetchImpl = access.fetch ?? defaultFetch;
@@ -301,22 +304,22 @@ export function httpRunner(
   };
 }
 
-function isAdditionalMachine(config: ClickHouseAppConfig): boolean {
-  return (
-    config.machine?.additional === true || config.machine?.role === "additional"
-  );
-}
-
 /** Require a host machine configuration and return its ClickHouse HTTP runner. */
 export function runner(
-  config: ClickHouseAppConfig,
+  config: AppConfig | ClickHouseAppConfig,
   access: ClickHouseAccess = SYSTEM_CLICKHOUSE,
 ): SqlRunner {
-  if (isAdditionalMachine(config)) {
-    throw new ClickHouseConfigError(
-      'this command needs SigNoz\'s ClickHouse, which this additional machine ([machine] role = "additional") does ' +
-        "not have: run the command on the host. Here, `agent-introspection spool sync` " +
-        "sends this machine's records and `agent-introspection doctor` checks its setup",
+  const machine = config.machine;
+  if (machine && (machine.additional || machine.role === "additional")) {
+    requireHost(
+      {
+        machine: {
+          role: "additional",
+          exportEndpoint: null,
+          additional: true,
+        },
+      } as AppConfig,
+      "this command needs SigNoz's ClickHouse",
     );
   }
   return httpRunner(config, access);

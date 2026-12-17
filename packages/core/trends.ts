@@ -172,7 +172,7 @@ export function selectActiveDayWindowsWithAsOf(
       const day = pointDate(pt);
       return day !== "" && (cutoff === null || day <= cutoff);
     })
-    .toSorted((a, b) => compareCodePoint(pointDate(a), pointDate(b)));
+    .sort((a, b) => compareCodePoint(pointDate(a), pointDate(b)));
   const recent = active.slice(-recentDays);
   const beforeRecent =
     active.length > recentDays ? active.slice(0, -recentDays) : [];
@@ -189,7 +189,7 @@ function selectCalendarWindows(
   const dated = dailyPoints
     .map((pt): [string, TrendDailyPoint] => [pointDate(pt), pt])
     .filter(([day]) => day !== "")
-    .toSorted((a, b) => compareCodePoint(a[0], b[0]));
+    .sort((a, b) => compareCodePoint(a[0], b[0]));
   if (dated.length === 0) return [[], []];
   const cutoff = normalizeCutoff(asOf);
   const endMs = parseIsoDayMs(cutoff ?? dated[dated.length - 1]![0]);
@@ -257,7 +257,7 @@ export function alignRegimeMarkers(
       ),
     });
   }
-  return aligned.toSorted(compareAlignedMarkers);
+  return [...aligned].sort(compareAlignedMarkers);
 }
 
 const VALID_WINDOW_MODES = new Set<string>(["calendar", "active_days"]);

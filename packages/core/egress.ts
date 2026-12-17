@@ -109,7 +109,7 @@ function sortJsonValue(value: unknown): unknown {
   if (value !== null && typeof value === "object") {
     const record = value as Record<string, unknown>;
     const out: Record<string, unknown> = {};
-    for (const key of Object.keys(record).toSorted()) {
+    for (const key of Object.keys(record).sort()) {
       const entry = record[key];
       if (entry !== undefined) {
         out[key] = sortJsonValue(entry);
@@ -282,7 +282,7 @@ function verifyAndSerialize(
     serialized,
     {
       scrubbed_fields: state.scrubbed,
-      detected_kinds: [...state.kinds].toSorted(),
+      detected_kinds: [...state.kinds].sort(),
       fallback_triggered: fallbackTriggered,
     },
   ];

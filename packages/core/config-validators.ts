@@ -274,7 +274,7 @@ export function rejectUnknown(
   allowed: ReadonlySet<string>,
   location: string,
 ): void {
-  const unknown = actualKeys.filter((key) => !allowed.has(key)).toSorted();
+  const unknown = actualKeys.filter((key) => !allowed.has(key)).sort();
   if (unknown.length === 0) return;
   const retiredSet = RETIRED_KEYS[location];
   const retired = retiredSet

@@ -250,8 +250,10 @@ describe("sqlite read-only helper", () => {
 describe("clickhouse HTTP client & SQL helpers", () => {
   const baseConfig: ClickHouseAppConfig = {
     signoz: {
-      clickhouse_url: "http://127.0.0.1:8123",
-      clickhouse_user: "default",
+      clickhouseUrl: "http://127.0.0.1:8123",
+      clickhouseUser: "default",
+      clickhousePasswordEnv: null,
+      clickhousePasswordCommand: null,
     },
     machine: { role: "host", additional: false },
   };
@@ -282,19 +284,19 @@ describe("clickhouse HTTP client & SQL helpers", () => {
     expect(clickhousePassword(baseConfig.signoz)).toBe("");
     expect(
       clickhousePassword(
-        { ...baseConfig.signoz, clickhouse_password_env: "CH_PW" },
+        { ...baseConfig.signoz, clickhousePasswordEnv: "CH_PW" },
         { env: { CH_PW: "secret" } },
       ),
     ).toBe("secret");
     expect(() =>
       clickhousePassword(
-        { ...baseConfig.signoz, clickhouse_password_env: "CH_PW" },
+        { ...baseConfig.signoz, clickhousePasswordEnv: "CH_PW" },
         { env: {} },
       ),
     ).toThrow(ClickHouseConfigError);
     expect(
       clickhousePassword(
-        { ...baseConfig.signoz, clickhouse_password_command: ["get-pw"] },
+        { ...baseConfig.signoz, clickhousePasswordCommand: ["get-pw"] },
         { runCommand: () => ({ returncode: 0, stdout: " cmd-pw \n" }) },
       ),
     ).toBe("cmd-pw");

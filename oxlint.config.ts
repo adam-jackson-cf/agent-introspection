@@ -19,7 +19,7 @@ export default {
   },
   overrides: [
     {
-      files: ["telemetry/**/*.ts"],
+      files: ["telemetry/**/*.ts", "packages/**/*.ts"],
       rules: {
         "unicorn/no-array-sort": "off",
       },
