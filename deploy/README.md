@@ -26,7 +26,7 @@ podman compose -f deploy/compose.yaml up -d
 
 - **Telemetry Gateway (`127.0.0.1:4320`)**: zero-dependency Node.js service (`telemetry/dist/gateway.mjs`) authenticating client relays and emitting canonical OTLP to SigNoz. Put behind TLS/reverse proxy or Tailscale Serve before exposing to laptops.
 - **Web Dashboard (`127.0.0.1:4173`)**: pre-built Node.js server (`dashboard/dist/server.mjs`) serving the 10-view UI directly from ClickHouse with no Bun runtime required.
-- **`facts-init`**: one-shot Python 3.12 stdlib container that installs ClickHouse `introspection.*` tables, views, and minute-scheduled refreshers, then exits.
+- **`facts-init`**: one-shot Python 3.12 stdlib container that installs ClickHouse `introspection.*` tables, views, 1-minute/hourly loaders, snapshot refreshers, and daily rollup refreshers, then exits.
 - **Optional Jev prompt labeling**: off by default; to enable, pass `--prompt-export` on producer relays and run `agent-introspection facts sync` (or `facts classify`) on an analytics host with `[labels] typesafe_key_command` configured (calls `https://api.typesafe.ai/v1/systemone` with egress-redacted prompts and writes labels only).
 
 ### Standalone Telemetry Gateway VM (Node.js ≥18 Only)

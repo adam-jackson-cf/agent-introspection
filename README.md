@@ -133,11 +133,12 @@ Prompts are scrubbed before leaving the host, and only structured labels are sto
 <summary>Common CLI Commands</summary>
 
 ```bash
-agent-introspection doctor            # full health check across database, agents, and services
-agent-introspection diagnose summary  # 30-day summary and trend comparison (JSON)
-agent-introspection diagnose themes   # diagnostic packets across all 13 themes (JSON)
-agent-introspection dashboard views   # list available dashboard views (JSON)
-agent-introspection --help            # full CLI reference
+agent-introspection doctor                  # full health check across database, agents, and services
+agent-introspection facts import --discover # discover & import existing local harness trace files
+agent-introspection diagnose summary        # 30-day summary and trend comparison (JSON)
+agent-introspection diagnose themes         # diagnostic packets across all 13 themes (JSON)
+agent-introspection dashboard views         # list available dashboard views (JSON)
+agent-introspection --help                  # full CLI reference
 ```
 
 </details>
@@ -148,13 +149,13 @@ agent-introspection --help            # full CLI reference
 - Pin Bun: `mise trust && mise install` ([mise](https://mise.jdx.dev))
 - Install deps & commit hook: `bash checks/install.sh`
 - Run CI checks locally: `bash checks/run.sh --tier ci`
-- Guides: [`AGENTS.md`](AGENTS.md) · [`test-guidance`](.agents/skills/test-guidance/SKILL.md) · [`tests/sandbox/README.md`](tests/sandbox/README.md)
+- Guides: [`AGENTS.md`](AGENTS.md) · [`test-guidance`](.agents/skills/test-guidance/SKILL.md) · [`specs/README.md`](specs/README.md) · [`tests/sandbox/README.md`](tests/sandbox/README.md)
 
 </details>
 
 ## Go Deeper
 
 - **[Deployment Guide](deploy/README.md)** — Compose stack, standalone gateway VMs, and laptop rollout.
-- **[Architecture Overview](docs/architecture.html)** — Interactive topology, pipeline, and privacy diagrams (open locally).
-- **Agent Skills** — [`introspection-onboarding`](.agents/skills/introspection-onboarding/SKILL.md) · [`introspection-health`](.agents/skills/introspection-health/SKILL.md) · [`test-guidance`](.agents/skills/test-guidance/SKILL.md)
+- **[Architecture & Dev Pipeline](docs/architecture.html)** — Interactive topology, telemetry pipeline, privacy guardrails, and pre-commit-to-merge verification pipeline (open locally).
+- **Agent Skills** — [`introspection-onboarding`](.agents/skills/introspection-onboarding/SKILL.md) · [`introspection-import-traces`](.agents/skills/introspection-import-traces/SKILL.md) · [`introspection-health`](.agents/skills/introspection-health/SKILL.md) · [`test-guidance`](.agents/skills/test-guidance/SKILL.md)
 - **[Security Policy](SECURITY.md)** — Private vulnerability reporting and security scope.

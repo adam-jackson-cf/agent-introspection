@@ -15,10 +15,10 @@ Registered harnesses in `signal_support.toml`: `claude-code`, `codex-app-server`
 
 | Layer                                                                        | ClickHouse Objects (`introspection.*`)                                                                                                                                          | Role                                                                                                                                                             |
 | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Persistent base tables** (never dropped)                                   | `spans`, `logs`, `hook_events`, `canonical_events`, `prompt_labels`, `probe_runs`, `daily_anchor_rollups`                                                                       | Retain sanitized telemetry beyond SigNoz retention, edge/ingest canonical `agent-introspection/1` events, Jev v2 labels, canary probes, and 365d+ daily rollups. |
+| **Persistent base tables** (never dropped)                                   | `spans`, `logs`, `hook_events`, `canonical_events`, `prompt_labels`, `probe_runs`, `daily_anchor_rollups`                                                                       | Retain sanitized telemetry beyond SigNoz retention, edge/ingest canonical `agent-introspection/1` events, Jev v3 labels, canary probes, and 365d+ daily rollups. |
 | **Core views & 90d split snapshots** (`_history` + `_recent` -> `_snapshot`) | `usage_events`, `task_outcomes`, `tool_calls`, `user_signals`, `model_calls`, `model_call_attempts`, `task_diagnostics`, `safety_events`                                        | Materialized 90d query surfaces (`SNAPSHOT_DAYS = 90`, 7d recent boundary, 1.5 GiB refresh cap).                                                                 |
 | **Supporting live views**                                                    | `session_buckets`, `hook_tool_calls`, `hook_rows`, `sidecar_judges`, `codex_spawn_sessions`, `instruction_loads`, `hook_executions`, `delegation_topology`, `delegation_events` | Read-time project attribution, delegation DAGs, instruction loads, hook telemetry, and sidecar judges.                                                           |
-| **RBAC pipeline views**                                                      | `pipeline_raw_freshness`, `pipeline_raw_parity`, `pipeline_raw_sanitization`, `pipeline_raw_spool`                                                                              | Server-side pipeline checks so the dashboard (`introspection_reader`) never queries `signoz_*` tables directly.                                                  |
+| **RBAC pipeline views**                                                      | `pipeline_raw_freshness`, `pipeline_raw_parity`, `pipeline_raw_sanitization`, `pipeline_raw_spool`, `pipeline_raw_unregistered_services`                                        | Server-side pipeline checks so the dashboard (`introspection_reader`) never queries `signoz_*` tables directly.                                                  |
 
 ## Universal Keys Attached to Every Anchor Event
 
@@ -26,8 +26,8 @@ Registered harnesses in `signal_support.toml`: `claude-code`, `codex-app-server`
   - `project_bucket`: canonical workspace/repo key inferred from `workdir`, `cwd`, `x.workdir`, `targets`, `repo_key`, and Codex `trace_id`/`thread.id` -> `cwd` bridges (normalizing worktrees and subdirectories into one canonical bucket).
   - **9 `BUCKET_CLASSES`** grouped into **3 `ACTIVITY_CATEGORIES`**:
     - `code_generation`: `code_repo`, `config_tooling`
-    - `prose_generation`: `docs_planning`, `personal_chat`
-    - `sandbox_automation`: `eval_sandbox`, `automated_bot`, `system_memory`, `scratch_tmp`
+    - `prose_generation`: `docs_planning`, `personal_chat`, `system_memory`
+    - `sandbox_automation`: `eval_sandbox`, `scratch_tmp`, `automated_bot`
     - plus `unattributed` (excluded by default; opt-in via `include_unattributed`).
   - `project_baseline`: language stack and point-in-time configured gates (`AE-18`).
 - **Session, temporal, and execution identity:**
@@ -57,10 +57,10 @@ Registered harnesses in `signal_support.toml`: `claude-code`, `codex-app-server`
 
 ### AE-03: User Interaction & Friction Signals
 
-- **Capture mode:** Deterministic interaction stream + separate versioned Jev v2 classifier layer
+- **Capture mode:** Deterministic interaction stream + separate versioned Jev v3 classifier layer
 - **Events captured:**
   - _Deterministic:_ interrupts/cancels/aborts, mid-turn steering, reply latency, prompt character length, permission approvals/rejections (`user_rejected_tool`), silent walk-aways (`ended_on_failed_tool`, `abandoned_red_verify`), `<60m` session-reboot "do-over" pairs, root-only multi-session concurrency (`±5m`), bout duration / contagion windows, and talk-to-action verbosity (`output_tokens / tool_calls`).
-  - _Jev v2 layer (`classify.py`, `CLASSIFIER_VERSION = 2`, TypeSafe AI `jev-1.14.0`):_ `task_type`, `correction`, `correction_kind`, `sentiment`, `friction_target` (`assistant`, `environment_or_tooling`, `external_or_user`, `none`), `proactive_gap`, `handoff_intent`, `handoff_any_fits`, `prompt_specificity`, `complexity`, `rework_severity`.
+  - _Jev v3 layer (`facts/classify_rubric.py` / `facts/classify.py`, `CLASSIFIER_VERSION = 3`, TypeSafe AI `jev-1.14.0`, with calibrated thresholds, `has_friction` gate, and `COMMON_QUESTIONS` / `FOLLOWUP_ONLY_QUESTIONS` split):_ `task_type`, `correction`, `correction_kind`, `sentiment`, `friction_target` (`assistant`, `environment_or_tooling`, `external_or_user`, `none`), `proactive_gap`, `handoff_intent`, `handoff_any_fits`, `prompt_specificity`, `complexity`, `rework_severity`.
 - **Primary sources:** `introspection.user_signals_snapshot`, `introspection.hook_events`, `introspection.task_diagnostics_snapshot`, and `introspection.prompt_labels FINAL`.
 - **Active caveats:** Claude Code terminal interrupts are under-reported in OTel and cross-checked via `hook_events` `tool_failure` (`interrupted = 1`). Prompt labelling requires opt-in prompt export and `[labels] typesafe_key_command`.
 
@@ -170,7 +170,7 @@ Registered harnesses in `signal_support.toml`: `claude-code`, `codex-app-server`
 - **Capture mode:** Deterministic (`trends.py`, `dashboard/server/trend-classifier.ts`, `glossary/catalog.ts`)
 - **Events captured:**
   - Normalized daily rates compared across **`14d vs. prior 42d`** (`DEFAULT_RECENT_DAYS = 14`, `DEFAULT_PRIOR_DAYS = 42`; sensitivity `30d vs. 60d`; `calendar` and `active_days` modes; floors `MIN_TREND_TASKS = 20`, `MIN_TREND_ACTIVE_DAYS = 14`).
-  - Trend states: `improving_resolved`, `improving_partial`, `persistent_flat`, `worsening_emerging`, `episodic_spike`, `insufficient_history` (plus `unavailable` for `TH-13` when daily safety queries fail). _(CUSUM control charts live separately in `diagnose_drift.py`, not `AE-19`.)_
+  - Trend states: `improving_resolved`, `improving_partial`, `persistent_flat`, `worsening_emerging`, `episodic_spike`, `insufficient_history` (plus `unavailable` for `TH-13` when daily safety queries fail). _(CUSUM control charts live separately in `diagnosis/drift.py`, not `AE-19`.)_
   - Regime-change markers: model/harness/effort share shifts (`AE-09`), git gate/instruction commit timestamps (`AE-18`), hook changes (`AE-12`), and classifier version breaks (`AE-17`).
 
 ### AE-20: Session Safety Exposures & Guardrail Events
@@ -179,14 +179,14 @@ Registered harnesses in `signal_support.toml`: `claude-code`, `codex-app-server`
 - **Events captured:**
   - **Pre-sanitization exposures (`foundation/redact.py`, `telemetry/protocol/redact.ts`):**
     - _Secret / credential categories:_ `prefixed_key`, `pem_key`, `uri_password`, `kv_secret`, `auth_header`, `cli_basic_auth`, `jwt`, `cred_attr`.
-    - _Exposure tiers (`003_views.sql`):_ strictly split into **`compromise`** (real credential exposure) vs. **`test_fixture_warning`** (synthetic/fixture/example markers, tracked via `x.exposure_fixture_kinds` and 14d-vs-42d `fixture_warning_spike`).
+    - _Exposure tiers (`004_safety.sql`):_ strictly split into **`compromise`** (real credential exposure) vs. **`test_fixture_warning`** (synthetic/fixture/example markers, tracked via `x.exposure_fixture_kinds` and 14d-vs-42d `fixture_warning_spike`).
     - _PII (separated from secrets):_ `email` (excluding git headers/noreply; routine `home_path` rewrites are excluded from `AE-20` security counts).
     - _Exposure surfaces:_ `prompt`, `tool_arguments`, `tool_output`, `error_output`, `otel_attr`.
   - **Guardrail & target events:** `guard.rejections`, `guard.policy_blocked`, `guard.sandbox`, `guard.gate_bypass`, sensitive file `targets` (`.env*`, `~/.ssh/*`, `*.pem`, `*.key`, `*secret*`, `*credentials*`, `.aws/`, `.npmrc`, `.netrc`), and unsafe command shapes (`env`/`printenv`, `curl|sh`, `chmod 777`).
 - **Primary sources:**
   - Boundary taggers: `select_logs.sql`, `select_spans.sql`, `telemetry/protocol/otlp-scrub.ts`, `telemetry/relay/capture/`, and `telemetry/gateway/enrich.ts` (pre-redaction tagging over `tool_arguments`, `error_output`, and `prompt` — **not** `tool_response`/`tool_output` — plus <=96-char redacted `x.exposure_snippet` with fail-closed `[REDACTED_CONTEXT]`).
   - Query store: `introspection.safety_events` view and materialized **`introspection.safety_events_snapshot`** (90d split snapshot, plus live bounded fallback and `_theme_safety_daily_sql` for daily trends; `daily_anchor_rollups` stores `policy_blocked_calls` and `gate_bypasses`, not secret/PII exposure counts).
-- **Active caveats:** Hook-based adapters (`claude-code`, `oh-my-pi`) do not scan `tool_response`/`tool_output` bodies; Antigravity CLI emits prompt text and tool targets without tool I/O bodies. All gaps are disclosed via `signal_support.toml` coverage caveats.
+- **Active caveats:** Hook-based adapters (`claude-code`, `oh-my-pi`, `antigravity-cli`) do not scan `tool_response`/`tool_output` bodies; Antigravity CLI captures prompt text, tool targets, and tool arguments via hooks and local transcripts without tool response bodies. All gaps are disclosed via `signal_support.toml` coverage caveats.
 
 ---
 

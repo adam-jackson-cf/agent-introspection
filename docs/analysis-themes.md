@@ -7,9 +7,9 @@ Every theme follows the strict execution hierarchy:
 > **Deterministic Process** `>` **Local Statistical / NLP** `>` **Jev Action** `>` **LLM**
 
 - **Deterministic Process (Tier 1 — Default):** SQL, Python, AST, and git calculations over [Anchor Events (`AE-01`–`AE-20`)](./anchor-events.md). All counts, rates, durations, rework windows, complexity deltas, time-series trends, and cohort stratifications live here.
-- **Local Statistical / NLP (Tier 1.5):** Deterministic local NLP (`error_clustering.py`: MinHash + TF-IDF error-signature clustering) and multivariate drift control charts (`diagnose_drift.py` / `theme_drift.py`: `PCA Q + MEWMA` and CUSUM).
+- **Local Statistical / NLP (Tier 1.5):** Deterministic local NLP (`facts/error_clustering.py`: MinHash + TF-IDF error-signature clustering) and multivariate drift control charts (`drift.py` / `theme_drift.py`: `PCA Q + MEWMA` and CUSUM).
 - **Jev Action (Tier 2 — Bounded Semantic Classification):** Pinned single-unit TypeSafe AI Jev primitives (`jev-1.14.0` via `https://api.typesafe.ai/v1/systemone`, `[labels] typesafe_key_command`) used **only** when a single bounded text unit requires semantic judgment that regex, AST, or local NLP cannot capture reliably:
-  - Per-prompt `prompt_labels` v2 (`classify.py`, `CLASSIFIER_VERSION = 2`): `task_type`, `correction`, `correction_kind`, `sentiment`, `friction_target`, `proactive_gap`, `handoff_intent`, `handoff_any_fits`, `prompt_specificity`, `complexity`, `rework_severity`.
+  - Per-prompt `prompt_labels` v3 (`facts/classify_rubric.py` / `facts/classify.py`, `CLASSIFIER_VERSION = 3` with calibrated thresholds, `has_friction` gate, and `COMMON_QUESTIONS` / `FOLLOWUP_ONLY_QUESTIONS` split): `task_type`, `correction`, `correction_kind`, `sentiment`, `friction_target`, `proactive_gap`, `handoff_intent`, `handoff_any_fits`, `prompt_specificity`, `complexity`, `rework_severity`.
   - Three optional Stage 2 W3 actions (`jev_actions.py`, P5-redacted via `redact.redact_egress`): `test_assertion_weakened` (`noul`, `TH-01`), `rule_mechanizable` (`noul`, `TH-02`), and `comment_value` (`choice`: `boilerplate_narration` | `explanatory_why` | `suppression_or_todo`, `TH-08`).
 - **LLM (Tier 3 — Cross-Anchor Synthesis Only):** Operates strictly on deterministic tables, statistical/NLP outputs, Jev distributions, and redacted anchor slices to explain root causes, compare matched project buckets, and propose concrete fixes. Never used to count rows or label bulk telemetry.
 
@@ -46,7 +46,7 @@ Frequency alone is insufficient: a high multi-month count can reflect an already
   - Verification integrity & test quality: stale checks (edit after green), zero-edit red-to-green flakes, post-failure assertion relaxations, mock-to-assertion ratios, sleep/wait non-determinism, and test maintenance drag (`AE-16`).
 - **Tiers:**
   - **Deterministic:** Stratify by `(project_bucket, configured_gates)`; compute tier usage, freshness (`fresh`/`stale`/`pre_commit_only`/`ci_only`/`none`), `gate_bypass`, suite latency (`P50`/`P95`), offset tables, zero-edit flakes, and per-language test-file AST metrics (`AE-15`).
-  - **Jev:** `prompt_labels` v2 `proactive_gap` and `correction`/`correction_kind`; optional W3 `test_assertion_weakened` (`noul`) on flagged post-failure test diffs.
+  - **Jev:** `prompt_labels` v3 `proactive_gap` and `correction`/`correction_kind`; optional W3 `test_assertion_weakened` (`noul`) on flagged post-failure test diffs.
   - **LLM:** Inspect sampled escaped-defect clusters and recommend verification tiers or test-quality lint rules.
 
 ### TH-02: Instruction, Skill & Rule Effectiveness
@@ -57,7 +57,7 @@ Frequency alone is insufficient: a high multi-month count can reflect an already
   - How do instruction/skill loads affect downstream tool errors, verification, hook blocks, cache cliffs, and post-compaction forgetting (`AE-07`)?
 - **Tiers:**
   - **Deterministic:** Instruction/skill load inventory (`instruction_loads`, `AE-06`, `AE-18`), file/context footprint vs. utilization, within-bucket loaded-vs-unloaded deltas, and post-compaction re-read / violation spikes.
-  - **Jev:** `prompt_labels` v2 `correction_kind IN ('ignored_instruction', 'missed_context')`; optional W3 `rule_mechanizable` (`noul`) on rules co-occurring with violations.
+  - **Jev:** `prompt_labels` v3 `correction_kind IN ('ignored_instruction', 'missed_context')`; optional W3 `rule_mechanizable` (`noul`) on rules co-occurring with violations.
   - **LLM:** Cluster recurring `ignored_instruction`/`missed_context` slices against loaded instruction sections to prune bloat, clarify rules, or convert rules to hooks/linters.
 
 ### TH-03: Tooling, Command & MCP Reliability
@@ -81,7 +81,7 @@ Frequency alone is insufficient: a high multi-month count can reflect an already
   - Do daily model behavior vectors or canary `probe_runs` exhibit longitudinal drift?
 - **Tiers:**
   - **Deterministic + Statistical:** Root-only (`is_subagent = 0`) stratified reliability/latency tables, compaction-index and duration hazard curves, `diagnose drift` (`PCA Q + MEWMA` + CUSUM), and `probe_runs` canary trends.
-  - **Jev:** `prompt_labels` v2 `task_type`, `complexity`, `correction`, `correction_kind`, `rework_severity`, `sentiment`.
+  - **Jev:** `prompt_labels` v3 `task_type`, `complexity`, `correction`, `correction_kind`, `rework_severity`, `sentiment`.
   - **LLM:** Synthesize cross-project model failure fingerprints, routing/effort defaults, and flagged drift windows.
 
 ### TH-05: Context, Caching & Compaction Dynamics
@@ -114,7 +114,7 @@ Frequency alone is insufficient: a high multi-month count can reflect an already
   - How do prompt specificity, mid-turn steering, review latency, operator fatigue/parallel root sessions, and `<60m` session-reboot "do-over" resets affect outcomes?
 - **Tiers:**
   - **Deterministic:** Within-bucket rates of interrupts, rejections, walk-aways, steering, reply-latency/prompt-length bands, root concurrency (`±5m`), bout/contagion windows, and `<60m` do-over recovery deltas.
-  - **Jev:** `prompt_labels` v2 `correction`, `correction_kind`, `sentiment`, `friction_target`, `handoff_intent`, `handoff_any_fits`, `prompt_specificity`, `rework_severity`.
+  - **Jev:** `prompt_labels` v3 `correction`, `correction_kind`, `sentiment`, `friction_target`, `handoff_intent`, `handoff_any_fits`, `prompt_specificity`, `rework_severity`.
   - **LLM:** Summarize root causes of assistant-targeted friction by workflow stage and propose UX, handoff, or prompt improvements.
 
 ### TH-08: Codebase Health & Structural Drift
@@ -147,7 +147,7 @@ Frequency alone is insufficient: a high multi-month count can reflect an already
   - How effectively does `post_edit_vcs_diff` self-checking reduce rework and `wrong_scope` corrections?
 - **Tiers:**
   - **Deterministic:** Per-hook volume, P50/P95 latency, cancel/block rates (`hook_executions`), `gate_bypass` rate, post-block recovery vs. loop rates, `post_edit_vcs_diff` deltas, and before/after `AE-18` gate-onboarding comparisons.
-  - **Jev:** `prompt_labels` v2 `correction_kind = 'wrong_scope'`, `sentiment`, and `friction_target`.
+  - **Jev:** `prompt_labels` v3 `correction_kind = 'wrong_scope'`, `sentiment`, and `friction_target`.
   - **LLM:** Recommend tightening, speeding up, making advisory, or retiring specific hooks.
 
 ### TH-11: Environment, Sandbox & Infrastructure Friction
@@ -158,7 +158,7 @@ Frequency alone is insufficient: a high multi-month count can reflect an already
   - How much apparent agent failure or user frustration is actually local environment/tooling friction?
 - **Tiers:**
   - **Deterministic:** Group `AE-13`/`AE-05` failures by `(project_bucket, x.host_name, failure_signature_hash)` and measure cascade rates (`env_missing`/`edit_mismatch` -> `permission_sandbox`).
-  - **Jev:** `prompt_labels` v2 `friction_target = 'environment_or_tooling'`.
+  - **Jev:** `prompt_labels` v3 `friction_target = 'environment_or_tooling'`.
   - **LLM:** Consolidate top per-bucket/per-host environment papercuts into bootstrap, doctor, or sandbox fixes.
 
 ### TH-12: Telemetry Integrity & Sidecar Judge ROI
@@ -181,7 +181,7 @@ Frequency alone is insufficient: a high multi-month count can reflect an already
   - Are compromise rates or fixture-warning spikes worsening, persistent, or episodic?
 - **Tiers:**
   - **Deterministic:** Query `introspection.safety_events_snapshot` (plus live bounded fallback and `_theme_safety_daily_sql` for `AE-19` daily trends and 14d-vs-42d `fixture_warning_spike` detection), strictly separating secrets (`compromise` vs. `test_fixture_warning`) from `email` PII and excluding routine `home_path` rewrites. Join with `task_diagnostics_snapshot`, `prompt_labels`, and `instruction_loads`. All outputs pass fail-closed egress redaction (`egress.py`, `dashboard/server/egress-redact.ts`).
-  - **Jev:** `prompt_labels` v2 `task_type`, `correction`, `correction_kind = 'ignored_instruction'`.
+  - **Jev:** `prompt_labels` v3 `task_type`, `correction`, `correction_kind = 'ignored_instruction'`.
   - **LLM:** Review metadata-only exposure/refusal pockets (never raw secret values) to recommend pre-tool hooks, env-handling practices, or `AGENTS.md` guardrails.
 
 ---

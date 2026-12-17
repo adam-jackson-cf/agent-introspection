@@ -424,7 +424,7 @@ source of truth for CSS variables) and `dashboard/src/tokens.ts`.
   is `12px` (`caption` / `mono`). All figures use tabular lining numerals (`tnum`, `lnum`).
   Labels and headers use sentence case (no tracked all-caps).
 - **Status & coverage states:** Always pair color with a monochrome mark and label, never
-  color alone. `STATE_MARK` (`dashboard/src/views/pipeline-coverage-helpers.ts`) defines
+  color alone. `STATE_MARK` (`dashboard/src/views/pipeline/coverage-model.ts`) defines
   all 10 coverage states (`healthy`, `no events`, `idle`, `not applicable`, `not emitted`,
   `stray (explained)`, `possible break`, `stray (unexplained)`, `not in use`, `not in use,
 rows present`).
@@ -463,10 +463,11 @@ rows present`).
   `168px` left sidebar when the active stage has sub-views. Zero horizontal overflow at
   `1024px`, `1440px`, and `1920px`. Prose capped at `80ch`.
 - **Filter bar (`dashboard/src/App.tsx`, `app-parts.tsx`):** Rendered inside `<main>`
-  below `<PageHead>` with quick-range segmented pills (`24h`, `7d`, `14d`, `30d`, `90d`,
-  `180d`, `All`, `Custom`) plus a collapsed scope-filter popover (`Category`, `Project`,
-  `Harness`, `Window mode`, `Unattributed` toggle; plus `Hygiene` toggle on Safety). All
-  filter state persists in the URL.
+  below `<PageHead>` with quick-range segmented pills (`7d`, `14d`, `30d`, `90d`, `180d`)
+  plus a collapsed scope-filter popover (`Range` including `24h` / `All time` / `Custom`,
+  `Category`, `Project`, `Harness`, `Window mode`, `Unattributed` toggle). The Safety
+  `Hygiene` toggle lives inline inside the Safety view (`dashboard/src/views/safety/index.tsx`).
+  All filter state persists in the URL.
 - **Progressive disclosure (L1 -> L2 -> L3):** Theme and Health views open with uniform
   `<HighlightsStrip>` headline cards (L1 — identical padding, gap, and figure sizing in
   collapsed and expanded states) above tabbed section lenses (`role="tablist"`, L2) and
@@ -482,12 +483,13 @@ rows present`).
    days (`den > 0`) and bridge idle days with a `1px` dashed `chart-idle-bridge` connector
    (`stroke-dasharray="3 3"`), never solid interpolation or fabricated zeros. Volume
    series render as calendar bars leaving idle days empty.
-3. **Denominator, scope & horizon honesty:** Every analytical chart panel displays a
-   universal `Scope: X of Y tasks` pill in the top-right header beside the `[Chart]` and
-   `[Data]` info icons (using additive root tasks as the common denominator). Every rate
-   displays its sample size (`n=...`), dims rates below minimum sample thresholds rather
-   than hiding them, and discloses snapshot (`90d`) vs. rollup (`730d`) horizons and
-   per-harness coverage gaps (`CoverageCaveatStrip`).
+3. **Denominator, scope & horizon honesty:** Active task scope (`X / Y tasks` with progress
+   meter and hover breakdown, using additive root tasks as the common denominator) is
+   consolidated in the FilterBar split trigger (`dashboard/src/filter-scope.tsx`), suppressing
+   duplicate per-panel `Scope:` badges whenever the bar scope is active while keeping `[Chart]`
+   and `[Data]` info icons in each panel header. Every rate displays its sample size (`n=...`),
+   dims rates below minimum sample thresholds rather than hiding them, and discloses snapshot
+   (`90d`) vs. rollup (`730d`) horizons and per-harness coverage gaps (`CoverageCaveatStrip`).
 4. **Evidence-depth grayscale on quadrants & null-honest radars:** All quadrant scatter
    plots encode historical evidence depth via a neutral grayscale ramp + radius (darker and
    larger dots sit in the foreground; low-history dots render hollow in the periphery) so

@@ -15,7 +15,7 @@ bash tests/sandbox/control.sh destroy "$root"
 
 Without local Docker, `create --docker-ssh USER@HOST` runs the ClickHouse container on another host over non-interactive SSH while keeping the sandbox, CLI, and agent session local; `destroy` closes both forwards and removes the container.
 
-Run `verify` and `agent` on separate sandboxes, and commit first because the sandbox clones `HEAD`. GitHub Actions runs these T3 gates on Linux on pushes to `main`, a weekly schedule, and manual dispatch (GitHub's macOS runners have no Docker): `lever` runs `bash checks/run.sh lever` (`check lever_isolation`), and `install` runs `bash checks/run.sh install` (`pytest -m "boundary and deferred"` plus `dashboard/**/*.deferred.ts`).
+Run `verify` and `agent` on separate sandboxes, and commit first because the sandbox clones `HEAD`. Primary CI runs on the self-hosted `ci-gate` (`nuc-ci`) runner; GitHub Actions (`.github/workflows/ci-quality-gates.yml`, manual `workflow_dispatch` with `confirm_run=true` only — disabled by default) can also run these T3 gates on Linux (GitHub's macOS runners have no Docker): `lever` runs `bash checks/run.sh lever` (`check lever_isolation`), and `install` runs `bash checks/run.sh install` (`pytest -m "boundary and deferred"` plus `dashboard/**/*.deferred.ts`).
 
 ## The lever (host-isolation proof)
 
