@@ -14,6 +14,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -139,6 +140,8 @@ function seedTraceFile(tracePath: string, repoDir: string): void {
     `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
     "utf8",
   );
+  const fixedTime = new Date(FIXED_GIT_DATE);
+  utimesSync(tracePath, fixedTime, fixedTime);
 }
 
 export function createSandboxWorld(clickhouseUrl?: string): SandboxWorld {
