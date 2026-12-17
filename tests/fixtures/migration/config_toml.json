@@ -1,0 +1,97 @@
+{
+  "invalid_cases": [
+    {
+      "error_type": "ConfigurationError",
+      "name": "remote_disallowed",
+      "toml": "[signoz]\nclickhouse_url = \"https://ch.example.com:8443\"\n"
+    },
+    {
+      "error_type": "ConfigurationError",
+      "name": "invalid_scheme",
+      "toml": "[signoz]\nclickhouse_url = \"ftp://127.0.0.1:8123\"\n"
+    },
+    {
+      "error_type": "ConfigurationError",
+      "name": "bad_port",
+      "toml": "[dashboard]\nport = 70000\n"
+    }
+  ],
+  "local_hosts": [
+    {
+      "host": "127.0.0.1",
+      "is_local": true
+    },
+    {
+      "host": "localhost",
+      "is_local": true
+    },
+    {
+      "host": "app.localhost",
+      "is_local": true
+    },
+    {
+      "host": "ch.orb.local",
+      "is_local": true
+    },
+    {
+      "host": "::1",
+      "is_local": true
+    },
+    {
+      "host": "10.0.0.5",
+      "is_local": false
+    },
+    {
+      "host": "example.com",
+      "is_local": false
+    }
+  ],
+  "schema_version": 1,
+  "valid_cases": [
+    {
+      "expected": {
+        "allow_remote_clickhouse": false,
+        "clickhouse_password_env": null,
+        "clickhouse_url": "http://127.0.0.1:8123",
+        "clickhouse_user": "default",
+        "dashboard_port": 4173,
+        "enabled_harnesses": [
+          "claude-code",
+          "codex"
+        ]
+      },
+      "name": "empty_defaults",
+      "toml": ""
+    },
+    {
+      "expected": {
+        "allow_remote_clickhouse": false,
+        "clickhouse_password_env": "CH_PASS",
+        "clickhouse_url": "http://127.0.0.1:8123",
+        "clickhouse_user": "introspection_reader",
+        "dashboard_port": 4180,
+        "enabled_harnesses": [
+          "claude-code",
+          "oh-my-pi"
+        ]
+      },
+      "name": "custom_local_signoz",
+      "toml": "[signoz]\nclickhouse_url = \"http://127.0.0.1:8123\"\nclickhouse_user = \"introspection_reader\"\nclickhouse_password_env = \"CH_PASS\"\n\n[dashboard]\nport = 4180\n\n[harnesses]\nenabled = [\"claude-code\", \"oh-my-pi\"]"
+    },
+    {
+      "expected": {
+        "allow_remote_clickhouse": true,
+        "clickhouse_password_env": null,
+        "clickhouse_url": "https://ch.internal.example:8443",
+        "clickhouse_user": "default",
+        "dashboard_port": 4173,
+        "enabled_harnesses": [
+          "claude-code",
+          "codex"
+        ]
+      },
+      "name": "remote_allowed",
+      "toml": "[signoz]\nclickhouse_url = \"https://ch.internal.example:8443\"\nallow_remote_clickhouse = true"
+    }
+  ]
+}

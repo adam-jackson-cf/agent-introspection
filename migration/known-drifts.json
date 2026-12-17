@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "description": "Explicitly documented, verified pre-existing drifts between current TS modules and the Python oracle. Never add entries without investigation; resolve in Phase 1/2.",
+  "drifts": [
+    {
+      "id": "DRIFT-REDACT-001",
+      "suite": "redact_egress_text",
+      "path": "$[4].detect_exposure_kinds",
+      "reason": "telemetry/protocol/redact.ts does not yet exclude GitHub noreply email addresses from detectExposureKinds (unlike foundation/redact.py)."
+    },
+    {
+      "id": "DRIFT-REDACT-001b",
+      "suite": "redact_egress_text",
+      "path": "$[4].exposure_snippet",
+      "reason": "telemetry/protocol/redact.ts emits an exposure snippet for GitHub noreply email addresses (unlike foundation/redact.py)."
+    },
+    {
+      "id": "DRIFT-REDACT-002",
+      "suite": "redact_egress_text",
+      "path": "$[5].detect_exposure_kinds",
+      "reason": "telemetry/protocol/redact.ts does not yet exclude git Author/Committer header lines from email exposure detection (unlike foundation/redact.py)."
+    },
+    {
+      "id": "DRIFT-REDACT-002b",
+      "suite": "redact_egress_text",
+      "path": "$[5].exposure_snippet",
+      "reason": "telemetry/protocol/redact.ts emits an exposure snippet for git Author/Committer header lines (unlike foundation/redact.py)."
+    },
+    {
+      "id": "DRIFT-REDACT-003",
+      "suite": "redact_egress_text",
+      "path": "$[12].exposure_snippet",
+      "reason": "telemetry/protocol/redact.ts buildExposureSnippet does not yet suppress loopback-only cli_basic_auth (unlike foundation/redact.py)."
+    }
+  ]
+}

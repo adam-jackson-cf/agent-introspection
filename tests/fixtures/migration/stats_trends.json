@@ -1,0 +1,3027 @@
+{
+  "classify_trend": [
+    {
+      "expected": {
+        "active_days": 56,
+        "mk_p_value": 0.0,
+        "prior_rate": 0.2,
+        "priority_route": "replicate_lever",
+        "rate_ratio": 0.1,
+        "recent_rate": 0.02,
+        "regime_markers": [],
+        "slope": 0.0,
+        "total_tasks": 5600,
+        "trend_state": "improving_resolved",
+        "wilson_overlap": false,
+        "window_mode": "calendar"
+      },
+      "name": "improving_resolved_calendar",
+      "options": {
+        "window_mode": "calendar"
+      },
+      "points": [
+        {
+          "date": "2026-08-01",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-02",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-03",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-04",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-05",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-06",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-07",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-08",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-09",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-10",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-11",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-12",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-13",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-14",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-15",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-16",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-17",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-18",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-19",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-20",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-21",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-22",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-23",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-24",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-25",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-26",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-27",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-28",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-29",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-30",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-31",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-01",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-02",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-03",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-04",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-05",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-06",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-07",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-08",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-09",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-10",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-11",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-12",
+          "denominator": 100,
+          "numerator": 2,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-13",
+          "denominator": 100,
+          "numerator": 2,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-14",
+          "denominator": 100,
+          "numerator": 2,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-15",
+          "denominator": 100,
+          "numerator": 2,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-16",
+          "denominator": 100,
+          "numerator": 2,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-17",
+          "denominator": 100,
+          "numerator": 2,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-18",
+          "denominator": 100,
+          "numerator": 2,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-19",
+          "denominator": 100,
+          "numerator": 2,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-20",
+          "denominator": 100,
+          "numerator": 2,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-21",
+          "denominator": 100,
+          "numerator": 2,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-22",
+          "denominator": 100,
+          "numerator": 2,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-23",
+          "denominator": 100,
+          "numerator": 2,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-24",
+          "denominator": 100,
+          "numerator": 2,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-25",
+          "denominator": 100,
+          "numerator": 2,
+          "tasks": 100
+        }
+      ]
+    },
+    {
+      "expected": {
+        "active_days": 56,
+        "mk_p_value": 0.0,
+        "prior_rate": 0.3,
+        "priority_route": "monitor_rollout",
+        "rate_ratio": 0.5,
+        "recent_rate": 0.15,
+        "regime_markers": [],
+        "slope": 0.0,
+        "total_tasks": 5600,
+        "trend_state": "improving_partial",
+        "wilson_overlap": false,
+        "window_mode": "calendar"
+      },
+      "name": "improving_partial_calendar",
+      "options": {
+        "window_mode": "calendar"
+      },
+      "points": [
+        {
+          "date": "2026-08-01",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-02",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-03",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-04",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-05",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-06",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-07",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-08",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-09",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-10",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-11",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-12",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-13",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-14",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-15",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-16",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-17",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-18",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-19",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-20",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-21",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-22",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-23",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-24",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-25",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-26",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-27",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-28",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-29",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-30",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-31",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-01",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-02",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-03",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-04",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-05",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-06",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-07",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-08",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-09",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-10",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-11",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-12",
+          "denominator": 100,
+          "numerator": 15,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-13",
+          "denominator": 100,
+          "numerator": 15,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-14",
+          "denominator": 100,
+          "numerator": 15,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-15",
+          "denominator": 100,
+          "numerator": 15,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-16",
+          "denominator": 100,
+          "numerator": 15,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-17",
+          "denominator": 100,
+          "numerator": 15,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-18",
+          "denominator": 100,
+          "numerator": 15,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-19",
+          "denominator": 100,
+          "numerator": 15,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-20",
+          "denominator": 100,
+          "numerator": 15,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-21",
+          "denominator": 100,
+          "numerator": 15,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-22",
+          "denominator": 100,
+          "numerator": 15,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-23",
+          "denominator": 100,
+          "numerator": 15,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-24",
+          "denominator": 100,
+          "numerator": 15,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-25",
+          "denominator": 100,
+          "numerator": 15,
+          "tasks": 100
+        }
+      ]
+    },
+    {
+      "expected": {
+        "active_days": 56,
+        "mk_p_value": 0.0,
+        "prior_rate": 0.1,
+        "priority_route": "active_gap",
+        "rate_ratio": 3.0,
+        "recent_rate": 0.3,
+        "regime_markers": [],
+        "slope": 0.0,
+        "total_tasks": 5600,
+        "trend_state": "worsening_emerging",
+        "wilson_overlap": false,
+        "window_mode": "calendar"
+      },
+      "name": "worsening_emerging_calendar",
+      "options": {
+        "window_mode": "calendar"
+      },
+      "points": [
+        {
+          "date": "2026-08-01",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-02",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-03",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-04",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-05",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-06",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-07",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-08",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-09",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-10",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-11",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-12",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-13",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-14",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-15",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-16",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-17",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-18",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-19",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-20",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-21",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-22",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-23",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-24",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-25",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-26",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-27",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-28",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-29",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-30",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-31",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-01",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-02",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-03",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-04",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-05",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-06",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-07",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-08",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-09",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-10",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-11",
+          "denominator": 100,
+          "numerator": 10,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-12",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-13",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-14",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-15",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-16",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-17",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-18",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-19",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-20",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-21",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-22",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-23",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-24",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-25",
+          "denominator": 100,
+          "numerator": 30,
+          "tasks": 100
+        }
+      ]
+    },
+    {
+      "expected": {
+        "active_days": 56,
+        "mk_p_value": 1.0,
+        "prior_rate": 0.2,
+        "priority_route": "active_gap",
+        "rate_ratio": 1.0,
+        "recent_rate": 0.2,
+        "regime_markers": [],
+        "slope": 0.0,
+        "total_tasks": 5600,
+        "trend_state": "persistent_flat",
+        "wilson_overlap": true,
+        "window_mode": "calendar"
+      },
+      "name": "persistent_flat_calendar",
+      "options": {
+        "window_mode": "calendar"
+      },
+      "points": [
+        {
+          "date": "2026-08-01",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-02",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-03",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-04",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-05",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-06",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-07",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-08",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-09",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-10",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-11",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-12",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-13",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-14",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-15",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-16",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-17",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-18",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-19",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-20",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-21",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-22",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-23",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-24",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-25",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-26",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-27",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-28",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-29",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-30",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-31",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-01",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-02",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-03",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-04",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-05",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-06",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-07",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-08",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-09",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-10",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-11",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-12",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-13",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-14",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-15",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-16",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-17",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-18",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-19",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-20",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-21",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-22",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-23",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-24",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-25",
+          "denominator": 100,
+          "numerator": 20,
+          "tasks": 100
+        }
+      ]
+    },
+    {
+      "expected": {
+        "active_days": 56,
+        "mk_p_value": 0.018173,
+        "prior_rate": 0.05,
+        "priority_route": "incident_guard",
+        "rate_ratio": 3.1429,
+        "recent_rate": 0.157143,
+        "regime_markers": [],
+        "slope": 0.0,
+        "total_tasks": 5600,
+        "trend_state": "episodic_spike",
+        "wilson_overlap": false,
+        "window_mode": "calendar"
+      },
+      "name": "episodic_spike_calendar",
+      "options": {
+        "window_mode": "calendar"
+      },
+      "points": [
+        {
+          "date": "2026-08-01",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-02",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-03",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-04",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-05",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-06",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-07",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-08",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-09",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-10",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-11",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-12",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-13",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-14",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-15",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-16",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-17",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-18",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-19",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-20",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-21",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-22",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-23",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-24",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-25",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-26",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-27",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-28",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-29",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-30",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-08-31",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-01",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-02",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-03",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-04",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-05",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-06",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-07",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-08",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-09",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-10",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-11",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-12",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-13",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-14",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-15",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-16",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-17",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-18",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-19",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-20",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-21",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-22",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-23",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-24",
+          "denominator": 100,
+          "numerator": 80,
+          "tasks": 100
+        },
+        {
+          "date": "2026-09-25",
+          "denominator": 100,
+          "numerator": 80,
+          "tasks": 100
+        }
+      ]
+    },
+    {
+      "expected": {
+        "active_days": 5,
+        "mk_p_value": 1.0,
+        "prior_rate": null,
+        "priority_route": "hold_low_n",
+        "rate_ratio": null,
+        "recent_rate": null,
+        "regime_markers": [],
+        "slope": 0.0,
+        "total_tasks": 10,
+        "trend_state": "insufficient_history",
+        "wilson_overlap": null,
+        "window_mode": "calendar"
+      },
+      "name": "insufficient_history_low_n",
+      "options": {
+        "window_mode": "calendar"
+      },
+      "points": [
+        {
+          "date": "2026-09-01",
+          "denominator": 2,
+          "numerator": 1,
+          "tasks": 2
+        },
+        {
+          "date": "2026-09-02",
+          "denominator": 2,
+          "numerator": 1,
+          "tasks": 2
+        },
+        {
+          "date": "2026-09-03",
+          "denominator": 2,
+          "numerator": 1,
+          "tasks": 2
+        },
+        {
+          "date": "2026-09-04",
+          "denominator": 2,
+          "numerator": 1,
+          "tasks": 2
+        },
+        {
+          "date": "2026-09-05",
+          "denominator": 2,
+          "numerator": 1,
+          "tasks": 2
+        }
+      ]
+    },
+    {
+      "expected": {
+        "active_days": 30,
+        "mk_p_value": 4e-06,
+        "prior_rate": 0.25,
+        "priority_route": "replicate_lever",
+        "rate_ratio": 0.2,
+        "recent_rate": 0.05,
+        "regime_markers": [],
+        "slope": -0.00384615,
+        "total_tasks": 3000,
+        "trend_state": "improving_resolved",
+        "wilson_overlap": false,
+        "window_mode": "active_days"
+      },
+      "name": "active_days_sparse",
+      "options": {
+        "window_mode": "active_days"
+      },
+      "points": [
+        {
+          "date": "2026-06-01",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-06-03",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-06-05",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-06-07",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-06-09",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-06-11",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-06-13",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-06-15",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-06-17",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-06-19",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-06-21",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-06-23",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-06-25",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-06-27",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-06-29",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-01",
+          "denominator": 100,
+          "numerator": 25,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-03",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-05",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-07",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-09",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-11",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-13",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-15",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-17",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-19",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-21",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-23",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-25",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-27",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        },
+        {
+          "date": "2026-07-29",
+          "denominator": 100,
+          "numerator": 5,
+          "tasks": 100
+        }
+      ]
+    },
+    {
+      "expected": {
+        "active_days": 56,
+        "mk_p_value": 0.0,
+        "prior_rate": 0.1,
+        "priority_route": "active_gap",
+        "rate_ratio": 3.5,
+        "recent_rate": 0.35,
+        "regime_markers": [],
+        "slope": 0.0,
+        "total_tasks": 1680,
+        "trend_state": "worsening_emerging",
+        "wilson_overlap": false,
+        "window_mode": "calendar"
+      },
+      "name": "continuous_token_share_worsening",
+      "options": {
+        "metric_kind": "rate",
+        "weight_kind": "continuous",
+        "window_mode": "calendar"
+      },
+      "points": [
+        {
+          "date": "2026-08-01",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-02",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-03",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-04",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-05",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-06",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-07",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-08",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-09",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-10",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-11",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-12",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-13",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-14",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-15",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-16",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-17",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-18",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-19",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-20",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-21",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-22",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-23",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-24",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-25",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-26",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-27",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-28",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-29",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-30",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-08-31",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-01",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-02",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-03",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-04",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-05",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-06",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-07",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-08",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-09",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-10",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-11",
+          "denominator": 1000000.0,
+          "numerator": 100000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-12",
+          "denominator": 1000000.0,
+          "numerator": 350000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-13",
+          "denominator": 1000000.0,
+          "numerator": 350000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-14",
+          "denominator": 1000000.0,
+          "numerator": 350000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-15",
+          "denominator": 1000000.0,
+          "numerator": 350000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-16",
+          "denominator": 1000000.0,
+          "numerator": 350000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-17",
+          "denominator": 1000000.0,
+          "numerator": 350000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-18",
+          "denominator": 1000000.0,
+          "numerator": 350000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-19",
+          "denominator": 1000000.0,
+          "numerator": 350000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-20",
+          "denominator": 1000000.0,
+          "numerator": 350000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-21",
+          "denominator": 1000000.0,
+          "numerator": 350000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-22",
+          "denominator": 1000000.0,
+          "numerator": 350000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-23",
+          "denominator": 1000000.0,
+          "numerator": 350000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-24",
+          "denominator": 1000000.0,
+          "numerator": 350000.0,
+          "tasks": 30
+        },
+        {
+          "date": "2026-09-25",
+          "denominator": 1000000.0,
+          "numerator": 350000.0,
+          "tasks": 30
+        }
+      ]
+    }
+  ],
+  "drift_primitives": {
+    "cusum": {
+      "baseline_mean": 0.1,
+      "baseline_std": 0.05,
+      "expected": {
+        "direction": "up",
+        "first_trigger_day": "2026-09-06",
+        "peak_day": "2026-09-12",
+        "peak_stat": 52.5,
+        "threshold": 4.0,
+        "triggered": true
+      },
+      "series": [
+        [
+          "2026-09-01",
+          0.1
+        ],
+        [
+          "2026-09-02",
+          0.1
+        ],
+        [
+          "2026-09-03",
+          0.1
+        ],
+        [
+          "2026-09-04",
+          0.1
+        ],
+        [
+          "2026-09-05",
+          0.1
+        ],
+        [
+          "2026-09-06",
+          0.5
+        ],
+        [
+          "2026-09-07",
+          0.5
+        ],
+        [
+          "2026-09-08",
+          0.5
+        ],
+        [
+          "2026-09-09",
+          0.5
+        ],
+        [
+          "2026-09-10",
+          0.5
+        ],
+        [
+          "2026-09-11",
+          0.5
+        ],
+        [
+          "2026-09-12",
+          0.5
+        ]
+      ]
+    },
+    "ewma": {
+      "baseline_mean": 0.1,
+      "baseline_std": 0.05,
+      "expected": {
+        "direction": "up",
+        "first_trigger_day": "2026-09-06",
+        "latest_z": 0.4161,
+        "lcl": 0.0551,
+        "triggered": true,
+        "ucl": 0.1449
+      },
+      "series": [
+        [
+          "2026-09-01",
+          0.1
+        ],
+        [
+          "2026-09-02",
+          0.1
+        ],
+        [
+          "2026-09-03",
+          0.1
+        ],
+        [
+          "2026-09-04",
+          0.1
+        ],
+        [
+          "2026-09-05",
+          0.1
+        ],
+        [
+          "2026-09-06",
+          0.5
+        ],
+        [
+          "2026-09-07",
+          0.5
+        ],
+        [
+          "2026-09-08",
+          0.5
+        ],
+        [
+          "2026-09-09",
+          0.5
+        ],
+        [
+          "2026-09-10",
+          0.5
+        ],
+        [
+          "2026-09-11",
+          0.5
+        ],
+        [
+          "2026-09-12",
+          0.5
+        ]
+      ]
+    },
+    "pca_q_mewma": {
+      "baseline_rows": [
+        [
+          1.0,
+          2.0,
+          1.0
+        ],
+        [
+          2.0,
+          5.0,
+          2.0
+        ],
+        [
+          3.0,
+          8.0,
+          3.0
+        ],
+        [
+          4.0,
+          4.0,
+          1.0
+        ],
+        [
+          5.0,
+          7.0,
+          2.0
+        ],
+        [
+          1.0,
+          3.0,
+          3.0
+        ],
+        [
+          2.0,
+          6.0,
+          1.0
+        ],
+        [
+          3.0,
+          2.0,
+          2.0
+        ],
+        [
+          4.0,
+          5.0,
+          3.0
+        ],
+        [
+          5.0,
+          8.0,
+          1.0
+        ],
+        [
+          1.0,
+          4.0,
+          2.0
+        ],
+        [
+          2.0,
+          7.0,
+          3.0
+        ],
+        [
+          3.0,
+          3.0,
+          1.0
+        ],
+        [
+          4.0,
+          6.0,
+          2.0
+        ],
+        [
+          5.0,
+          2.0,
+          3.0
+        ],
+        [
+          1.0,
+          5.0,
+          1.0
+        ],
+        [
+          2.0,
+          8.0,
+          2.0
+        ],
+        [
+          3.0,
+          4.0,
+          3.0
+        ],
+        [
+          4.0,
+          7.0,
+          1.0
+        ],
+        [
+          5.0,
+          3.0,
+          2.0
+        ]
+      ],
+      "expected": {
+        "constant_feature_shifts": [],
+        "dominant_feature_indices": [
+          2,
+          0,
+          1
+        ],
+        "first_alert_index": 0,
+        "n_components": 2,
+        "q_alerts": [
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false,
+          false
+        ],
+        "q_ucl": 17.327154,
+        "q_values": [
+          6.674147,
+          6.674147,
+          6.674147,
+          6.674147,
+          6.674147,
+          6.674147,
+          6.674147,
+          6.674147
+        ],
+        "status": "ok",
+        "t2_alerts": [
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "t2_ucl": 35.712014,
+        "t2_values": [
+          190.152956,
+          372.699795,
+          541.204568,
+          691.208818,
+          820.494248,
+          928.852856,
+          1017.565594,
+          1088.80944
+        ],
+        "triggered": true
+      },
+      "observed_rows": [
+        [
+          15.0,
+          22.0,
+          9.0
+        ],
+        [
+          15.0,
+          22.0,
+          9.0
+        ],
+        [
+          15.0,
+          22.0,
+          9.0
+        ],
+        [
+          15.0,
+          22.0,
+          9.0
+        ],
+        [
+          15.0,
+          22.0,
+          9.0
+        ],
+        [
+          15.0,
+          22.0,
+          9.0
+        ],
+        [
+          15.0,
+          22.0,
+          9.0
+        ],
+        [
+          15.0,
+          22.0,
+          9.0
+        ]
+      ]
+    },
+    "stop_hook_side_channel": {
+      "baseline_ms": [
+        120.0,
+        125.0,
+        118.0,
+        122.0,
+        121.0
+      ],
+      "expected": {
+        "baseline_median_ms": 121.0,
+        "baseline_n": 5,
+        "delta_ms": 131.5,
+        "direction": "up",
+        "may_confound_model_latency": true,
+        "observed_median_ms": 252.5,
+        "observed_n": 4,
+        "ratio": 2.0868,
+        "shifted": true,
+        "status": "ok",
+        "z_score": 100.4854
+      },
+      "observed_ms": [
+        240.0,
+        260.0,
+        250.0,
+        255.0
+      ]
+    }
+  },
+  "mann_kendall": [
+    {
+      "expected": {
+        "p_value": 0.027486,
+        "s_stat": 10.0,
+        "tau": 1.0,
+        "z_score": 2.204541
+      },
+      "values": [
+        1.0,
+        2.0,
+        3.0,
+        4.0,
+        5.0
+      ]
+    },
+    {
+      "expected": {
+        "p_value": 0.027486,
+        "s_stat": -10.0,
+        "tau": -1.0,
+        "z_score": -2.204541
+      },
+      "values": [
+        5.0,
+        4.0,
+        3.0,
+        2.0,
+        1.0
+      ]
+    },
+    {
+      "expected": {
+        "p_value": 0.067577,
+        "s_stat": 8.0,
+        "tau": 0.8,
+        "z_score": 1.827815
+      },
+      "values": [
+        1.0,
+        1.0,
+        2.0,
+        2.0,
+        3.0
+      ]
+    },
+    {
+      "expected": {
+        "p_value": 1.0,
+        "s_stat": 0.0,
+        "tau": 0.0,
+        "z_score": 0.0
+      },
+      "values": [
+        2.0,
+        2.0,
+        2.0,
+        2.0
+      ]
+    },
+    {
+      "expected": {
+        "p_value": 1.0,
+        "s_stat": 0.0,
+        "tau": 0.0,
+        "z_score": 0.0
+      },
+      "values": [
+        3.0
+      ]
+    }
+  ],
+  "mix_adjusted_rate": {
+    "expected": {
+      "baseline_adjusted": 16.67,
+      "covered_baseline_share": 0.989,
+      "delta_pp": -3.34,
+      "recent_adjusted": 13.33,
+      "strata_used": [
+        "bugfix",
+        "feature"
+      ],
+      "unadjusted_delta_pp": -2.9
+    },
+    "strata": [
+      {
+        "base_den": 100,
+        "base_n": 20,
+        "recent_den": 50,
+        "recent_n": 10,
+        "task_type": "bugfix"
+      },
+      {
+        "base_den": 80,
+        "base_n": 10,
+        "recent_den": 40,
+        "recent_n": 2,
+        "task_type": "feature"
+      },
+      {
+        "base_den": 2,
+        "base_n": 1,
+        "recent_den": 2,
+        "recent_n": 1,
+        "task_type": "tiny"
+      }
+    ]
+  },
+  "rate_comparison": {
+    "args": {
+      "base_den": 100,
+      "base_n": 15,
+      "recent_den": 100,
+      "recent_n": 40
+    },
+    "expected": {
+      "base_den": 100,
+      "base_n": 15,
+      "baseline_ci": [
+        9.31,
+        23.28
+      ],
+      "baseline_rate": 15.0,
+      "delta_pp": 25.0,
+      "low_n": false,
+      "recent_ci": [
+        30.94,
+        49.8
+      ],
+      "recent_den": 100,
+      "recent_n": 40,
+      "recent_rate": 40.0,
+      "significant": true
+    }
+  },
+  "schema_version": 1,
+  "theil_sen_slope": [
+    {
+      "expected": 2.5,
+      "xs": [
+        0.0,
+        1.0,
+        2.0,
+        3.0,
+        4.0
+      ],
+      "ys": [
+        2.0,
+        4.5,
+        7.0,
+        9.5,
+        12.0
+      ]
+    },
+    {
+      "expected": 2.5,
+      "xs": [
+        0.0,
+        1.0,
+        2.0,
+        3.0,
+        4.0
+      ],
+      "ys": [
+        2.0,
+        4.5,
+        999.0,
+        9.5,
+        12.0
+      ]
+    },
+    {
+      "expected": 0.0,
+      "xs": [
+        1.0
+      ],
+      "ys": [
+        2.0
+      ]
+    }
+  ],
+  "weighted_ratio_interval": [
+    {
+      "expected": [
+        0.15150346853959265,
+        0.24849653146040737
+      ],
+      "pairs": [
+        [
+          1.5,
+          10.0
+        ],
+        [
+          2.5,
+          10.0
+        ],
+        [
+          3.0,
+          15.0
+        ]
+      ]
+    },
+    {
+      "expected": [
+        null,
+        null
+      ],
+      "pairs": [
+        [
+          1.0,
+          10.0
+        ]
+      ]
+    }
+  ],
+  "wilson_interval": [
+    {
+      "expected": [
+        null,
+        null
+      ],
+      "successes": 0,
+      "total": 0
+    },
+    {
+      "expected": [
+        0.0,
+        16.11
+      ],
+      "successes": 0,
+      "total": 20
+    },
+    {
+      "expected": [
+        83.89,
+        100.0
+      ],
+      "successes": 20,
+      "total": 20
+    },
+    {
+      "expected": [
+        9.8,
+        14.62
+      ],
+      "successes": 84,
+      "total": 700
+    },
+    {
+      "expected": [
+        8.79,
+        11.36
+      ],
+      "successes": 210,
+      "total": 2100
+    },
+    {
+      "expected": [
+        21.83,
+        51.24
+      ],
+      "successes": 13,
+      "total": 37
+    }
+  ]
+}

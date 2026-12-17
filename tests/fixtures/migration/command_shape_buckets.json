@@ -1,0 +1,301 @@
+{
+  "bucket_classes": [
+    {
+      "activity_category": "code_generation",
+      "bucket": "repo:agent-introspection",
+      "bucket_class": "code_repo"
+    },
+    {
+      "activity_category": "code_generation",
+      "bucket": "config:dotfiles",
+      "bucket_class": "code_repo"
+    },
+    {
+      "activity_category": "prose_generation",
+      "bucket": "docs:architecture",
+      "bucket_class": "docs_planning"
+    },
+    {
+      "activity_category": "sandbox_automation",
+      "bucket": "eval:bench-1",
+      "bucket_class": "eval_sandbox"
+    },
+    {
+      "activity_category": "sandbox_automation",
+      "bucket": "scratch:tmp",
+      "bucket_class": "scratch_tmp"
+    },
+    {
+      "activity_category": "sandbox_automation",
+      "bucket": "bot:ci-runner",
+      "bucket_class": "automated_bot"
+    },
+    {
+      "activity_category": "code_generation",
+      "bucket": "chat:personal",
+      "bucket_class": "code_repo"
+    },
+    {
+      "activity_category": "code_generation",
+      "bucket": "memory:system",
+      "bucket_class": "code_repo"
+    },
+    {
+      "activity_category": "unattributed",
+      "bucket": "unattributed",
+      "bucket_class": "unattributed"
+    }
+  ],
+  "command_shapes": [
+    {
+      "command": "pytest tests/unit",
+      "shape": {
+        "gate_run": 0,
+        "head": "pytest",
+        "segments": 1,
+        "sub": "",
+        "verification_kinds": [
+          "unit_test"
+        ]
+      },
+      "substantive": true
+    },
+    {
+      "command": "git add . && git commit --no-verify -m wip",
+      "shape": {
+        "gate_run": 0,
+        "head": "git",
+        "segments": 2,
+        "sub": "commit",
+        "verification_kinds": []
+      },
+      "substantive": false
+    },
+    {
+      "command": "HUSKY=0 git push origin main",
+      "shape": {
+        "gate_run": 0,
+        "head": "git",
+        "segments": 1,
+        "sub": "push",
+        "verification_kinds": []
+      },
+      "substantive": false
+    },
+    {
+      "command": "cd /tmp/app && bun run --cwd dashboard check && bun test",
+      "shape": {
+        "gate_run": 0,
+        "head": "bun",
+        "segments": 3,
+        "sub": "",
+        "verification_kinds": [
+          "unit_test"
+        ]
+      },
+      "substantive": true
+    },
+    {
+      "command": "uv run ruff check src/ && uv run mypy src/",
+      "shape": {
+        "gate_run": 0,
+        "head": "ruff",
+        "segments": 2,
+        "sub": "",
+        "verification_kinds": [
+          "lint_format",
+          "typecheck"
+        ]
+      },
+      "substantive": true
+    },
+    {
+      "command": "gh pr checks 42",
+      "shape": {
+        "gate_run": 0,
+        "head": "gh",
+        "segments": 1,
+        "sub": "pr",
+        "verification_kinds": [
+          "ci_remote"
+        ]
+      },
+      "substantive": false
+    },
+    {
+      "command": "env FOO=1 exec git -C /repo status",
+      "shape": {
+        "gate_run": 0,
+        "head": "git",
+        "segments": 1,
+        "sub": "status",
+        "verification_kinds": []
+      },
+      "substantive": false
+    }
+  ],
+  "expand_bucket_class_filter": [
+    {
+      "bucket_class": "",
+      "expected": [],
+      "include_unattributed": false
+    },
+    {
+      "bucket_class": "",
+      "expected": [],
+      "include_unattributed": true
+    },
+    {
+      "bucket_class": "all",
+      "expected": [
+        "code_repo",
+        "config_tooling",
+        "docs_planning",
+        "eval_sandbox",
+        "automated_bot",
+        "system_memory",
+        "personal_chat",
+        "scratch_tmp"
+      ],
+      "include_unattributed": false
+    },
+    {
+      "bucket_class": "all",
+      "expected": [
+        "code_repo",
+        "config_tooling",
+        "docs_planning",
+        "eval_sandbox",
+        "automated_bot",
+        "system_memory",
+        "personal_chat",
+        "scratch_tmp",
+        "unattributed"
+      ],
+      "include_unattributed": true
+    },
+    {
+      "bucket_class": "code_generation",
+      "expected": [
+        "code_repo",
+        "config_tooling"
+      ],
+      "include_unattributed": false
+    },
+    {
+      "bucket_class": "code_generation",
+      "expected": [
+        "code_repo",
+        "config_tooling",
+        "unattributed"
+      ],
+      "include_unattributed": true
+    },
+    {
+      "bucket_class": "prose_generation",
+      "expected": [
+        "docs_planning",
+        "personal_chat",
+        "system_memory"
+      ],
+      "include_unattributed": false
+    },
+    {
+      "bucket_class": "prose_generation",
+      "expected": [
+        "docs_planning",
+        "personal_chat",
+        "system_memory",
+        "unattributed"
+      ],
+      "include_unattributed": true
+    },
+    {
+      "bucket_class": "sandbox_automation",
+      "expected": [
+        "eval_sandbox",
+        "scratch_tmp",
+        "automated_bot"
+      ],
+      "include_unattributed": false
+    },
+    {
+      "bucket_class": "sandbox_automation",
+      "expected": [
+        "eval_sandbox",
+        "scratch_tmp",
+        "automated_bot",
+        "unattributed"
+      ],
+      "include_unattributed": true
+    },
+    {
+      "bucket_class": "code_repo",
+      "expected": [
+        "code_repo"
+      ],
+      "include_unattributed": false
+    },
+    {
+      "bucket_class": "code_repo",
+      "expected": [
+        "code_repo",
+        "unattributed"
+      ],
+      "include_unattributed": true
+    },
+    {
+      "bucket_class": "unattributed",
+      "expected": [
+        "unattributed"
+      ],
+      "include_unattributed": false
+    },
+    {
+      "bucket_class": "unattributed",
+      "expected": [
+        "unattributed"
+      ],
+      "include_unattributed": true
+    }
+  ],
+  "normalize_path": [
+    {
+      "expected": [
+        "agent-introspection",
+        "code_repo"
+      ],
+      "raw": "/Users/alice/Projects/work/agent-introspection/src/a.py"
+    },
+    {
+      "expected": [
+        "notes",
+        "code_repo"
+      ],
+      "raw": "/Users/alice/Projects/personal/notes/plan.md"
+    },
+    {
+      "expected": [
+        "scratch:tmp",
+        "scratch_tmp"
+      ],
+      "raw": "/tmp/scratch-test/foo.py"
+    },
+    {
+      "expected": null,
+      "raw": "~/.config/agent-introspection/config.toml"
+    },
+    {
+      "expected": [
+        "scratch:tmp",
+        "scratch_tmp"
+      ],
+      "raw": "/var/folders/xx/abc/T/pytest-of-alice/test_0/file.py"
+    },
+    {
+      "expected": null,
+      "raw": "relative/path.py"
+    }
+  ],
+  "schema_version": 1
+}

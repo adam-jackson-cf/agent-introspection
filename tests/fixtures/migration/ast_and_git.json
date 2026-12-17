@@ -1,0 +1,582 @@
+{
+  "classify_comments": {
+    "expected": {
+      "doc_or_explanatory": 1,
+      "narration_boilerplate": 1,
+      "suppression_bypass": 1,
+      "todo_fixme_hack": 1
+    },
+    "language": "python",
+    "lines": [
+      "# type: ignore[assignment]",
+      "# TODO: revisit after migration",
+      "# Step 1: helper function to compute totals",
+      "# Preserve UTC midnight boundary for ClickHouse partition pruning"
+    ]
+  },
+  "classify_commit_kind": [
+    {
+      "kind": "revert",
+      "subject": "Revert \"feat: add thing\""
+    },
+    {
+      "kind": "fixup",
+      "subject": "fixup! add parser"
+    },
+    {
+      "kind": "fix",
+      "subject": "fix(facts): guard empty rollup"
+    },
+    {
+      "kind": "regular",
+      "subject": "feat: add golden corpus"
+    }
+  ],
+  "detect_language": [
+    {
+      "is_test_file": false,
+      "language": "python",
+      "path": "src/a.py"
+    },
+    {
+      "is_test_file": false,
+      "language": "python",
+      "path": "stubs/a.pyi"
+    },
+    {
+      "is_test_file": false,
+      "language": "typescript",
+      "path": "web/a.ts"
+    },
+    {
+      "is_test_file": false,
+      "language": "typescript",
+      "path": "web/a.tsx"
+    },
+    {
+      "is_test_file": false,
+      "language": "typescript",
+      "path": "web/a.mts"
+    },
+    {
+      "is_test_file": false,
+      "language": "typescript",
+      "path": "web/a.cts"
+    },
+    {
+      "is_test_file": false,
+      "language": "javascript",
+      "path": "web/a.js"
+    },
+    {
+      "is_test_file": false,
+      "language": "javascript",
+      "path": "web/a.jsx"
+    },
+    {
+      "is_test_file": false,
+      "language": "javascript",
+      "path": "web/a.mjs"
+    },
+    {
+      "is_test_file": false,
+      "language": "javascript",
+      "path": "web/a.cjs"
+    },
+    {
+      "is_test_file": false,
+      "language": "go",
+      "path": "cmd/a.go"
+    },
+    {
+      "is_test_file": false,
+      "language": "shell",
+      "path": "scripts/a.sh"
+    },
+    {
+      "is_test_file": false,
+      "language": "shell",
+      "path": "scripts/a.bash"
+    },
+    {
+      "is_test_file": false,
+      "language": "shell",
+      "path": "scripts/a.zsh"
+    },
+    {
+      "is_test_file": false,
+      "language": "sql",
+      "path": "sql/a.sql"
+    },
+    {
+      "is_test_file": false,
+      "language": "markdown",
+      "path": "docs/a.md"
+    },
+    {
+      "is_test_file": false,
+      "language": "markdown",
+      "path": "docs/a.markdown"
+    },
+    {
+      "is_test_file": false,
+      "language": "unknown",
+      "path": "assets/logo.png"
+    }
+  ],
+  "diff_deltas": [
+    {
+      "after_cognitive": 4,
+      "after_cyclomatic": 4,
+      "after_max_nesting": 2,
+      "after_param_count": 2,
+      "after_sloc": 10,
+      "after_swallowed_catches": 1,
+      "after_type_escapes": 3,
+      "before_cognitive": 0,
+      "before_cyclomatic": 1,
+      "before_max_nesting": 0,
+      "before_param_count": 1,
+      "before_sloc": 2,
+      "before_swallowed_catches": 0,
+      "before_type_escapes": 0,
+      "change_type": "modified",
+      "delta_cognitive": 4,
+      "delta_cyclomatic": 3,
+      "delta_max_nesting": 2,
+      "delta_sloc": 8,
+      "delta_swallowed_catches": 1,
+      "delta_type_escapes": 3,
+      "file_path": "src/app.py",
+      "is_test_file": false,
+      "kind": "function",
+      "language": "python",
+      "qualified_name": "compute"
+    }
+  ],
+  "fault_linkage": {
+    "entity_changes": [
+      {
+        "change_type": "modified",
+        "cognitive_delta": 3,
+        "commit_sha": "aaa111",
+        "commit_ts": "2026-09-01T10:00:00Z",
+        "file_path": "src/app.py",
+        "harness": "claude-code",
+        "model": "claude-opus-4-6",
+        "project_bucket": "repo:demo",
+        "qualified_name": "compute"
+      }
+    ],
+    "expected": [
+      {
+        "change_type": "modified",
+        "cognitive_delta": 3,
+        "commit_author_mode": "unmatched_commit",
+        "commit_sha": "aaa111",
+        "commit_ts": "2026-09-01T10:00:00Z",
+        "complexity_ratchet_streak": 0,
+        "effort": "",
+        "file_path": "src/app.py",
+        "harness": "claude-code",
+        "is_test_file": false,
+        "model": "claude-opus-4-6",
+        "net_complexity_delta_30d": 0,
+        "post_compaction": false,
+        "project_bucket": "repo:demo",
+        "qualified_name": "compute",
+        "session_id": "",
+        "sloc_delta": 0,
+        "test_maintenance_drag_30d": 0,
+        "test_maintenance_drag_7d": 0,
+        "window_24h": {
+          "build_errors": 0,
+          "distinct_sessions_to_stabilize": 0,
+          "followup_commits": 0,
+          "reverts_or_fixups": 0,
+          "rework_churn_lines": 0,
+          "tool_failures": 0,
+          "user_corrections": 0,
+          "verify_failures": 1
+        },
+        "window_30d": {
+          "build_errors": 0,
+          "distinct_sessions_to_stabilize": 0,
+          "followup_commits": 0,
+          "reverts_or_fixups": 0,
+          "rework_churn_lines": 0,
+          "tool_failures": 0,
+          "user_corrections": 1,
+          "verify_failures": 1
+        },
+        "window_7d": {
+          "build_errors": 0,
+          "distinct_sessions_to_stabilize": 0,
+          "followup_commits": 0,
+          "reverts_or_fixups": 0,
+          "rework_churn_lines": 0,
+          "tool_failures": 0,
+          "user_corrections": 1,
+          "verify_failures": 1
+        }
+      }
+    ],
+    "telemetry_events": [
+      {
+        "event_kind": "verify_failure",
+        "file_path": "src/app.py",
+        "project_bucket": "repo:demo",
+        "ts": "2026-09-01T14:00:00Z"
+      },
+      {
+        "event_kind": "user_correction",
+        "file_path": "src/app.py",
+        "project_bucket": "repo:demo",
+        "ts": "2026-09-05T10:00:00Z"
+      }
+    ]
+  },
+  "forgotten_siblings": {
+    "expected": [
+      {
+        "confidence": 0.85,
+        "file_path": "src/a.py",
+        "omitted_sibling": "tests/test_a.py",
+        "support": 6
+      },
+      {
+        "confidence": 0.6,
+        "file_path": "src/a.py",
+        "omitted_sibling": "docs/a.md",
+        "support": 4
+      }
+    ],
+    "graph": {
+      "src/a.py": [
+        [
+          "tests/test_a.py",
+          0.85,
+          6
+        ],
+        [
+          "docs/a.md",
+          0.6,
+          4
+        ]
+      ]
+    },
+    "touched": [
+      "src/app.py",
+      "src/a.py"
+    ]
+  },
+  "schema_version": 1,
+  "snapshots": [
+    {
+      "path": "src/app.py",
+      "snapshot": {
+        "export_count": 1,
+        "file_path": "src/app.py",
+        "import_fanout": 1,
+        "is_test_file": false,
+        "language": "python",
+        "parse_error": false,
+        "sloc": 12,
+        "swallowed_catches": 1,
+        "symbols": [
+          {
+            "body_hash": "3bd4ce6f936b46bd",
+            "branch_count": 3,
+            "cognitive_complexity": 4,
+            "cyclomatic_complexity": 4,
+            "end_line": 12,
+            "is_exported": true,
+            "kind": "function",
+            "max_nesting_depth": 2,
+            "method_count": 0,
+            "param_count": 2,
+            "qualified_name": "compute",
+            "return_count": 2,
+            "sloc": 10,
+            "start_line": 3,
+            "swallowed_catches": 1,
+            "type_escapes": 3
+          }
+        ],
+        "test_quality": null,
+        "total_lines": 12,
+        "type_escapes": 3
+      },
+      "source": "from typing import Any, cast\n__all__ = [\"compute\"]\ndef compute(items: list[Any], flag: bool = False) -> int:\n    total = 0\n    if flag:\n        for x in items:\n            total += cast(int, x)  # type: ignore[arg-type]\n    try:\n        return total\n    except ValueError:\n        pass\n    return 0"
+    },
+    {
+      "path": "tests/test_app.py",
+      "snapshot": {
+        "export_count": 1,
+        "file_path": "tests/test_app.py",
+        "import_fanout": 2,
+        "is_test_file": true,
+        "language": "python",
+        "parse_error": false,
+        "sloc": 6,
+        "swallowed_catches": 0,
+        "symbols": [
+          {
+            "body_hash": "f9d4a96bf0144478",
+            "branch_count": 0,
+            "cognitive_complexity": 0,
+            "cyclomatic_complexity": 1,
+            "end_line": 6,
+            "is_exported": true,
+            "kind": "function",
+            "max_nesting_depth": 0,
+            "method_count": 0,
+            "param_count": 0,
+            "qualified_name": "test_compute",
+            "return_count": 0,
+            "sloc": 4,
+            "start_line": 3,
+            "swallowed_catches": 0,
+            "type_escapes": 0
+          }
+        ],
+        "test_quality": {
+          "assertion_count": 1,
+          "fixture_depth": 0,
+          "in_test_control_flow": 0,
+          "mock_count": 1,
+          "mock_to_assertion_ratio": 1.0,
+          "private_symbol_imports": 0,
+          "skip_xfail_count": 0,
+          "sleep_wait_markers": 1,
+          "test_count": 1,
+          "zero_assertion_tests": 0
+        },
+        "total_lines": 6,
+        "type_escapes": 0
+      },
+      "source": "import time\nfrom unittest.mock import MagicMock\ndef test_compute() -> None:\n    m = MagicMock()\n    time.sleep(0.01)\n    assert m is not None"
+    },
+    {
+      "path": "web/calc.ts",
+      "snapshot": {
+        "export_count": 1,
+        "file_path": "web/calc.ts",
+        "import_fanout": 1,
+        "is_test_file": false,
+        "language": "typescript",
+        "parse_error": false,
+        "sloc": 7,
+        "swallowed_catches": 1,
+        "symbols": [
+          {
+            "body_hash": "2de905a4bf6e4d96",
+            "branch_count": 2,
+            "cognitive_complexity": 2,
+            "cyclomatic_complexity": 3,
+            "end_line": 7,
+            "is_exported": true,
+            "kind": "function",
+            "max_nesting_depth": 1,
+            "method_count": 0,
+            "param_count": 2,
+            "qualified_name": "calc",
+            "return_count": 2,
+            "sloc": 6,
+            "start_line": 2,
+            "swallowed_catches": 1,
+            "type_escapes": 1
+          }
+        ],
+        "test_quality": null,
+        "total_lines": 7,
+        "type_escapes": 1
+      },
+      "source": "import { helper } from \"./helper\";\nexport function calc(x: any, flag: boolean): number {\n  try {\n    return flag ? helper(x) : 0;\n  } catch {}\n  return -1;\n}"
+    },
+    {
+      "path": "cmd/worker.go",
+      "snapshot": {
+        "export_count": 1,
+        "file_path": "cmd/worker.go",
+        "import_fanout": 1,
+        "is_test_file": false,
+        "language": "go",
+        "parse_error": false,
+        "sloc": 7,
+        "swallowed_catches": 1,
+        "symbols": [
+          {
+            "body_hash": "84baf875571f46f3",
+            "branch_count": 1,
+            "cognitive_complexity": 1,
+            "cyclomatic_complexity": 2,
+            "end_line": 7,
+            "is_exported": true,
+            "kind": "function",
+            "max_nesting_depth": 1,
+            "method_count": 0,
+            "param_count": 1,
+            "qualified_name": "Run",
+            "return_count": 2,
+            "sloc": 5,
+            "start_line": 3,
+            "swallowed_catches": 1,
+            "type_escapes": 1
+          }
+        ],
+        "test_quality": null,
+        "total_lines": 7,
+        "type_escapes": 1
+      },
+      "source": "package main\nimport \"fmt\"\nfunc Run(n int) int {\n  _, _ = fmt.Println(n) // nolint:errcheck\n  if n > 0 { return n }\n  return 0\n}"
+    },
+    {
+      "path": "scripts/run.sh",
+      "snapshot": {
+        "export_count": 1,
+        "file_path": "scripts/run.sh",
+        "import_fanout": 0,
+        "is_test_file": false,
+        "language": "shell",
+        "parse_error": false,
+        "sloc": 3,
+        "swallowed_catches": 0,
+        "symbols": [
+          {
+            "body_hash": "5b1abb29e9de63f9",
+            "branch_count": 0,
+            "cognitive_complexity": 0,
+            "cyclomatic_complexity": 1,
+            "end_line": 4,
+            "is_exported": true,
+            "kind": "function",
+            "max_nesting_depth": 0,
+            "method_count": 0,
+            "param_count": 0,
+            "qualified_name": "build_all",
+            "return_count": 0,
+            "sloc": 3,
+            "start_line": 2,
+            "swallowed_catches": 0,
+            "type_escapes": 0
+          }
+        ],
+        "test_quality": null,
+        "total_lines": 4,
+        "type_escapes": 0
+      },
+      "source": "#!/usr/bin/env bash\nbuild_all() {\n  echo ok\n}\n"
+    },
+    {
+      "path": "sql/v.sql",
+      "snapshot": {
+        "export_count": 1,
+        "file_path": "sql/v.sql",
+        "import_fanout": 0,
+        "is_test_file": false,
+        "language": "sql",
+        "parse_error": false,
+        "sloc": 1,
+        "swallowed_catches": 0,
+        "symbols": [
+          {
+            "body_hash": "d00ce2d9500b0989",
+            "branch_count": 0,
+            "cognitive_complexity": 0,
+            "cyclomatic_complexity": 1,
+            "end_line": 1,
+            "is_exported": true,
+            "kind": "section",
+            "max_nesting_depth": 0,
+            "method_count": 0,
+            "param_count": 0,
+            "qualified_name": "introspection.demo",
+            "return_count": 0,
+            "sloc": 1,
+            "start_line": 1,
+            "swallowed_catches": 0,
+            "type_escapes": 0
+          }
+        ],
+        "test_quality": null,
+        "total_lines": 1,
+        "type_escapes": 0
+      },
+      "source": "CREATE OR REPLACE VIEW introspection.demo AS SELECT 1;\n"
+    },
+    {
+      "path": "docs/notes.md",
+      "snapshot": {
+        "export_count": 2,
+        "file_path": "docs/notes.md",
+        "import_fanout": 0,
+        "is_test_file": false,
+        "language": "markdown",
+        "parse_error": false,
+        "sloc": 3,
+        "swallowed_catches": 0,
+        "symbols": [
+          {
+            "body_hash": "79aeaf7ba450cdab",
+            "branch_count": 0,
+            "cognitive_complexity": 0,
+            "cyclomatic_complexity": 1,
+            "end_line": 2,
+            "is_exported": true,
+            "kind": "section",
+            "max_nesting_depth": 0,
+            "method_count": 0,
+            "param_count": 0,
+            "qualified_name": "Title",
+            "return_count": 0,
+            "sloc": 1,
+            "start_line": 1,
+            "swallowed_catches": 0,
+            "type_escapes": 0
+          },
+          {
+            "body_hash": "e999db509cd8e752",
+            "branch_count": 0,
+            "cognitive_complexity": 0,
+            "cyclomatic_complexity": 1,
+            "end_line": 4,
+            "is_exported": true,
+            "kind": "section",
+            "max_nesting_depth": 0,
+            "method_count": 0,
+            "param_count": 0,
+            "qualified_name": "Details",
+            "return_count": 0,
+            "sloc": 2,
+            "start_line": 3,
+            "swallowed_catches": 0,
+            "type_escapes": 0
+          }
+        ],
+        "test_quality": null,
+        "total_lines": 4,
+        "type_escapes": 0
+      },
+      "source": "# Title\n\n## Details\nBody text.\n"
+    },
+    {
+      "path": "assets/data.bin",
+      "snapshot": {
+        "export_count": 0,
+        "file_path": "assets/data.bin",
+        "import_fanout": 0,
+        "is_test_file": false,
+        "language": "unknown",
+        "parse_error": false,
+        "sloc": 1,
+        "swallowed_catches": 0,
+        "symbols": [],
+        "test_quality": null,
+        "total_lines": 1,
+        "type_escapes": 0
+      },
+      "source": "plain line\n"
+    }
+  ]
+}

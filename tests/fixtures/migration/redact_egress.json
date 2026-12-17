@@ -1,0 +1,373 @@
+{
+  "payload_cases": [
+    {
+      "detected_kinds": [
+        "email"
+      ],
+      "input": {
+        "command_head": "pytest",
+        "detail": "Contact dev@private-corp.example at /Users/alice/repo/a.py",
+        "project_bucket": "repo:demo",
+        "session_id": "sess-001"
+      },
+      "name": "safe_keys_and_free_text",
+      "sanitized": {
+        "command_head": "pytest",
+        "detail": "Contact [REDACTED] at ~/repo/a.py",
+        "project_bucket": "repo:demo",
+        "session_id": "sess-001"
+      },
+      "scrubbed_fields": 1
+    },
+    {
+      "detected_kinds": [
+        "prefixed_key"
+      ],
+      "input": {
+        "items": [
+          {
+            "error_parts": [
+              "Token ",
+              "ghp_",
+              "CanaryNestedToken12345678"
+            ]
+          },
+          {
+            "session_id": "clean-id-123"
+          }
+        ]
+      },
+      "name": "secret_in_nested_list",
+      "sanitized": {
+        "items": [
+          {
+            "error": "Token [REDACTED]"
+          },
+          {
+            "session_id": "clean-id-123"
+          }
+        ]
+      },
+      "scrubbed_fields": 1
+    },
+    {
+      "detected_kinds": [
+        "prefixed_key"
+      ],
+      "input": {
+        "model": "claude-opus-4-6",
+        "session_id_parts": [
+          "sk-proj-",
+          "CanarySafeKeyLeak12345678"
+        ]
+      },
+      "name": "secret_in_safe_key",
+      "sanitized": {
+        "model": "claude-opus-4-6",
+        "session_id": "[REDACTED]"
+      },
+      "scrubbed_fields": 1
+    }
+  ],
+  "schema_version": 1,
+  "text_cases": [
+    {
+      "detect_exposure_kinds": [],
+      "detect_secret_kinds": [],
+      "exposure_snippet": "",
+      "name": "clean_text",
+      "parts": [
+        "All 42 tests passed in 1.2s"
+      ],
+      "redact_core_secrets_no_emails": "All 42 tests passed in 1.2s",
+      "redact_core_secrets_with_emails": "All 42 tests passed in 1.2s",
+      "redact_egress": "All 42 tests passed in 1.2s",
+      "redact_error_text": "All 42 tests passed in 1.2s",
+      "redact_home_paths": "All 42 tests passed in 1.2s"
+    },
+    {
+      "detect_exposure_kinds": [],
+      "detect_secret_kinds": [
+        "home_path"
+      ],
+      "exposure_snippet": "",
+      "name": "home_mac",
+      "parts": [
+        "Read /Users/alice/Projects/app/main.py failed"
+      ],
+      "redact_core_secrets_no_emails": "Read /Users/alice/Projects/app/main.py failed",
+      "redact_core_secrets_with_emails": "Read /Users/alice/Projects/app/main.py failed",
+      "redact_egress": "Read ~/Projects/app/main.py failed",
+      "redact_error_text": "Read ~/Projects/app/main.py failed",
+      "redact_home_paths": "Read ~/Projects/app/main.py failed"
+    },
+    {
+      "detect_exposure_kinds": [],
+      "detect_secret_kinds": [
+        "home_path"
+      ],
+      "exposure_snippet": "",
+      "name": "home_linux",
+      "parts": [
+        "Opened /home/bob/work/repo/config.toml"
+      ],
+      "redact_core_secrets_no_emails": "Opened /home/bob/work/repo/config.toml",
+      "redact_core_secrets_with_emails": "Opened /home/bob/work/repo/config.toml",
+      "redact_egress": "Opened ~/work/repo/config.toml",
+      "redact_error_text": "Opened ~/work/repo/config.toml",
+      "redact_home_paths": "Opened ~/work/repo/config.toml"
+    },
+    {
+      "detect_exposure_kinds": [
+        "email"
+      ],
+      "detect_secret_kinds": [
+        "email"
+      ],
+      "exposure_snippet": "Contact [REDACTED] for access",
+      "name": "email_private",
+      "parts": [
+        "Contact alice@private-corp.example for access"
+      ],
+      "redact_core_secrets_no_emails": "Contact alice@private-corp.example for access",
+      "redact_core_secrets_with_emails": "Contact [REDACTED] for access",
+      "redact_egress": "Contact [REDACTED] for access",
+      "redact_error_text": "Contact [REDACTED] for access",
+      "redact_home_paths": "Contact alice@private-corp.example for access"
+    },
+    {
+      "detect_exposure_kinds": [],
+      "detect_secret_kinds": [
+        "email"
+      ],
+      "exposure_snippet": "",
+      "name": "email_noreply",
+      "parts": [
+        "Author: 12345+dev@users.noreply.github.com"
+      ],
+      "redact_core_secrets_no_emails": "Author: 12345+dev@users.noreply.github.com",
+      "redact_core_secrets_with_emails": "Author: [REDACTED]",
+      "redact_egress": "Author: [REDACTED]",
+      "redact_error_text": "Author: [REDACTED]",
+      "redact_home_paths": "Author: 12345+dev@users.noreply.github.com"
+    },
+    {
+      "detect_exposure_kinds": [],
+      "detect_secret_kinds": [
+        "email"
+      ],
+      "exposure_snippet": "",
+      "name": "email_git_header",
+      "parts": [
+        "Author: Dev Name <dev@private-corp.example>\nCommit: ok"
+      ],
+      "redact_core_secrets_no_emails": "Author: Dev Name <dev@private-corp.example>\nCommit: ok",
+      "redact_core_secrets_with_emails": "Author: Dev Name <[REDACTED]>\nCommit: ok",
+      "redact_egress": "Author: Dev Name <[REDACTED]>\nCommit: ok",
+      "redact_error_text": "Author: Dev Name <[REDACTED]>\nCommit: ok",
+      "redact_home_paths": "Author: Dev Name <dev@private-corp.example>\nCommit: ok"
+    },
+    {
+      "detect_exposure_kinds": [
+        "prefixed_key"
+      ],
+      "detect_secret_kinds": [
+        "prefixed_secret",
+        "opaque_token"
+      ],
+      "exposure_snippet": "Failed using [REDACTED]",
+      "name": "prefixed_openai",
+      "parts": [
+        "Failed using ",
+        "sk-proj-",
+        "CanaryOpenAIKey12345678"
+      ],
+      "redact_core_secrets_no_emails": "Failed using [REDACTED]",
+      "redact_core_secrets_with_emails": "Failed using [REDACTED]",
+      "redact_egress": "Failed using [REDACTED]",
+      "redact_error_text": "Failed using [REDACTED]",
+      "redact_home_paths": "Failed using sk-proj-CanaryOpenAIKey12345678"
+    },
+    {
+      "detect_exposure_kinds": [
+        "prefixed_key"
+      ],
+      "detect_secret_kinds": [
+        "prefixed_secret",
+        "opaque_token"
+      ],
+      "exposure_snippet": "Token [REDACTED]",
+      "name": "prefixed_github",
+      "parts": [
+        "Token ",
+        "ghp_",
+        "CanaryGitHubToken1234567890"
+      ],
+      "redact_core_secrets_no_emails": "Token [REDACTED]",
+      "redact_core_secrets_with_emails": "Token [REDACTED]",
+      "redact_egress": "Token [REDACTED]",
+      "redact_error_text": "Token [REDACTED]",
+      "redact_home_paths": "Token ghp_CanaryGitHubToken1234567890"
+    },
+    {
+      "detect_exposure_kinds": [
+        "prefixed_key"
+      ],
+      "detect_secret_kinds": [
+        "prefixed_secret"
+      ],
+      "exposure_snippet": "Key [REDACTED]",
+      "name": "prefixed_aws",
+      "parts": [
+        "Key ",
+        "AKIA",
+        "IOSFODNN7CANARY99"
+      ],
+      "redact_core_secrets_no_emails": "Key [REDACTED]",
+      "redact_core_secrets_with_emails": "Key [REDACTED]",
+      "redact_egress": "Key [REDACTED]",
+      "redact_error_text": "Key [REDACTED]",
+      "redact_home_paths": "Key AKIAIOSFODNN7CANARY99"
+    },
+    {
+      "detect_exposure_kinds": [
+        "uri_password",
+        "email"
+      ],
+      "detect_secret_kinds": [
+        "uri_password",
+        "email"
+      ],
+      "exposure_snippet": "postgres://admin:[REDACTED]@db.internal:5432/app",
+      "name": "uri_password",
+      "parts": [
+        "postgres://admin:",
+        "PgSecretPass99",
+        "@db.internal:5432/app"
+      ],
+      "redact_core_secrets_no_emails": "postgres://admin:[REDACTED]@db.internal:5432/app",
+      "redact_core_secrets_with_emails": "postgres://admin:[REDACTED]@db.internal:5432/app",
+      "redact_egress": "postgres://admin:[REDACTED]@db.internal:5432/app",
+      "redact_error_text": "postgres://admin:[REDACTED]@db.internal:5432/app",
+      "redact_home_paths": "postgres://admin:PgSecretPass99@db.internal:5432/app"
+    },
+    {
+      "detect_exposure_kinds": [
+        "auth_header"
+      ],
+      "detect_secret_kinds": [
+        "kv_secret",
+        "auth_header",
+        "opaque_token"
+      ],
+      "exposure_snippet": "Authorization: [REDACTED]",
+      "name": "auth_bearer",
+      "parts": [
+        "Authorization: Bearer ",
+        "CanaryBearerToken987654321"
+      ],
+      "redact_core_secrets_no_emails": "Authorization: [REDACTED]",
+      "redact_core_secrets_with_emails": "Authorization: [REDACTED]",
+      "redact_egress": "Authorization: [REDACTED]",
+      "redact_error_text": "Authorization: [REDACTED]",
+      "redact_home_paths": "Authorization: Bearer CanaryBearerToken987654321"
+    },
+    {
+      "detect_exposure_kinds": [
+        "cli_basic_auth"
+      ],
+      "detect_secret_kinds": [
+        "cli_secret"
+      ],
+      "exposure_snippet": "curl -u admin:[REDACTED] https://api.example.com",
+      "name": "cli_basic_remote",
+      "parts": [
+        "curl -u admin:",
+        "RemoteBasicPass99",
+        " https://api.example.com"
+      ],
+      "redact_core_secrets_no_emails": "curl -u admin:[REDACTED] https://api.example.com",
+      "redact_core_secrets_with_emails": "curl -u admin:[REDACTED] https://api.example.com",
+      "redact_egress": "curl -u admin:[REDACTED] https://api.example.com",
+      "redact_error_text": "curl -u admin:[REDACTED] https://api.example.com",
+      "redact_home_paths": "curl -u admin:RemoteBasicPass99 https://api.example.com"
+    },
+    {
+      "detect_exposure_kinds": [],
+      "detect_secret_kinds": [
+        "cli_secret"
+      ],
+      "exposure_snippet": "",
+      "name": "cli_basic_loopback",
+      "parts": [
+        "curl -u admin:",
+        "LocalPass99",
+        " http://127.0.0.1:8123"
+      ],
+      "redact_core_secrets_no_emails": "curl -u admin:[REDACTED] http://127.0.0.1:8123",
+      "redact_core_secrets_with_emails": "curl -u admin:[REDACTED] http://127.0.0.1:8123",
+      "redact_egress": "curl -u admin:[REDACTED] http://127.0.0.1:8123",
+      "redact_error_text": "curl -u admin:[REDACTED] http://127.0.0.1:8123",
+      "redact_home_paths": "curl -u admin:LocalPass99 http://127.0.0.1:8123"
+    },
+    {
+      "detect_exposure_kinds": [
+        "kv_secret"
+      ],
+      "detect_secret_kinds": [
+        "kv_secret"
+      ],
+      "exposure_snippet": "{\"password\": [REDACTED]}",
+      "name": "kv_secret",
+      "parts": [
+        "{\"password\": \"",
+        "JsonSecretVal99",
+        "\"}"
+      ],
+      "redact_core_secrets_no_emails": "{\"password\": [REDACTED]}",
+      "redact_core_secrets_with_emails": "{\"password\": [REDACTED]}",
+      "redact_egress": "{\"password\": [REDACTED]}",
+      "redact_error_text": "{\"password\": [REDACTED]}",
+      "redact_home_paths": "{\"password\": \"JsonSecretVal99\"}"
+    },
+    {
+      "detect_exposure_kinds": [
+        "jwt"
+      ],
+      "detect_secret_kinds": [
+        "jwt"
+      ],
+      "exposure_snippet": "[REDACTED]",
+      "name": "jwt_token",
+      "parts": [
+        "eyJhbGciOiJIUzI1NiJ9.",
+        "eyJzdWIiOiIxMjM0NSJ9.",
+        "CanarySig1234567890"
+      ],
+      "redact_core_secrets_no_emails": "[REDACTED]",
+      "redact_core_secrets_with_emails": "[REDACTED]",
+      "redact_egress": "[REDACTED]",
+      "redact_error_text": "[REDACTED]",
+      "redact_home_paths": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NSJ9.CanarySig1234567890"
+    },
+    {
+      "detect_exposure_kinds": [
+        "pem_key"
+      ],
+      "detect_secret_kinds": [
+        "pem_private_key"
+      ],
+      "exposure_snippet": "[REDACTED]",
+      "name": "pem_block",
+      "parts": [
+        "-----BEGIN RSA ",
+        "PRIVATE KEY----- MIIEpAIBAAKCAQEACanaryBody"
+      ],
+      "redact_core_secrets_no_emails": "[REDACTED]",
+      "redact_core_secrets_with_emails": "[REDACTED]",
+      "redact_egress": "[REDACTED]",
+      "redact_error_text": "[REDACTED]",
+      "redact_home_paths": "-----BEGIN RSA PRIVATE KEY----- MIIEpAIBAAKCAQEACanaryBody"
+    }
+  ]
+}

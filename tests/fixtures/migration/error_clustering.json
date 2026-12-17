@@ -1,0 +1,121 @@
+{
+  "normalize_signature": [
+    {
+      "normalized": "assertionerror at <TMP>:<LINE> expected <NUM> got <NUM>",
+      "raw": "AssertionError at /tmp/work-123/test.py:42 expected 200 got 500"
+    },
+    {
+      "normalized": "assertionerror at <TMP>:<LINE> expected <NUM> got <NUM>",
+      "raw": "AssertionError at /tmp/work-999/test.py:88 expected 200 got 500"
+    },
+    {
+      "normalized": "connection refused <IP>:<PORT> at <TS> req <UUID>",
+      "raw": "Connection refused 10.0.0.5:8123 at 2026-06-10T10:00:00Z req 550e8400-e29b-41d4-a716-446655440000"
+    },
+    {
+      "normalized": "connection refused <IP>:<PORT> at <TS> req <UUID>",
+      "raw": "Connection refused 10.0.0.9:8123 at 2026-06-10T11:15:00Z req 660e8400-e29b-41d4-a716-446655440001"
+    },
+    {
+      "normalized": "modulenotfounderror: no module named 'foo_bar_baz'",
+      "raw": "ModuleNotFoundError: No module named 'foo_bar_baz'"
+    }
+  ],
+  "records": [
+    {
+      "command_head": "pytest",
+      "count": 5,
+      "error_category": "test_or_lint",
+      "harness": "claude-code",
+      "project_bucket": "repo:demo",
+      "signature": "AssertionError at /tmp/work-123/test.py:42 expected 200 got 500"
+    },
+    {
+      "command_head": "pytest",
+      "count": 4,
+      "error_category": "test_or_lint",
+      "harness": "claude-code",
+      "project_bucket": "repo:demo",
+      "signature": "AssertionError at /tmp/work-999/test.py:88 expected 200 got 500"
+    },
+    {
+      "command_head": "curl",
+      "count": 3,
+      "error_category": "env_missing",
+      "harness": "claude-code",
+      "project_bucket": "repo:demo",
+      "signature": "Connection refused 10.0.0.5:8123 at 2026-06-10T10:00:00Z req 550e8400-e29b-41d4-a716-446655440000"
+    },
+    {
+      "command_head": "curl",
+      "count": 2,
+      "error_category": "env_missing",
+      "harness": "claude-code",
+      "project_bucket": "repo:demo",
+      "signature": "Connection refused 10.0.0.9:8123 at 2026-06-10T11:15:00Z req 660e8400-e29b-41d4-a716-446655440001"
+    },
+    {
+      "command_head": "python",
+      "count": 1,
+      "error_category": "env_missing",
+      "harness": "claude-code",
+      "project_bucket": "repo:demo",
+      "signature": "ModuleNotFoundError: No module named 'foo_bar_baz'"
+    }
+  ],
+  "schema_version": 1,
+  "summary": {
+    "below_threshold_clusters": 0,
+    "below_threshold_events": 0,
+    "clustered_events": 14,
+    "clusters": [
+      {
+        "cluster_id": "err_1ff93f51ba1f",
+        "exemplar": "AssertionError at /tmp/work-123/test.py:42 expected 200 got 500",
+        "harnesses": [
+          "claude-code"
+        ],
+        "normalized_pattern": "assertionerror at <TMP>:<LINE> expected <NUM> got <NUM>",
+        "project_buckets": [
+          "repo:demo"
+        ],
+        "sample_signatures": [
+          "AssertionError at /tmp/work-123/test.py:42 expected 200 got 500",
+          "AssertionError at /tmp/work-999/test.py:88 expected 200 got 500"
+        ],
+        "top_terms": [
+          "assertionerror",
+          "expected",
+          "got"
+        ],
+        "total_count": 9,
+        "unique_signatures": 2
+      },
+      {
+        "cluster_id": "err_baa97fc1ce59",
+        "exemplar": "Connection refused 10.0.0.5:8123 at 2026-06-10T10:00:00Z req [REDACTED]",
+        "harnesses": [
+          "claude-code"
+        ],
+        "normalized_pattern": "connection refused <IP>:<PORT> at <TS> req <UUID>",
+        "project_buckets": [
+          "repo:demo"
+        ],
+        "sample_signatures": [
+          "Connection refused 10.0.0.5:8123 at 2026-06-10T10:00:00Z req [REDACTED]",
+          "Connection refused 10.0.0.9:8123 at 2026-06-10T11:15:00Z req [REDACTED]"
+        ],
+        "top_terms": [
+          "connection",
+          "refused",
+          "req"
+        ],
+        "total_count": 5,
+        "unique_signatures": 2
+      }
+    ],
+    "coverage_ratio": 0.9333,
+    "singleton_events": 1,
+    "total_events": 15
+  }
+}
