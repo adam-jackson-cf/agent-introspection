@@ -62,13 +62,13 @@ describe("goldfish pass regressions", () => {
     expect(eventsCol.key).toBe("total_events");
   });
 
-  test("Session safety tier badges reserve Compromise for genuine secrets and show visible trigger text", () => {
+  test("Session safety tier badges reserve Review candidate for secret candidates and show visible trigger text", () => {
     expect(
       rowTierBadge({
         event_family: "secret_exposure",
         exposure_tier: "compromise",
       }).label,
-    ).toBe("Compromise");
+    ).toBe("Review candidate");
     expect(
       rowTierBadge({
         event_family: "tool_refusal",

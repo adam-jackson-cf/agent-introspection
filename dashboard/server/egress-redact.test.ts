@@ -45,13 +45,13 @@ const CANARIES: readonly { kind: string; text: string; secret: string }[] = [
   },
   {
     kind: "prefixed_key",
-    text: "pypi-CanaryPypiToken12345678 rejected",
-    secret: "CanaryPypiToken12345678",
+    text: "pypi-AgEIcHlwaS5vcmcCanaryPypiToken1234567890 rejected",
+    secret: "AgEIcHlwaS5vcmcCanaryPypiToken1234567890",
   },
   {
     kind: "prefixed_key",
-    text: "hf_CanaryHuggingFace12345678 rejected",
-    secret: "CanaryHuggingFace12345678",
+    text: "hf_CanaryHuggingFaceSyntheticTokenAbCdEf rejected",
+    secret: "CanaryHuggingFaceSyntheticTokenAbCdEf",
   },
 ];
 

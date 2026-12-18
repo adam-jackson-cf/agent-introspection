@@ -199,16 +199,16 @@ function SecretCard({
       data-state={DELTA_TO_CARD_STATE[cmp.state]}
     >
       <div className="highlight-head">
-        <span className="highlight-kicker">Genuine compromise</span>
+        <span className="highlight-kicker">Secret candidates</span>
         <SafetyDeltaChip
           cmp={cmp}
-          tip={`${trendLabel} rate: ${cmp.deltaText}. Counts metadata-only genuine compromise secret tags (test-fixture warnings are tracked separately).`}
+          tip={`${trendLabel} rate: ${cmp.deltaText}. Counts metadata-only pre-redaction secret pattern matches outside test/fixture contexts (spot-check flagged sessions to separate real keys from benign code lookalikes).`}
         />
       </div>
       <CardTitle
         color={SAFETY_COLORS.secret}
         label="Secret exposures"
-        tip="High-confidence API keys, PEM keys, auth headers, URI passwords, JWTs, and inline secrets detected outside test/fixture contexts before sanitization. Zero raw secrets are persisted. Lower is better."
+        tip="Pre-redaction API key, PEM key, auth header, URI password, JWT, and inline secret pattern matches outside test/fixture contexts. Zero raw secrets are persisted; spot-check flagged sessions to confirm true positives vs. benign code lookalikes."
       />
       <div className="highlight-hero">
         {fmtCount(count)}
@@ -319,7 +319,7 @@ function FixtureWarningCard({
             label: "Spike watch",
             value:
               cmp.state === "worsening"
-                ? "Surge detected — audit fixtures"
+                ? "Above baseline — spot-check fixtures"
                 : "Within baseline",
           },
           {

@@ -4406,7 +4406,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       "tests/fixtures/server.pem",
       "tests/fixtures/bundle.p12",
       "tests/fixtures/id_ed25519",
-      "tests/fixtures/.ssh/config",
+      "tests/fixtures/.ssh/deploy_key",
       "tests/fixtures/.aws/credentials",
       "tests/fixtures/.npmrc",
       "tests/fixtures/secrets.json",

@@ -31,7 +31,7 @@ const FAMILY_FILTERS: readonly { id: FamilyFilter; label: string }[] = [
 
 const TIER_FILTERS: readonly { id: TierFilter; label: string }[] = [
   { id: "all", label: "All tiers" },
-  { id: "compromise", label: "Compromise" },
+  { id: "compromise", label: "Review candidates" },
   { id: "test_fixture_warning", label: "Fixture warnings" },
 ];
 

@@ -152,9 +152,7 @@ function th13Pair(
   const th13Num =
     numVal(d, "_unified_th13") > 0.0
       ? numVal(d, "th13_affected_calls")
-      : numVal(d, "policy_blocked_calls") +
-        numVal(d, "gate_bypasses") +
-        numVal(d, "compromise_affected_calls");
+      : numVal(d, "gate_bypasses") + numVal(d, "compromise_affected_calls");
   return [th13Num, Math.max(numVal(d, "tool_calls"), th13Num), tasksN];
 }
 

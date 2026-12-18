@@ -113,8 +113,7 @@ function buildDailyWhereClause(
   const clauses = [
     ...timeClauses(scanSpec, "s.ts", { unboundedLookback }),
     themeHarnessClause(effectiveSpec, "s."),
-    "((s.event_family = 'tool_refusal' AND s.kind = 'policy_blocked')" +
-      " OR (s.event_family = 'sensitive_access' AND s.kind = 'gate_bypass')" +
+    "((s.event_family = 'sensitive_access' AND s.kind = 'gate_bypass')" +
       " OR (s.exposure_tier = 'compromise'" +
       " AND s.event_family IN ('secret_exposure', 'sensitive_access'))" +
       " OR s.exposure_tier = 'test_fixture_warning')",
@@ -214,8 +213,7 @@ SELECT
                     concat('ev:', toString(event_ts), ':', tool_name, ':', command_head)
                 )
             ),
-            (event_family = 'tool_refusal' AND kind = 'policy_blocked')
-            OR (event_family = 'sensitive_access' AND kind = 'gate_bypass')
+            (event_family = 'sensitive_access' AND kind = 'gate_bypass')
             OR (exposure_tier = 'compromise' AND event_family = 'secret_exposure')
             OR (
                 exposure_tier = 'compromise'

@@ -22,6 +22,7 @@ import { appConfig, type CliContext } from "./context";
 export const HYGIENE_CHOICES = [
   "structural_clean",
   "clean_interactive",
+  "all",
 ] as const;
 
 export const WINDOW_MODE_CHOICES = [

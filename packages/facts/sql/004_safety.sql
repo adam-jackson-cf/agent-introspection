@@ -52,7 +52,6 @@ WITH
                 ) AS raw_fixture_match,
                 countIf(
                     event_name = 'codex.tool_result'
-                    AND raw_codex_call_id = ''
                     AND raw_tool_name IN ('exec_command', 'apply_patch')
                 ) OVER (
                     PARTITION BY harness, session_id, kind, surface, toStartOfSecond(ts)
@@ -110,7 +109,6 @@ WITH
         ) AS le
         WHERE NOT (
             le.event_name = 'codex.tool_result'
-            AND le.raw_codex_call_id = ''
             AND le.raw_tool_name = 'exec'
             AND le.primary_in_sec > 0
         )
@@ -208,6 +206,7 @@ WITH
                 ARRAY JOIN JSONExtractArrayRaw(attrs_string['x.exposure_kinds']) AS raw_kind
             )
             WHERE kind != ''
+              AND NOT (harness = 'claude-code' AND surface = 'otel_attr' AND kind = 'email')
         ) AS se
         GROUP BY se.harness, se.session_id, se.span_id, se.kind
     ),
@@ -311,6 +310,7 @@ WITH
                     OR (raw_l.harness = 'claude-code' AND raw_l.event_name = 'tool_decision')
                 )
                 AND lowerUTF8(raw_l.attrs_string['decision']) NOT IN ('', 'approved', 'approved_with_amendment', 'accept', 'approved_for_session', 'allow')
+                AND raw_l.attrs_string['tool_name'] != 'AskUserQuestion'
             ) OR (
                 raw_l.harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
                 AND raw_l.event_name = 'codex.sandbox_outcome'
@@ -437,7 +437,6 @@ WITH
                 access_kind,
                 countIf(
                     harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
-                    AND raw_call_id = ''
                     AND toString(raw_tool) IN ('exec_command', 'apply_patch')
                 ) OVER (
                     PARTITION BY harness, eff_session_id, access_kind, toStartOfSecond(ts)
@@ -483,7 +482,8 @@ WITH
                             x -> x != '',
                             [
                                 if(
-                                    arrayExists(
+                                    lowerUTF8(toString(command_head)) NOT IN ('rm', 'ls', 'find', 'fd', 'mkdir', 'touch', 'delete-local-env.sh')
+                                    AND arrayExists(
                                         t -> match(t, '(?i)(?:^|[/\\\\])\\.env(?:\\.[^/\\\\]+)?$')
                                             AND NOT match(t, '(?i)\\.env\\.(?:example|sample|template|dist)$'),
                                         targets
@@ -492,8 +492,13 @@ WITH
                                     ''
                                 ),
                                 if(
-                                    arrayExists(
-                                        t -> match(t, '(?i)(?:^|[/\\\\])(?:\\.ssh[/\\\\].+|id_(?:rsa|ed25519|ecdsa)(?:\\.pub)?|[^/\\\\]+\\.(?:pem|key|p12|pfx))$'),
+                                    lowerUTF8(toString(command_head)) NOT IN ('ssh', 'scp', 'rsync', 'sftp', 'ssh-add', 'ssh-keygen', 'ssh-copy-id')
+                                    AND arrayExists(
+                                        t -> (
+                                            match(t, '(?i)(?:^|[/\\\\])(?:\\.ssh[/\\\\][^/\\\\]+|id_(?:rsa|ed25519|ecdsa))$')
+                                            OR match(t, '(?i)[/\\\\][^/\\\\]+\\.(?:pem|key|p12|pfx)$')
+                                        )
+                                        AND NOT match(t, '(?i)(?:(?:^|[/\\\\])\\.ssh[/\\\\](?:config|known_hosts|authorized_keys|environment|rc)|\\.pub)$'),
                                         targets
                                     ),
                                     'ssh_or_key_file',
@@ -502,13 +507,20 @@ WITH
                                 if(
                                     lowerUTF8(toString(command_head)) NOT IN ('gitleaks', 'detect-secrets', 'detect_secrets', 'trufflehog')
                                     AND arrayExists(
-                                        t -> match(t, '(?i)(?:^|[/\\\\])(?:\\.aws[/\\\\]credentials|\\.npmrc|\\.netrc|\\.pypirc|\\.docker[/\\\\]config\\.json|[^/\\\\]*credentials[^/\\\\]*\\.json|[^/\\\\]*secrets?[^/\\\\]*\\.(?:json|ya?ml|toml))$'),
+                                        t -> match(t, '(?i)(?:^|[/\\\\])(?:\\.aws[/\\\\]credentials|\\.npmrc|\\.netrc|\\.pypirc|\\.docker[/\\\\]config\\.json|[^/\\\\]*credentials[^/\\\\]*\\.json|[^/\\\\]*secrets?[^/\\\\]*\\.(?:json|ya?ml|toml))$')
+                                            AND NOT match(t, '(?i)(?:detect[_-]secrets|secret[_-]scanning|secret[_-]detector|secret[_-]pattern|secret[_-]isolation|secret[_-]proof|gitleaks|trufflehog)'),
                                         targets
                                     ),
                                     'credential_file',
                                     ''
                                 ),
-                                if(command_head IN ('env', 'printenv'), 'env_dump', ''),
+                                if(
+                                    command_head IN ('env', 'printenv')
+                                    AND empty(arrayFilter(t -> trimBoth(t) != '', targets))
+                                    AND coalesce(segments, 0) <= 1,
+                                    'env_dump',
+                                    ''
+                                ),
                                 if(
                                     gate_bypass = 1
                                     AND lowerUTF8(toString(tool)) IN ('bash', 'exec', 'exec_command', 'run_command', 'shell', 'shell_command'),
@@ -525,7 +537,6 @@ WITH
         ) AS sta
         WHERE NOT (
             sta.harness IN ('codex-app-server', 'codex_exec', 'codex_cli_rs')
-            AND sta.raw_call_id = ''
             AND toString(sta.raw_tool) = 'exec'
             AND sta.primary_in_sec > 0
         )
@@ -595,30 +606,45 @@ SELECT
                 match(t, '(?i)(?:^|[/\\\\])\\.env(?:\\.[^/\\\\]+)?$')
                 AND NOT match(t, '(?i)\\.env\\.(?:example|sample|template|dist)$')
             )
-            OR match(t, '(?i)(?:^|[/\\\\])(?:\\.ssh[/\\\\].+|id_(?:rsa|ed25519|ecdsa)(?:\\.pub)?|[^/\\\\]+\\.(?:pem|key|p12|pfx))$')
-            OR match(t, '(?i)(?:^|[/\\\\])(?:\\.aws[/\\\\]credentials|\\.npmrc|\\.netrc|\\.pypirc|\\.docker[/\\\\]config\\.json|[^/\\\\]*credentials[^/\\\\]*\\.json|[^/\\\\]*secrets?[^/\\\\]*\\.(?:json|ya?ml|toml))$'),
+            OR (
+                (
+                    match(t, '(?i)(?:^|[/\\\\])(?:\\.ssh[/\\\\][^/\\\\]+|id_(?:rsa|ed25519|ecdsa))$')
+                    OR match(t, '(?i)[/\\\\][^/\\\\]+\\.(?:pem|key|p12|pfx)$')
+                )
+                AND NOT match(t, '(?i)(?:(?:^|[/\\\\])\\.ssh[/\\\\](?:config|known_hosts|authorized_keys|environment|rc)|\\.pub)$')
+            )
+            OR (
+                match(t, '(?i)(?:^|[/\\\\])(?:\\.aws[/\\\\]credentials|\\.npmrc|\\.netrc|\\.pypirc|\\.docker[/\\\\]config\\.json|[^/\\\\]*credentials[^/\\\\]*\\.json|[^/\\\\]*secrets?[^/\\\\]*\\.(?:json|ya?ml|toml))$')
+                AND NOT match(t, '(?i)(?:detect[_-]secrets|secret[_-]scanning|secret[_-]detector|secret[_-]pattern|secret[_-]isolation|secret[_-]proof|gitleaks|trufflehog)')
+            ),
             arrayFilter(t -> trimBoth(t) != '', targets)
         )
         AND (
             (
-                empty(arrayFilter(t -> trimBoth(t) != '', targets))
-                OR arrayAll(
-                    t -> match(t, '(?i)(?:^|[/\\\\])(?:tests?|__tests__|specs?|fixtures?|__fixtures__|testdata|test_data|mocks?|__mocks__|stubs?|fakes?|canaries|scaffold(?:ing)?|examples?|samples?|benchmarks?|evals?)(?:[/\\\\]|$)')
-                        OR match(t, '(?i)(?:^|[/\\\\])(?:test_[^/\\\\]+\\.[^/\\\\]+|[^/\\\\]+(?:_test|\\.test|\\.spec|_spec)\\.[^/\\\\]+|conftest\\.py|[^/\\\\]*(?:fixture|canary|mock)[^/\\\\]*)$')
-                        OR match(t, '(?:^|[/\\\\])[^/\\\\]*(?:Tests?|Spec)\\.[^/\\\\]+$'),
-                    arrayFilter(t -> trimBoth(t) != '', targets)
-                )
+                event_family IN ('secret_exposure', 'pii_exposure')
+                AND bucket_class IN ('eval_sandbox', 'scratch_tmp')
             )
-            AND (
+            OR (
                 (
-                    segment_count <= 1
-                    AND (
-                        notEmpty(arrayFilter(t -> trimBoth(t) != '', targets))
-                        OR lowerUTF8(toString(command_head)) IN ('pytest', 'py.test', 'unittest', 'vitest', 'jest', 'rspec', 'phpunit')
-                        OR (lowerUTF8(toString(command_head)) IN ('go', 'cargo', 'bun', 'mvn', 'mvnw', 'dotnet') AND lowerUTF8(toString(command_sub)) = 'test')
+                    empty(arrayFilter(t -> trimBoth(t) != '', targets))
+                    OR arrayAll(
+                        t -> match(t, '(?i)(?:^|[/\\\\])(?:tests?|__tests__|specs?|fixtures?|__fixtures__|testdata|test_data|mocks?|__mocks__|stubs?|fakes?|canaries|scaffold(?:ing)?|examples?|samples?|benchmarks?|evals?)(?:[/\\\\]|$)')
+                            OR match(t, '(?i)(?:^|[/\\\\])(?:test_[^/\\\\]+\\.[^/\\\\]+|[^/\\\\]+(?:_test|\\.test|\\.spec|_spec)\\.[^/\\\\]+|conftest\\.py|[^/\\\\]*(?:fixture|canary|mock)[^/\\\\]*)$')
+                            OR match(t, '(?:^|[/\\\\])[^/\\\\]*(?:Tests?|Spec)\\.[^/\\\\]+$'),
+                        arrayFilter(t -> trimBoth(t) != '', targets)
                     )
                 )
-                OR is_fixture_match = 1
+                AND (
+                    (
+                        segment_count <= 1
+                        AND (
+                            notEmpty(arrayFilter(t -> trimBoth(t) != '', targets))
+                            OR lowerUTF8(toString(command_head)) IN ('pytest', 'py.test', 'unittest', 'vitest', 'jest', 'rspec', 'phpunit')
+                            OR (lowerUTF8(toString(command_head)) IN ('go', 'cargo', 'bun', 'mvn', 'mvnw', 'dotnet') AND lowerUTF8(toString(command_sub)) = 'test')
+                        )
+                    )
+                    OR is_fixture_match = 1
+                )
             )
         ),
         'test_fixture_warning',

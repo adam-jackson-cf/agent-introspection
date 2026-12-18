@@ -55,6 +55,11 @@ function buildTh13Caveats(
       "Prompt exposure visibility depends on prompt_export being enabled for each " +
         "harness; harnesses emitting only prompt_length without prompt text are unscanned.",
     ),
+    caveat(
+      "safety_hygiene_scope",
+      "CLI diagnose themes defaults to interactive hygiene filtering; pass " +
+        "--hygiene all to match the Dashboard Safety view's all-sessions default.",
+    ),
   );
   const spike = summaryBody["fixture_warning_spike"] as MutableRow | null;
   if (spike && spike["spike_detected"]) {

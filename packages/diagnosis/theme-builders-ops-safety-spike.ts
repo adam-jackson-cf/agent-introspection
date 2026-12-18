@@ -91,14 +91,16 @@ function classifyFixtureCounts(
       prior14dEquiv > 0 ? roundTo(recent14d / prior14dEquiv, 2) : null;
     return spikePayload("low_sample", recent14d, prior42d, ratio);
   }
-  const ratio =
-    prior14dEquiv > 0 ? recent14d / prior14dEquiv : recent14d > 0 ? 2.0 : 1.0;
+  if (prior42d === 0) {
+    return spikePayload("insufficient_baseline", recent14d, 0, null, false);
+  }
+  const ratio = recent14d / prior14dEquiv;
   const spikeDetected = ratio >= 1.35 && recent14d - prior14dEquiv >= 2.0;
-  let state: string;
+  let state = "stable";
   if (spikeDetected) state = "worsening";
-  else if (ratio <= 0.7 && prior14dEquiv - recent14d >= 2.0)
+  else if (ratio <= 0.7 && prior14dEquiv - recent14d >= 2.0) {
     state = "improving";
-  else state = "stable";
+  }
   return spikePayload(
     state,
     recent14d,

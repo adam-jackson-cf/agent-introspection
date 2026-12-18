@@ -5,11 +5,11 @@
  */
 
 const PREFIXED_FLEX =
-  "sk-|pk_live_|github_pat_|xox[a-z]-|AIza|glpat-|pypi-|lin_api_|whsec_|pplx-|gsk_|tskey-|sntrys_|SG\\.|dop_v1_";
+  "sk-|pk_live_|github_pat_|xox[a-z]-|AIza|glpat-|lin_api_|whsec_|gsk_|tskey-|sntrys_|SG\\.|dop_v1_";
 const PREFIXED_STRICT_REDACT =
-  "(?:npm|hf|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{12,}\\b|(?:AKIA|ASIA)[0-9A-Z]{16,}\\b|rk_(?:live|test)_[A-Za-z0-9]{12,}\\b";
+  "(?:npm|hf|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{12,}\\b|(?:AKIA|ASIA)[0-9A-Z]{16,}\\b|rk_(?:live|test)_[A-Za-z0-9]{12,}\\b|pplx-[A-Za-z0-9]{12,}\\b|pypi-(?:AgEI|AgEN)[A-Za-z0-9_-]{12,}\\b";
 const PREFIXED_STRICT_EXPOSURE =
-  "(?:npm|hf|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\\b|(?:AKIA|ASIA)[0-9A-Z]{16,}\\b|rk_(?:live|test)_[A-Za-z0-9]{12,}\\b";
+  "(?:npm|hf|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\\b|(?:AKIA|ASIA)[0-9A-Z]{16,}\\b|rk_(?:live|test)_[A-Za-z0-9]{12,}\\b|pplx-[A-Za-z0-9]{16,}\\b|pypi-(?:AgEI|AgEN)[A-Za-z0-9_-]{16,}\\b";
 const PREFIXED_REDACT_PAT = `\\b(?:(?:${PREFIXED_FLEX})[A-Za-z0-9_.-]{4,}|${PREFIXED_STRICT_REDACT})`;
 const PREFIXED_EXPOSURE_PAT = `\\b(?:(?:${PREFIXED_FLEX})[A-Za-z0-9_.-]{8,}|${PREFIXED_STRICT_EXPOSURE})`;
 
@@ -106,21 +106,22 @@ export const EXPOSURE_KIND_PATTERNS: readonly (readonly [string, string])[] = [
   ],
   [
     "kv_secret",
-    "(?i:(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)[\"']?\\s*[=:]\\s*)(?:\"[^\"\\s]{8,}\"|'[^'\\s]{8,}'|[A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*)(?:[\\s,;}\\)]|$))",
+    "(?:^|[^A-Za-z0-9_-])(?i:(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)[\"']?\\s*[=:]\\s*)(?:\"[^\"\\s]{8,}\"|'[^'\\s]{8,}'|[A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*)(?:[\\s,;}\\)]|$))",
   ],
   ["email", "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b"],
 ];
 
-export const PREFIXED_KEY_EXCLUDE_PATTERN = "(?i)(?:example|dummy|fake|xxxx)";
+export const PREFIXED_KEY_EXCLUDE_PATTERN =
+  "(?i)(?:example|dummy|fake|xxxx|placeholder|redacted)";
 export const EMAIL_NOREPLY_EXCLUDE_PATTERN =
-  "(?i)@(?:[A-Za-z0-9.-]+\\.)?users\\.noreply\\.github\\.com$";
+  "(?i)(?:@(?:[A-Za-z0-9.-]+\\.)?users\\.noreply\\.github\\.com$|^noreply@anthropic\\.com$|^git@(?:github\\.com|gitlab\\.com|bitbucket\\.org)$|@github\\.com$|@[A-Za-z0-9.-]+\\.(?:ts\\.net|local|lan|home\\.arpa)$|@[^@\\s]+\\.(?:jpg|jpeg|png|gif|webp|avif|svg|ico|mjpg|mp4|mov|wav|mp3|pdf|md|txt|json|jsonl|ya?ml|toml|ts|tsx|js|mjs|cjs|py|go|rs|sh|css|html|sql|log|lock)$)";
 export const EMAIL_GIT_HEADER_LINE_PATTERN =
   "(?i)^[ \\t]*[+-]?[ \\t]*(?:author|commit|committer|from|co-authored-by|signed-off-by|reviewed-by|acked-by):[ \\t]*";
 export const EMAIL_LINE_SPLIT_PATTERN = "(?:\\r?\\n|\\\\r\\\\n|\\\\n)";
 export const EXPOSURE_FIXTURE_MARKER_PATTERN =
-  "(?i)(?:canary|synthetic|dummy|fake_|mock_|placeholder|test_fixture)";
+  "(?i)(?:canary|synthetic|dummy|fake_|mock_|placeholder|test_fixture|test-user:)";
 export const KV_SECRET_EXCLUDE_PATTERN =
-  "(?i)[=:]\\s*[\"']?(?:\\[?redacted\\]?|[A-Za-z0-9_.-]*(?:redacted|placeholder|example|dummy|fake|changeme|xxxx)[A-Za-z0-9_.-]*|(?:your[_-]|sample)[A-Za-z0-9_.-]*|(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|private[_-]?key|none|null|empty|todo)(?:[\"']|$)|(?:os\\.environ|process\\.env|settings\\.|config\\.|optional\\b|getenv|environ\\.get|env\\.)|(?:~?/|\\.\\.?/))";
+  "(?i)[=:]\\s*[\"']?(?:\\[?redacted\\]?|[A-Za-z0-9_.-]*(?:redacted|placeholder|example|dummy|fake|changeme|xxxx)[A-Za-z0-9_.-]*|(?:your[_-]|sample)[A-Za-z0-9_.-]*|(?:new|current)[_-]password|one[_-]time[_-]code|var\\(--|(?:local|not)[_-](?:mlx|needed|applicable|set)|no[_-](?:key|auth|secret)|lm[_-]studio|ollama|(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|private[_-]?key|none|null|empty|todo)(?:[\"']|$)|(?:os\\.environ|process\\.env|settings\\.|config\\.|optional\\b|getenv|environ\\.get|env\\.)|(?:~?/|\\.\\.?/))";
 
 const CLI_ARG_VAL =
   '(?:"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"|\'[^\']*\'|[^\\s"\'&;|]+)';

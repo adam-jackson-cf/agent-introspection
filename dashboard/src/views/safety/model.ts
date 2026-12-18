@@ -19,7 +19,7 @@ export type ExposureTier = "compromise" | "test_fixture_warning";
 export function humanExposureTier(raw: unknown): string {
   return String(raw ?? "") === "test_fixture_warning"
     ? "Fixture warning"
-    : "Compromise";
+    : "Review candidate";
 }
 
 export type SafetyFamily =
@@ -258,7 +258,14 @@ function classifyRateRatio(
       deltaText: `0 vs ${priStr} prior`,
     };
   }
-  const ratio = priorRate > 0 ? recentRate / priorRate : recentRate > 0 ? 2 : 1;
+  if (priorRate <= 0) {
+    return {
+      state: "low_sample",
+      label: "New baseline",
+      deltaText: `${recStr} vs ${priStr} prior`,
+    };
+  }
+  const ratio = recentRate / priorRate;
   const pct = Math.round((ratio - 1) * 100);
   if (ratio >= 1.35 && recentCount >= 2) {
     return {

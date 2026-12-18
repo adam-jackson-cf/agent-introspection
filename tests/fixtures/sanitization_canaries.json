@@ -145,6 +145,22 @@
     "basic config.yaml settings",
     "password=\"REDACTED\"",
     "password=\"placeholder\"",
-    "api_key=\"your_api_key\""
+    "api_key=\"your_api_key\"",
+    "from huggingface_hub import hf_hub_download",
+    "attrs_string['tool_use_id'] AS hf_tool_use_id",
+    "export npm_config_cache=\"$HOME/.npm\"",
+    "npm_executable = shutil.which(\"npm\")",
+    "perplexity/pplx-70b-online",
+    "https://blog.example.com/cloudflare-firewall-now-supports-pypi-packages/",
+    "autocomplete=\"'+(joining?'new-password':'current-password')\"",
+    "const SAFETY_COLORS = { secret: \"var(--color-theme-safety)\" };",
+    "http://localhost:18100/v1 apiKey: \"local-mlx\"",
+    "https://user:${DB_PASSWORD}@db.example.com/app",
+    "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>",
+    "git+ssh://git@github.com/org/repo.git",
+    "DEST=\"dev@macbook-pro.tailf3b31b.ts.net:~/Projects\"",
+    "evaluation/runs/09/play/frame@2x.jpg",
+    "judgments/code-duplication/questions/check@v1.md",
+    "org/repo/pull/35/review/5892190281@github.com"
   ]
 }

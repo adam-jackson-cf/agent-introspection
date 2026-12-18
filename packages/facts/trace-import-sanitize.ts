@@ -4,7 +4,11 @@
  * Parity port of `src/agent_introspection/facts/trace_import_sanitize.py`.
  */
 
-import { commandShape, type CommandShape } from "../core/command-shape";
+import {
+  commandShape,
+  detectGateBypass as coreDetectGateBypass,
+  type CommandShape,
+} from "../core/command-shape";
 import { canonicalJsonStringify } from "../core/egress";
 import {
   buildExposureSnippetStrict,
@@ -58,43 +62,6 @@ const FILE_EXT_RE =
 const SENSITIVE_BASE_RE =
   /^(?:\.env(?:\.[A-Za-z0-9_.-]+)?|\.npmrc|\.netrc|\.pypirc|id_(?:rsa|ed25519|ecdsa)(?:\.pub)?|[A-Za-z0-9_.@+-]+\.(?:pem|key|p12|pfx))$/i;
 const NUMBER_RE = /^[0-9.]+$/;
-const SEGMENT_SPLIT_RE = /\s*(?:&&|\|\||;|\||\n)\s*/;
-const ENV_BYPASS_RE =
-  /^(?:(?:env\s+|[A-Za-z_][A-Za-z0-9_]*=[^\s;&|\n]*\s+)*)(?:HUSKY=0(?:\s|$)|SKIP=)/;
-const BYPASS_INLINE_RE =
-  /(?:\bgit\b[^;&|\n]*(?:--no-verify|--no-gpg-sign)|(?:^|[\s"'&;|])HUSKY=0|(?:^|[\s"'&;|])SKIP=)/;
-const BYPASS_IGNORED_HEADS: ReadonlySet<string> = new Set([
-  "grep",
-  "rg",
-  "egrep",
-  "fgrep",
-  "cat",
-  "sed",
-  "awk",
-  "head",
-  "tail",
-  "less",
-  "more",
-  "wc",
-  "bun",
-  "pytest",
-  "uv",
-  "python",
-  "python3",
-  "node",
-  "npm",
-  "pnpm",
-  "yarn",
-  "echo",
-  "printf",
-  "jq",
-  "ls",
-  "find",
-  "fd",
-  "pwd",
-  "mkdir",
-  "py_compile",
-]);
 const COLLECT_LIMIT = 32_768;
 
 export interface ExposureInfo {
@@ -152,22 +119,7 @@ export function attachExposureStrings(
 }
 
 export function detectGateBypass(command: string, head: string): number {
-  if (!command) return 0;
-  for (const seg of command.split(SEGMENT_SPLIT_RE)) {
-    const trimmed = seg.trim();
-    if (!trimmed) continue;
-    if (ENV_BYPASS_RE.test(trimmed)) return 1;
-    const tokens = commandTokens(trimmed);
-    const first = tokens[0];
-    const segHead =
-      first !== undefined
-        ? (first.split("/").pop() ?? "").toLowerCase()
-        : head.toLowerCase();
-    if (!BYPASS_IGNORED_HEADS.has(segHead) && BYPASS_INLINE_RE.test(trimmed)) {
-      return 1;
-    }
-  }
-  return 0;
+  return coreDetectGateBypass(command, head);
 }
 
 function commandTextFromArgs(args: unknown): string {

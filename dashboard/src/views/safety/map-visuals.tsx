@@ -230,8 +230,8 @@ export function SafetyMapVisuals({
           quadrants={{
             topRight: "Clean posture",
             topLeft: "Frequent blocks, low leak",
-            bottomRight: "Isolated leaks",
-            bottomLeft: "High exposure risk",
+            bottomRight: "Isolated candidates",
+            bottomLeft: "Elevated exposure signals",
           }}
         />
       </Panel>

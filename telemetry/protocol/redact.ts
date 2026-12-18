@@ -7,14 +7,35 @@
  * Parity-tested against `src/agent_introspection/foundation/redact.py`.
  */
 
+import {
+  detectGitleaksExposureKinds,
+  findEarliestGitleaksSpan,
+  redactGitleaksSecrets,
+} from "./gitleaks-adapter";
+import {
+  EXPOSURE_DETECTORS,
+  PREFIXED_KEY_PREFIXES,
+  PREFIXED_STRICT_REDACT_PART,
+  findEarliestExposure,
+  findFirstExposureMatch,
+  isLowEntropyPrefixedBody,
+  isSshOrRemoteEmailContext,
+  shannonEntropy,
+  type ExposureDetector,
+} from "./redact-match";
+
+export {
+  EXPOSURE_DETECTORS,
+  PREFIXED_KEY_PREFIXES,
+  isLowEntropyPrefixedBody,
+  isSshOrRemoteEmailContext,
+  shannonEntropy,
+  type ExposureDetector,
+};
+
 export const REDACTED_CONTEXT_FALLBACK = "[REDACTED_CONTEXT]";
 export const EXPOSURE_SNIPPET_MAX_CHARS = 96;
 export const EXPOSURE_SNIPPET_RADIUS = 24;
-
-export const PREFIXED_KEY_PREFIXES =
-  "sk-|pk_live_|rk_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|xox[a-z]-|" +
-  "AKIA|ASIA|AIza|glpat-|npm_|pypi-|hf_|lin_api_|whsec_|pplx-|gsk_|" +
-  "tskey-|sntrys_|SG\\.|dop_v1_";
 
 export const SECRET_EXPOSURE_KINDS: ReadonlySet<string> = new Set([
   "prefixed_key",
@@ -33,133 +54,6 @@ export const HIGH_CONFIDENCE_SECRET_KINDS: ReadonlySet<string> = new Set([
   "auth_header",
   "jwt",
 ]);
-
-export interface ExposureDetector {
-  kind: string;
-  patterns: readonly RegExp[];
-}
-
-export const EXPOSURE_DETECTORS: readonly ExposureDetector[] = [
-  {
-    kind: "prefixed_key",
-    patterns: [new RegExp(`\\b(?:${PREFIXED_KEY_PREFIXES})[A-Za-z0-9_.-]{8,}`)],
-  },
-  {
-    kind: "pem_key",
-    patterns: [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i],
-  },
-  {
-    kind: "uri_password",
-    patterns: [
-      /[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s/@:]+:[^\s/?#@[][^\s/?#@]{3,}@/,
-    ],
-  },
-  {
-    kind: "auth_header",
-    patterns: [
-      /\bauthorization\s*[:=]\s*["']?(?:bearer|basic)\s+[A-Za-z0-9._~+/=-]{12,}/i,
-      /\b(?:bearer|basic)\s+(?:[A-Za-z0-9._~+/=-]{0,4}[0-9+/=][A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]{4,}[0-9+/=][A-Za-z0-9._~+/=-]{4,}|[A-Za-z0-9._~+/=-]{8,}[0-9+/=][A-Za-z0-9._~+/=-]*)/i,
-      /\b(?:[bB][eE][aA][rR][eE][rR]|[bB][aA][sS][iI][cC])\s+(?:[A-Za-z0-9._~+/=-]+[a-z][A-Z][A-Za-z0-9._~+/=-]{8,}|[A-Za-z0-9._~+/=-]{8,}[a-z][A-Z][A-Za-z0-9._~+/=-]+)/,
-    ],
-  },
-  {
-    kind: "cli_basic_auth",
-    patterns: [
-      /(?:^|(?:[;&|\n]|["'(])\s*)(?:curl|wget|aria2c|http)(?:\s+|\s[^;&|\n]*?[\s"'])(?:-[uU](?:[\s=]+["']?|["']?)|--(?:[pP][rR][oO][xX][yY]-)?[uU][sS][eE][rR][\s=]+["']?)(?:[^\s:"'&;|]*[A-Za-z][^\s:"'&;|]*:[^\s"'&;|[][^\s"'&;|]{3,}|[^\s:"'&;|]+:[^\s"'&;|[](?:[^\s"'&;|]*[A-Za-z._~+/=-][^\s"'&;|]{2,}|[^\s"'&;|]{2,}[A-Za-z._~+/=-][^\s"'&;|]*))/,
-    ],
-  },
-  {
-    kind: "jwt",
-    patterns: [
-      /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b/,
-    ],
-  },
-  {
-    kind: "kv_secret",
-    patterns: [
-      /(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["']?\s*[=:]\s*(?:"[^"\s]{8,}"|'[^'\s]{8,}'|[A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*)(?:[\s,;})]|$))/i,
-    ],
-  },
-  {
-    kind: "email",
-    patterns: [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/],
-  },
-];
-
-const PREFIXED_KEY_EXCLUDE_RE = /(?:example|dummy|fake|xxxx)/i;
-const KV_SECRET_EXCLUDE_RE =
-  /[=:]\s*["']?(?:\[?redacted\]?|[A-Za-z0-9_.-]*(?:redacted|placeholder|example|dummy|fake|changeme|xxxx)[A-Za-z0-9_.-]*|(?:your[_-]|sample)[A-Za-z0-9_.-]*|(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|private[_-]?key|none|null|empty|todo)(?:["']|$)|(?:os\.environ|process\.env|settings\.|config\.|optional\b|getenv|environ\.get|env\.)|(?:~?\/|\.\.?\/))/i;
-const ciPattern = (word: string): string =>
-  word.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`);
-const CLI_ARG_VALUE = `(?:"[^"\\\\]*(?:\\\\.[^"\\\\]*)*"|'[^']*'|[^\\s"'&;|]+)`;
-const CLI_LONG_NON_DEST_FLAGS = [
-  "user",
-  "header",
-  "referer",
-  "user-agent",
-  "noproxy",
-  "request",
-  "data-raw",
-  "data-binary",
-  "data-urlencode",
-  "data-ascii",
-  "data",
-  "json",
-  "form-string",
-  "form",
-  "output",
-  "dump-header",
-  "write-out",
-  "cookie-jar",
-  "cookie",
-  "max-time",
-  "connect-timeout",
-  "retry-delay",
-  "retry-max-time",
-  "retry",
-  "upload-file",
-  "cacert",
-  "cert",
-  "key",
-  "interface",
-  "unix-socket",
-]
-  .map(ciPattern)
-  .join("|");
-const CLI_FAIL_CLOSED_LONG_FLAGS = [
-  "proxy-user",
-  "resolve",
-  "connect-to",
-  "all-proxy",
-  "https-proxy",
-  "http-proxy",
-  "proxy",
-  "preproxy",
-  "socks5-hostname",
-  "socks5",
-  "socks4a",
-  "socks4",
-  "socks",
-  "config",
-  "location-trusted",
-  "location",
-  "next",
-]
-  .map(ciPattern)
-  .join("|");
-const CLI_BASIC_AUTH_STRIP_PREFIX_RE =
-  /^.*?(?:^|[\s"'([])(?:(?:\/[^\s"'&;|]*\/)?(?:curl|wget|aria2c|http))(?:\s+|$)/s;
-const CLI_BASIC_AUTH_STRIP_NON_DEST_RE = new RegExp(
-  `(?:^|\\s)(?:(?:-[uHeAXdFoDwbcmT])(?:[\\s=]+${CLI_ARG_VALUE}|${CLI_ARG_VALUE})|--(?:${CLI_LONG_NON_DEST_FLAGS})(?:[\\s=]+${CLI_ARG_VALUE}))`,
-  "g",
-);
-const CLI_BASIC_AUTH_BOOL_FLAG_RE = /^(?:-[A-Za-z0-9]+|--[A-Za-z0-9-]*)$/;
-const CLI_BASIC_AUTH_LOOPBACK_DEST_RE =
-  /^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|\?|#|$)/i;
-const CLI_BASIC_AUTH_PROXY_USER_RE = new RegExp(
-  `(?:^|[\\s"'])(?:-[UxKL:]|-[fFsSkiv]+L(?:\\s|["']|$)|--(?:${CLI_FAIL_CLOSED_LONG_FLAGS})(?:\\s|=|["']|$))`,
-);
-const CMD_SEGMENT_SPLIT_RE = /\s*(?:&&|\|\||[;&|\n])\s*/;
 
 const PEM_REDACT_RE =
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi;
@@ -317,7 +211,7 @@ const BEARER_REDACT_RE = /(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
 const SPACED_SECRET_REDACT_RE =
   /(\b(?:api key|access token|private key|secret|password|credential)\s+)(?:[A-Za-z0-9._~+/=-]{16,}|[A-Za-z._~+/=-]*[0-9][A-Za-z0-9._~+/=-]*)/gi;
 const PREFIXED_REDACT_RE = new RegExp(
-  `\\b(?:${PREFIXED_KEY_PREFIXES})[A-Za-z0-9_.-]{4,}`,
+  `\\b(?:(?:${PREFIXED_KEY_PREFIXES})[A-Za-z0-9_.-]{4,}|${PREFIXED_STRICT_REDACT_PART})`,
   "g",
 );
 const JWT_REDACT_RE =
@@ -340,60 +234,16 @@ const URL_QUERY_RE = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s?#]+)\?[^\s]*/g;
 // oxlint-disable-next-line eslint/no-control-regex -- intentionally normalizes ASCII control chars before snippet slicing
 const CONTROL_WS_RE = /[\x00-\x1f\x7f\s]+/g;
 
-function isLoopbackOnlyCliSegment(segment: string): boolean {
-  if (CLI_BASIC_AUTH_PROXY_USER_RE.test(segment)) return false;
-  const afterCmd = segment.trim().replace(CLI_BASIC_AUTH_STRIP_PREFIX_RE, " ");
-  const rest = afterCmd.replace(CLI_BASIC_AUTH_STRIP_NON_DEST_RE, " ").trim();
-  const destTokens = rest
-    ? rest
-        .split(/\s+/)
-        .filter((tok) => tok !== "" && !CLI_BASIC_AUTH_BOOL_FLAG_RE.test(tok))
-    : [];
-  return (
-    destTokens.length > 0 &&
-    destTokens.every((tok) =>
-      CLI_BASIC_AUTH_LOOPBACK_DEST_RE.test(tok.replace(/^["']+|["']+$/g, "")),
-    )
-  );
-}
-
-function matchesDetector(detector: ExposureDetector, text: string): boolean {
-  if (detector.kind === "prefixed_key") {
-    return detector.patterns.some((pattern) => {
-      const globalRe = new RegExp(pattern.source, `${pattern.flags}g`);
-      for (const match of text.matchAll(globalRe)) {
-        if (!PREFIXED_KEY_EXCLUDE_RE.test(match[0])) return true;
-      }
-      return false;
-    });
-  }
-  if (detector.kind === "kv_secret") {
-    return detector.patterns.some((pattern) => {
-      const globalRe = new RegExp(pattern.source, `${pattern.flags}g`);
-      for (const match of text.matchAll(globalRe)) {
-        if (!KV_SECRET_EXCLUDE_RE.test(match[0])) return true;
-      }
-      return false;
-    });
-  }
-  if (detector.kind === "cli_basic_auth") {
-    const segments = text.split(CMD_SEGMENT_SPLIT_RE);
-    return segments.some(
-      (seg) =>
-        detector.patterns.some((pattern) => pattern.test(seg)) &&
-        !isLoopbackOnlyCliSegment(seg),
-    );
-  }
-  return detector.patterns.some((pattern) => pattern.test(text));
-}
-
 export function detectExposureKinds(text: string): string[] {
   if (!text) return [];
   const matched: string[] = [];
   for (const detector of EXPOSURE_DETECTORS) {
-    if (matchesDetector(detector, text)) {
+    if (findFirstExposureMatch(detector, text) !== null) {
       matched.push(detector.kind);
     }
+  }
+  for (const kind of detectGitleaksExposureKinds(text)) {
+    if (!matched.includes(kind)) matched.push(kind);
   }
   return matched;
 }
@@ -436,6 +286,7 @@ export function redactCoreSecrets(text: string, includeEmails = false): string {
   out = out.replace(SPACED_SECRET_REDACT_RE, "$1[REDACTED]");
   out = out.replace(PREFIXED_REDACT_RE, "[REDACTED]");
   out = out.replace(JWT_REDACT_RE, "[REDACTED]");
+  out = redactGitleaksSecrets(out);
   if (includeEmails) out = out.replace(EMAIL_REDACT_RE, "[REDACTED]");
   return out;
 }
@@ -460,25 +311,6 @@ export function sanitizeTarget(target: string): string {
   return redactHomePaths(withoutSecrets);
 }
 
-function findEarliestExposure(
-  text: string,
-): { start: number; end: number } | null {
-  let earliest: { start: number; end: number } | null = null;
-  for (const detector of EXPOSURE_DETECTORS) {
-    for (const pattern of detector.patterns) {
-      const match = pattern.exec(text);
-      if (match && match.index !== undefined) {
-        const start = match.index;
-        const end = start + match[0].length;
-        if (earliest === null || start < earliest.start) {
-          earliest = { start, end };
-        }
-      }
-    }
-  }
-  return earliest;
-}
-
 const scrubSnippetPart = (s: string): string =>
   redactOpaqueTokens(redactCoreSecrets(s, true));
 
@@ -489,7 +321,14 @@ export function buildExposureSnippet(
 ): string {
   if (!text) return "";
   const safe = redactHomePaths(text);
-  const earliest = findEarliestExposure(safe);
+  const coreEarliest = findEarliestExposure(safe);
+  const glEarliest = findEarliestGitleaksSpan(safe);
+  const earliest =
+    coreEarliest === null
+      ? glEarliest
+      : glEarliest === null || coreEarliest.start <= glEarliest.start
+        ? coreEarliest
+        : glEarliest;
   if (earliest === null) return "";
   const s = earliest.start;
   const pre = scrubSnippetPart(safe.slice(0, s));

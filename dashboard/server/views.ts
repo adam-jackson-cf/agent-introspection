@@ -412,8 +412,8 @@ export const THEME_TREND_SPECS: Record<ThemeViewId, ThemeTrendSpec> = {
     themeId: "TH-13",
     themeLabel: "Session Safety",
     metric: "safety_guard_rate",
-    metricLabel: "Compromise exposure, sensitive access & guardrail rate",
-    numExpr: "toFloat64(sum(r.policy_blocked_calls + r.gate_bypasses))",
+    metricLabel: "Secret candidate & sensitive-access rate",
+    numExpr: "toFloat64(sum(r.gate_bypasses))",
     denExpr: "toFloat64(sum(r.tool_calls))",
     secondaries: [
       {
@@ -844,8 +844,7 @@ const SAFETY_COMPROMISE_AFFECTED_CALLS = `toFloat64(uniqExactIf(
                         concat('ev:', toString(se.ts), ':', toString(se.tool_name), ':', toString(se.command_head))
                     )
                 ),
-                (se.event_family = 'tool_refusal' AND se.kind = 'policy_blocked')
-                OR (se.event_family = 'sensitive_access' AND se.kind = 'gate_bypass')
+                (se.event_family = 'sensitive_access' AND se.kind = 'gate_bypass')
                 OR (se.event_family = 'secret_exposure' AND se.exposure_tier = 'compromise')
                 OR (se.event_family = 'sensitive_access' AND se.exposure_tier = 'compromise' AND se.kind != 'gate_bypass')
             ))`;

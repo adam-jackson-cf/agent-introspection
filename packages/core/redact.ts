@@ -11,6 +11,8 @@ import {
   EXPOSURE_SNIPPET_MAX_CHARS,
   EXPOSURE_SNIPPET_RADIUS,
   REDACTED_CONTEXT_FALLBACK,
+  isLowEntropyPrefixedBody,
+  isSshOrRemoteEmailContext,
   redactCoreSecrets,
   redactOpaqueTokens,
 } from "../../telemetry/protocol/redact";
@@ -179,8 +181,10 @@ function isExcludedEmailMatch(
   text: string,
   value: string,
   start: number,
+  end: number,
 ): boolean {
   if (EMAIL_NOREPLY_RE.test(value)) return true;
+  if (isSshOrRemoteEmailContext(text, start, end)) return true;
   const prefix = text.slice(0, start);
   const lastLit = prefix.lastIndexOf("\\n");
   const lineStart = Math.max(
@@ -193,13 +197,14 @@ function isExcludedEmailMatch(
 function findFirstFiltered(
   pattern: RegExp,
   text: string,
-  reject: (value: string, start: number) => boolean,
+  reject: (value: string, start: number, end: number) => boolean,
 ): ExposureSpan | null {
   const globalRe = new RegExp(pattern.source, `${pattern.flags}g`);
   for (const match of text.matchAll(globalRe)) {
     const start = match.index ?? 0;
-    if (!reject(match[0], start)) {
-      return { start, end: start + match[0].length };
+    const end = start + match[0].length;
+    if (!reject(match[0], start, end)) {
+      return { start, end };
     }
   }
   return null;
@@ -233,11 +238,17 @@ function firstValidExposureMatch(
 ): ExposureSpan | null {
   const excludeRe = EXPOSURE_EXCLUDE_RES[kind];
   if (excludeRe !== undefined) {
-    return findFirstFiltered(pattern, text, (val) => excludeRe.test(val));
+    return findFirstFiltered(
+      pattern,
+      text,
+      (val) =>
+        excludeRe.test(val) ||
+        (kind === "prefixed_key" && isLowEntropyPrefixedBody(val)),
+    );
   }
   if (kind === "email") {
-    return findFirstFiltered(pattern, text, (val, start) =>
-      isExcludedEmailMatch(text, val, start),
+    return findFirstFiltered(pattern, text, (val, start, end) =>
+      isExcludedEmailMatch(text, val, start, end),
     );
   }
   if (kind === "cli_basic_auth") {

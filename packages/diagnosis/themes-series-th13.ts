@@ -85,10 +85,7 @@ function resolveSafetyEventDay(
 function isTh13GuardrailEvent(ev: RowRecord): boolean {
   const fam = asStr(ev["event_family"], "");
   const kind = asStr(ev["kind"], "");
-  return (
-    (fam === "tool_refusal" && kind === "policy_blocked") ||
-    (fam === "sensitive_access" && kind === "gate_bypass")
-  );
+  return fam === "sensitive_access" && kind === "gate_bypass";
 }
 
 function isTh13CompromiseEvent(ev: RowRecord): boolean {

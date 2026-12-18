@@ -121,7 +121,7 @@ const TASK_METRIC_EXTRACTORS: Readonly<Record<string, MetricPairFn>> = {
     1.0,
   ],
   "TH-13": (t) => [
-    asInt(t["policy_blocked_calls"]) + asInt(t["gate_bypasses"]),
+    asInt(t["gate_bypasses"]),
     Math.max(0, asInt(t["tool_calls"])),
   ],
 };

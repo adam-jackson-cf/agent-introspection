@@ -322,11 +322,11 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(html).toContain('data-expanded="false"');
     expect(html).toContain("highlight-kicker");
     expect(html).toContain("theme-label-inline");
-    expect(html).toContain("Genuine compromise");
+    expect(html).toContain("Secret candidates");
     expect(html).toContain("Secret exposures");
     expect(html).toContain("Test-fixture warnings");
     expect(html).toContain("Fixture spike monitor");
-    expect(html).toContain("Surge detected");
+    expect(html).toContain("Above baseline");
     expect(html).toContain("PII / email exposures");
     expect(html).toContain("Tool refusals &amp; blocks");
     expect(html).toContain("Sensitive access");
@@ -403,7 +403,7 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     expect(q["trend"]).toContain(
       "concat('ev:', toString(se.ts), ':', toString(se.tool_name), ':', toString(se.command_head))",
     );
-    expect(q["trend"]).toContain("se.kind = 'policy_blocked'");
+    expect(q["trend"]).not.toContain("se.kind = 'policy_blocked'");
     expect(q["trend"]).toContain("se.kind = 'gate_bypass'");
     expect(q["trend"]).toContain("se.exposure_tier = 'compromise'");
     expect(q["trend"]).not.toContain("td_hyg.is_clean_interactive = 1");
@@ -518,7 +518,7 @@ describe("Safety view rendering (Lab Notebook exemplar)", () => {
     );
     expect(html).toContain("2 safety events");
     expect(html).toContain("Fixture warning");
-    expect(html).toContain("Compromise");
+    expect(html).toContain("Review candidate");
     expect(html).toContain("Safety (2)");
     expect(html).toContain("Session safety events");
     expect(html).toContain("Prefixed API key");

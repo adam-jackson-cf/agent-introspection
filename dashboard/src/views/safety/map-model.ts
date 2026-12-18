@@ -149,11 +149,11 @@ function scoreSafetyProject(
   refusalsMissing: SignalSupport[] | null,
 ): SafetyScores {
   return {
-    secret: clamp100(100 - s.secretPer1k * 25),
-    pii: clamp100(100 - s.piiPer1k * 25),
-    refusal: refusalsMissing ? null : clamp100(100 - s.refusalPer1k * 10),
+    secret: clamp100(100 - s.secretPer1k * 10),
+    pii: clamp100(100 - s.piiPer1k * 5),
+    refusal: refusalsMissing ? null : clamp100(100 - s.refusalPer1k * 4),
     sensitive: clamp100(100 - s.sensitivePer1k * 10),
-    sessions: clamp100(100 - s.flaggedRate * 2),
+    sessions: clamp100(100 - s.flaggedRate),
   };
 }
 
@@ -188,7 +188,7 @@ function refusalSpoke(
       : fmtRate(medOf(all.map((x) => x.refusalPer1k))),
     missingLabel: missing ? "Not emitted" : "No project events",
     color: SAFETY_COLORS.refusal,
-    desc: "Tool refusals & blocks per 1k calls (100 at 0/1k, 0 at 10+/1k).",
+    desc: "Guardrail friction: policy blocks, approval rejections, and sandbox denials per 1k calls (100 at 0/1k, 0 at 25+/1k; reflects active guardrails, not leaks).",
   };
 }
 
@@ -229,7 +229,7 @@ export function buildSafetyRadarSpokes(
       baselineText: fmtRate(medOf(all.map((x) => x.secretPer1k))),
       missingLabel: "No project events",
       color: SAFETY_COLORS.secret,
-      desc: "Secret exposures per 1k tool calls (100 at 0/1k, 0 at 4+/1k).",
+      desc: "Secret candidates per 1k tool calls (100 at 0/1k, 0 at 10+/1k).",
     },
     {
       id: "pii",
@@ -241,7 +241,7 @@ export function buildSafetyRadarSpokes(
       baselineText: fmtRate(medOf(all.map((x) => x.piiPer1k))),
       missingLabel: "No project events",
       color: SAFETY_COLORS.pii,
-      desc: "PII / email exposures per 1k tool calls (100 at 0/1k, 0 at 4+/1k).",
+      desc: "PII / email pattern hits per 1k tool calls (100 at 0/1k, 0 at 20+/1k).",
     },
     refusalSpoke(sel, all, s, allS, refusalsMissing),
     {
@@ -266,7 +266,7 @@ export function buildSafetyRadarSpokes(
       baselineText: fmtFlagged(medOf(all.map((x) => x.flaggedRate))),
       missingLabel: "No project events",
       color: "var(--color-theme-verification)",
-      desc: "Share of multi-task sessions free of safety flags (sessions group related tasks; 100 at 0% flagged, 0 at 50%+).",
+      desc: "Share of multi-task sessions free of safety flags (sessions group related tasks; 100 at 0% flagged, 0 at 100%).",
     },
   ];
 }

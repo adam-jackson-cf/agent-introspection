@@ -163,7 +163,7 @@ export function timeClauses(
 
 export function hygieneClause(spec: ThemeFilterSpec): string {
   const norm = normalizeThemeFilterSpec(spec);
-  if (!norm.hygiene) return "";
+  if (!norm.hygiene || norm.hygiene === "all") return "";
   const clause = Object.hasOwn(HYGIENE_COLUMNS, norm.hygiene)
     ? HYGIENE_COLUMNS[norm.hygiene]
     : undefined;

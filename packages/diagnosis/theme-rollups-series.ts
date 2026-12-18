@@ -102,9 +102,7 @@ function th13SeriesTuple(
   const th13Num =
     valOf(d, "_unified_th13") > 0.0
       ? valOf(d, "th13_affected_calls")
-      : valOf(d, "policy_blocked_calls") +
-        valOf(d, "gate_bypasses") +
-        valOf(d, "compromise_affected_calls");
+      : valOf(d, "gate_bypasses") + valOf(d, "compromise_affected_calls");
   return [th13Num, Math.max(valOf(d, "tool_calls"), th13Num), tasksN, false];
 }
 

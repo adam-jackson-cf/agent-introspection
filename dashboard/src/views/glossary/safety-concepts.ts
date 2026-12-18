@@ -14,13 +14,13 @@ export const SAFETY_CONCEPTS: readonly ConceptTerm[] = [
   },
   {
     id: "term-safety-fixture-warning",
-    title: "Fixture warnings vs. genuine compromise",
+    title: "Fixture warnings vs. review candidates",
     theme: "safety",
-    shortSummary: "Separates test/sandbox hits from live credential leaks",
+    shortSummary: "Separates test/sandbox hits from non-test secret candidates",
     summary:
-      "Separates genuine secret exposure candidates (Compromise) from secret-like patterns found inside test files, test runners, eval sandboxes, or synthetic canaries (Fixture warnings).",
+      "Separates unverified secret pattern matches outside test paths (Review candidates) from secret-like patterns found inside test files, test runners, eval sandboxes, or synthetic canaries (Fixture warnings).",
     detail:
-      "Fixture warnings are tracked with an independent spike monitor so high-volume unit tests never drown out real production leaks while still catching sudden test-fixture regressions.",
+      "Fixture warnings are tracked with an independent baseline monitor so high-volume unit tests never drown out non-test candidates while still catching sudden test-fixture regressions.",
   },
   {
     id: "term-safety-pii",
