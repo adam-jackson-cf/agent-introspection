@@ -458,7 +458,7 @@ describe("Facts v2 9-view queries", () => {
       "if(r.model = '', 'unknown', r.model) AS model",
     );
     expect(m["by_model_effort"]).toContain(
-      "if(r.service_tier IN ('', 'normal'), 'standard', toString(r.service_tier)) AS service_tier",
+      "multiIf(r.service_tier = '', 'unreported', r.service_tier IN ('normal', 'default'), 'standard', toString(r.service_tier)) AS service_tier",
     );
     expect(m["by_model_effort"]).toContain(
       "GROUP BY r.harness, model, r.effort, service_tier",
@@ -598,7 +598,7 @@ describe("Facts v2 9-view queries", () => {
       expect(c[key]).toContain("{include_unattributed:String} = '1'");
     }
     expect(c["by_tier_ttl"]).toContain(
-      "if(r.service_tier IN ('', 'normal'), 'standard', toString(r.service_tier)) AS service_tier",
+      "multiIf(r.service_tier = '', 'unreported', r.service_tier IN ('normal', 'default'), 'standard', toString(r.service_tier)) AS service_tier",
     );
     expect(c["tail_sessions"]).toContain("d.is_clean_interactive = 1");
     expect(c["kpi"]).toContain("tokens_per_clean_task");
@@ -634,6 +634,9 @@ describe("Facts v2 9-view queries", () => {
       "total_tokens",
     ])
       expect(tasks).toContain(col);
+    expect(SESSION_QUERIES["usage"]).toContain(
+      "toUInt64(sum(greatest(0.0, coalesce(cache_creation_input, 0.0)))) AS cache_creation_input",
+    );
     expect(SESSION_QUERIES["head_counts"]).toContain(
       "FROM introspection.task_diagnostics_snapshot",
     );

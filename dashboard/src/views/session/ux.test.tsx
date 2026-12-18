@@ -792,6 +792,89 @@ describe("Session view Lab Notebook UX", () => {
     expect(html).toContain('title="codex.tool_result"');
   });
 
+  test("counts test_fixture_warning exclusively under Fixture warnings across all families (#291)", () => {
+    const fixtureSession: SessionResponse = {
+      ...RICH_SESSION,
+      data: {
+        ...RICH_SESSION.data,
+        head_counts: [
+          { tasks: 2, calls: 30, failed: 2, signals: 0, safety_events: 10 },
+        ],
+        safety_summary: [
+          {
+            event_family: "secret_exposure",
+            exposure_tier: "compromise",
+            n: 1,
+          },
+          {
+            event_family: "pii_exposure",
+            exposure_tier: "test_fixture_warning",
+            n: 2,
+          },
+          {
+            event_family: "tool_refusal",
+            exposure_tier: "test_fixture_warning",
+            n: 3,
+          },
+          {
+            event_family: "sensitive_access",
+            exposure_tier: "test_fixture_warning",
+            n: 4,
+          },
+        ],
+        safety: [],
+      },
+    };
+    const html = renderSession(fixtureSession, { initialTab: "safety" });
+    expect(html).toContain("<span>Secrets</span><strong>1</strong>");
+    expect(html).toContain("<span>Fixture warnings</span><strong>9</strong>");
+    expect(html).toContain("<span>PII / email</span><strong>0</strong>");
+    expect(html).toContain(
+      "<span>Refusals &amp; blocks</span><strong>0</strong>",
+    );
+    expect(html).toContain("<span>Sensitive access</span><strong>0</strong>");
+
+    const rowFallbackSession: SessionResponse = {
+      ...fixtureSession,
+      data: {
+        ...fixtureSession.data,
+        safety_summary: [],
+        safety: [
+          {
+            at: "2026-12-09 14:25:00",
+            event_family: "pii_exposure",
+            exposure_tier: "test_fixture_warning",
+            kind: "email",
+          },
+          {
+            at: "2026-12-09 14:25:01",
+            event_family: "sensitive_access",
+            exposure_tier: "test_fixture_warning",
+            kind: "env_file",
+          },
+          {
+            at: "2026-12-09 14:25:02",
+            event_family: "pii_exposure",
+            exposure_tier: "compromise",
+            kind: "email",
+          },
+        ],
+      },
+    };
+    const fallbackHtml = renderSession(rowFallbackSession, {
+      initialTab: "safety",
+    });
+    expect(fallbackHtml).toContain(
+      "<span>Fixture warnings</span><strong>2</strong>",
+    );
+    expect(fallbackHtml).toContain(
+      "<span>PII / email</span><strong>1</strong>",
+    );
+    expect(fallbackHtml).toContain(
+      "<span>Sensitive access</span><strong>0</strong>",
+    );
+  });
+
   test("Follow-up prompt labels table sets explicit Started column width and full UTC title tooltip (#255)", () => {
     const signalsHtml = renderSession(RICH_SESSION, { initialTab: "signals" });
     expect(signalsHtml).toContain("ses-fl-started");

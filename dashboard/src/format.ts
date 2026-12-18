@@ -304,7 +304,7 @@ export const SERVICE_TIER_LABELS: Record<string, string> = {
   batch: "Batch",
 };
 export const serviceTierLabel = (value: unknown): string =>
-  lookupLabel(SERVICE_TIER_LABELS, value, "Standard");
+  lookupLabel(SERVICE_TIER_LABELS, value, "Unreported");
 
 export const REGIME_LABELS: Record<BehavioralRegime, string> = {
   abandoned_red_verify: "Abandoned red verify",

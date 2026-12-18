@@ -8,7 +8,6 @@
 
 import {
   ENV_FAILURE_CATEGORIES,
-  asStr,
   compareStrings,
   rate,
   roundTo,
@@ -16,6 +15,7 @@ import {
   type MutableRow,
   type RowRecord,
 } from "./theme-builders-core";
+import { normalizeServiceTier } from "./theme-builders-ops-cost";
 import {
   pickSnapshot,
   prevSubTable,
@@ -29,11 +29,7 @@ function overlayTh09Tiers(
 ): MutableRow[] {
   const byTier = new Map<string, RowRecord[]>();
   for (const row of rows) {
-    const rawTier = asStr(row["service_tier"], "").trim().toLowerCase();
-    const tier =
-      rawTier === "" || rawTier === "normal" || rawTier === "default"
-        ? "standard"
-        : rawTier;
+    const tier = normalizeServiceTier(row["service_tier"]);
     const list = byTier.get(tier);
     if (list) list.push(row);
     else byTier.set(tier, [row]);
@@ -118,7 +114,7 @@ export function overlayTh10(
 ): void {
   const rows = bucket.rollup_rows;
   const tasks = rsumInt(rows, "tasks");
-  const editTasks = rsumInt(rows, "edited_source_tasks") || tasks;
+  const editTasks = rsumInt(rows, "edited_source_tasks");
   const bypassTasks = rsumInt(rows, "gate_bypass_tasks");
   const prevGd = prevSubTable(tables, "gate_and_diff_hygiene");
   tables["gate_and_diff_hygiene"] = {

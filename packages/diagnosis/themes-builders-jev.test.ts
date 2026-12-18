@@ -288,22 +288,13 @@ describe("TH-01..TH-13 builders, rollups, and themes", () => {
     }
   });
 
-  test("core exports, registry invariants, giniCoefficient, and parseIsoUtc", () => {
-    expect(Object.keys(THEME_REGISTRY)).toEqual([
-      "TH-01",
-      "TH-02",
-      "TH-03",
-      "TH-04",
-      "TH-05",
-      "TH-06",
-      "TH-07",
-      "TH-08",
-      "TH-09",
-      "TH-10",
-      "TH-11",
-      "TH-12",
-      "TH-13",
-    ]);
+  test("core exports, registry invariants, and TH-10 zero-edit null rate (#345)", () => {
+    expect(Object.keys(THEME_REGISTRY)).toEqual(
+      Array.from(
+        { length: 13 },
+        (_, i) => `TH-${String(i + 1).padStart(2, "0")}`,
+      ),
+    );
     expect(ENV_FAILURE_CATEGORIES.length).toBeGreaterThan(0);
     expect(giniCoefficient([1, 1, 1])).toBe(0);
     expect(giniCoefficient([0, 0, 10])).toBe(0.6667);
@@ -312,5 +303,26 @@ describe("TH-01..TH-13 builders, rollups, and themes", () => {
     expect(() => buildThemePacket("TH-99", { project_bucket: "x" })).toThrow(
       RangeError,
     );
+    const snap = {
+      project_bucket: "p",
+      tasks: [{ task_id: "t1", edited_source_code: 0, post_edit_vcs_diff: 0 }],
+    };
+    const roll = {
+      project_bucket: "p",
+      rollup_rows: [{ tasks: 3, edited_source_tasks: 0 }],
+    };
+    const th10Snap = buildThemePacket("TH-10", snap).deterministic_tables;
+    const th10Roll = buildThemePacket("TH-10", roll).deterministic_tables;
+    expect(th10Snap["gate_and_diff_hygiene"]).toMatchObject({
+      total_tasks: 1,
+      edit_tasks: 0,
+      post_edit_vcs_diff_rate: null,
+      with_diff_correction_rate: null,
+      without_diff_correction_rate: null,
+    });
+    expect(th10Roll["gate_and_diff_hygiene"]).toMatchObject({
+      edit_tasks: 0,
+      post_edit_vcs_diff_rate: null,
+    });
   });
 });

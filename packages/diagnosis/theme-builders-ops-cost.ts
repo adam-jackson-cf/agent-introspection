@@ -29,9 +29,8 @@ const LONG_TAIL_SECONDS = 1800.0;
 
 export function normalizeServiceTier(raw: unknown): string {
   const text = asStr(raw, "").trim().toLowerCase();
-  if (text === "" || text === "normal" || text === "default") {
-    return "standard";
-  }
+  if (text === "") return "unreported";
+  if (text === "normal" || text === "default") return "standard";
   return text;
 }
 

@@ -507,7 +507,7 @@ export type TierSpendItem = {
 
 export function buildTierItems(rows: Row[]): TierSpendItem[] {
   return rows.map((row, idx) => {
-    const rawTier = String(row["service_tier"] ?? "standard").toLowerCase();
+    const rawTier = String(row["service_tier"] || "unreported").toLowerCase();
     const w5 = num(row["cache_creation_5m_tokens"]);
     const w1 = num(row["cache_creation_1h_tokens"]);
     const ttlUnreported = w5 === 0 && w1 === 0;

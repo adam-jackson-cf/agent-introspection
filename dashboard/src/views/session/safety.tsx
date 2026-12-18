@@ -46,7 +46,7 @@ function summarizeSafetyWeighted(rows: Row[], weightKey?: string) {
     const tier = rowExposureTier(row);
     const weight = weightKey ? Math.max(0, num(row[weightKey])) : 1;
     if (tier === "test_fixture_warning") fixtureWarnings += weight;
-    if (fam === "secret_exposure" && tier === "compromise") secrets += weight;
+    else if (fam === "secret_exposure") secrets += weight;
     else if (fam === "pii_exposure") pii += weight;
     else if (fam === "tool_refusal") refusals += weight;
     else if (fam === "sensitive_access") sensitive += weight;

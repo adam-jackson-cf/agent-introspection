@@ -278,5 +278,9 @@ describe("drift, session, and summary end-to-end", () => {
     expect(th04?.best_bucket).toBe("good-repo");
     expect(th04?.worst_bucket).toBe("bad-repo");
     expect(th04?.spread_pp).toBe(41.67);
+    expect(th04?.state).toBe("insufficient_history");
+    expect(th04?.recent_rate).toBeNull();
+    expect(th04?.prior_rate).toBeNull();
+    expect(th04?.rate_ratio).toBeNull();
   });
 });

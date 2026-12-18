@@ -265,6 +265,18 @@ describe("Cost UX helpers", () => {
     expect(tiers[0]?.writes5m).toBe(38_300_000);
     expect(tiers[1]?.writes5m).toBeNull();
     expect(tiers[1]?.writes1h).toBeNull();
+    const mapped = buildTierItems([
+      { service_tier: "", tasks: 3, total_tokens: 100 },
+      { service_tier: null, tasks: 2, total_tokens: 50 },
+      { service_tier: "unreported", tasks: 1, total_tokens: 25 },
+      { service_tier: "scale", tasks: 1, total_tokens: 25 },
+    ]);
+    expect(mapped.map((t) => [t.rawTier, t.label])).toEqual([
+      ["unreported", "Unreported"],
+      ["unreported", "Unreported"],
+      ["unreported", "Unreported"],
+      ["scale", "Scale"],
+    ]);
     expect(niceRateCeiling([0, 5.1], 10)).toBe(10);
     expect(niceRateCeiling([0, 93.2], 25)).toBe(100);
     expect(rankSearchMatch("agent", "agent-introspection")).toBeGreaterThan(

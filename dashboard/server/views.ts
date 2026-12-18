@@ -2843,7 +2843,7 @@ HAVING structural_tasks > 0
 ORDER BY r.date ASC`,
     by_model_effort: `WITH ${cleanInteractiveScope("r")} AS in_clean_scope
 SELECT r.harness AS harness, if(r.model = '', 'unknown', r.model) AS model, r.effort AS effort,
-    if(r.service_tier IN ('', 'normal'), 'standard', toString(r.service_tier)) AS service_tier,
+    multiIf(r.service_tier = '', 'unreported', r.service_tier IN ('normal', 'default'), 'standard', toString(r.service_tier)) AS service_tier,
     toUInt64(sumIf(r.tasks, in_clean_scope)) AS tasks,
     toUInt64(sum(r.structural_clean_tasks)) AS structural_clean_tasks,
     toUInt64(sum(r.tasks)) AS structural_tasks,
@@ -3290,7 +3290,7 @@ WHERE ${inCleanRollupWindow("r")}
 GROUP BY r.bucket_class
 HAVING total_tokens > 0 OR tasks > 0
 ORDER BY total_tokens DESC, ${orderRank(BUCKET_CLASSES, "bucket_class")}`,
-    by_tier_ttl: `SELECT if(r.service_tier IN ('', 'normal'), 'standard', toString(r.service_tier)) AS service_tier,
+    by_tier_ttl: `SELECT multiIf(r.service_tier = '', 'unreported', r.service_tier IN ('normal', 'default'), 'standard', toString(r.service_tier)) AS service_tier,
     toUInt64(sum(r.tasks)) AS tasks,
     toUInt64(sum(r.input_tokens + r.output_tokens)) AS total_tokens,
     ${shareOfTotal("sum(r.input_tokens + r.output_tokens)")} AS share_of_total_rate,
@@ -4611,7 +4611,7 @@ export const SESSION_QUERIES: ViewQueries = {
 FROM ${TASK_DIAGNOSTICS_TABLE}
 WHERE harness = {harness:String} AND session_id = {session:String}
 ORDER BY start_ts`,
-  usage: `SELECT model, effort, count() AS operations, sum(input_tokens) AS input, sum(cached_input) AS cached,
+  usage: `SELECT model, effort, count() AS operations, sum(input_tokens) AS input, sum(cached_input) AS cached, toUInt64(sum(greatest(0.0, coalesce(cache_creation_input, 0.0)))) AS cache_creation_input,
     sum(output_tokens) AS output, sum(reasoning_tokens) AS reasoning,
     toUInt64(sumIf(input_tokens + output_tokens, session_id != {session:String} AND session_id != '')) AS subagent_tokens,
     uniqExactIf(session_id, session_id != {session:String} AND session_id != '') AS subagent_sessions

@@ -117,6 +117,14 @@ function buildPortfolioEntry(
           ctx.activeSafetyRows,
         )
       : ctx.byBucket;
+  const rates =
+    gate.trend_state === "insufficient_history"
+      ? { recent_rate: null, prior_rate: null, rate_ratio: null }
+      : {
+          recent_rate: gate.recent_rate,
+          prior_rate: gate.prior_rate,
+          rate_ratio: gate.rate_ratio,
+        };
   return {
     theme_id: themeId,
     title: THEME_TITLES[themeId]!,
@@ -124,9 +132,7 @@ function buildPortfolioEntry(
     den_unit: denUnit,
     state: gate.trend_state,
     priority_route: gate.priority_route,
-    recent_rate: gate.recent_rate,
-    prior_rate: gate.prior_rate,
-    rate_ratio: gate.rate_ratio,
+    ...rates,
     recent_tasks: recentWin.reduce(
       (sum, pt) => sum + Math.trunc(Number(pt.tasks ?? 0)),
       0,

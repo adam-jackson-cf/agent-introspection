@@ -53,13 +53,12 @@ function hookLatencyRow(name: string, rows: readonly RowRecord[]): MutableRow {
 export function buildTh10(bucket: BucketData): ThemeBuilderResult {
   const rootTasks = bucket.tasks.filter((t) => !asBool(t["is_subagent"]));
   const editTasks = rootTasks.filter((t) => asBool(t["edited_source_code"]));
-  const scopeTasks = editTasks.length > 0 ? editTasks : rootTasks;
   const bypasses = rootTasks.reduce((s, t) => s + asInt(t["gate_bypasses"]), 0);
   const bypassTasks = rootTasks.filter(
     (t) => asInt(t["gate_bypasses"]) > 0,
   ).length;
-  const withDiff = scopeTasks.filter((t) => asBool(t["post_edit_vcs_diff"]));
-  const noDiff = scopeTasks.filter((t) => !asBool(t["post_edit_vcs_diff"]));
+  const withDiff = editTasks.filter((t) => asBool(t["post_edit_vcs_diff"]));
+  const noDiff = editTasks.filter((t) => !asBool(t["post_edit_vcs_diff"]));
   const byHook = new Map<string, RowRecord[]>();
   for (const event of bucket.hook_events) {
     const key =
@@ -86,11 +85,11 @@ export function buildTh10(bucket: BucketData): ThemeBuilderResult {
   const tables: MutableRow = {
     gate_and_diff_hygiene: {
       total_tasks: rootTasks.length,
-      edit_tasks: scopeTasks.length,
+      edit_tasks: editTasks.length,
       gate_bypasses: bypasses,
       gate_bypass_tasks: bypassTasks,
       gate_bypass_task_rate: rate(bypassTasks, rootTasks.length),
-      post_edit_vcs_diff_rate: rate(withDiff.length, scopeTasks.length),
+      post_edit_vcs_diff_rate: rate(withDiff.length, editTasks.length),
       with_diff_correction_rate: correctionRate(withDiff),
       without_diff_correction_rate: correctionRate(noDiff),
     },
