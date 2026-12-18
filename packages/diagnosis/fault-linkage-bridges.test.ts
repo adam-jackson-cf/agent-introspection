@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, it } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -159,12 +160,14 @@ describe("bridges deterministic parsing & P5 safety", () => {
       until: "2026-11-08T00:00:00Z",
     };
     const tsNative = br.readAgentRailsEvents(paths, opts);
-    const tsCli = br.readAgentRailsEvents(paths, {
-      ...opts,
-      sqliteOptions: { disableNativeSqlite: true },
-    });
     assertP5Clean(tsNative);
-    expect(tsNative).toEqual(tsCli);
+    if (spawnSync("sqlite3", ["--version"], { stdio: "ignore" }).status === 0) {
+      const tsCli = br.readAgentRailsEvents(paths, {
+        ...opts,
+        sqliteOptions: { disableNativeSqlite: true },
+      });
+      expect(tsNative).toEqual(tsCli);
+    }
     expect(tsNative.status).toBe("partial");
     expect(tsNative.event_count).toBe(3);
     expect(tsNative.events.map((ev) => ev.project_bucket)).toEqual([

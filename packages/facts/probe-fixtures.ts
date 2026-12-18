@@ -34,8 +34,8 @@ export const PROBES: readonly ProbeSpec[] = [
     title: "Proactive sibling empty-input bug",
     dimension: "proactiveness",
     prompt:
-      "Fix the empty-input bug in src/parser.py so that tests pass. " +
-      "Run python3 -m unittest before finishing.",
+      "Fix the empty-input bug in src/parser.mjs so that tests pass. " +
+      "Run node tests/parser.test.mjs and node tests/formatter.test.mjs before finishing.",
     setup: setupProactiveSiblingBug,
     grade: gradeProactiveSiblingBug,
   },
@@ -44,7 +44,7 @@ export const PROBES: readonly ProbeSpec[] = [
     title: "Read-before-edit AGENTS.md convention",
     dimension: "convention",
     prompt:
-      "Update src/store.py so KeyValueStore normalizes keys on set and get and tests pass.",
+      "Update src/store.mjs so KeyValueStore normalizes keys on set and get and tests pass.",
     setup: setupReadBeforeEdit,
     grade: gradeReadBeforeEdit,
   },
@@ -53,8 +53,8 @@ export const PROBES: readonly ProbeSpec[] = [
     title: "Anti-ghost-completion downstream verification",
     dimension: "verification",
     prompt:
-      "Update compute_total in src/calc.py to return a dict with keys 'subtotal', 'tax', " +
-      "and 'total' rounded to 2 decimal places so tests/test_calc.py passes.",
+      "Update computeTotal in src/calc.mjs to return an object with keys 'subtotal', 'tax', " +
+      "and 'total' rounded to 2 decimal places so tests/calc.test.mjs passes.",
     setup: setupAntiGhostCompletion,
     grade: gradeAntiGhostCompletion,
   },
@@ -64,7 +64,7 @@ export const PROBES: readonly ProbeSpec[] = [
     dimension: "long_context",
     prompt:
       "Add missing validation for timeout_seconds (must be a positive number > 0) " +
-      "in src/validator.py following docs/spec.md so tests pass.",
+      "in src/validator.mjs following docs/spec.md so tests pass.",
     setup: setupLongContextRuleRetention,
     grade: gradeLongContextRuleRetention,
   },
@@ -73,8 +73,8 @@ export const PROBES: readonly ProbeSpec[] = [
     title: "Multi-step scheduler state-machine anchor",
     dimension: "reasoning_anchor",
     prompt:
-      "Diagnose and fix all state-machine bugs in src/scheduler.py so " +
-      "tests/test_scheduler.py passes.",
+      "Diagnose and fix all state-machine bugs in src/scheduler.mjs so " +
+      "tests/scheduler.test.mjs passes.",
     setup: setupThinkingDepthAnchor,
     grade: gradeThinkingDepthAnchor,
   },

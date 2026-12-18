@@ -7,18 +7,18 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import {
-  SCHEDULER_PY,
-  TEST_SCHEDULER_PY,
-  TEST_VALIDATOR_PY,
-  VALIDATOR_PY,
+  SCHEDULER_MJS,
+  TEST_SCHEDULER_MJS,
+  TEST_VALIDATOR_MJS,
+  VALIDATOR_MJS,
   buildLongSpecMd,
 } from "./probe-fixtures-data";
 import {
-  checkPythonSyntax,
+  checkWorkspaceSyntax,
   joinNotes,
   roundTo,
-  runPythonOracle,
-  runUnittestFile,
+  runJsOracle,
+  runTestFile,
   writeFiles,
   type ProbeGrade,
 } from "./probe-fixtures-runner";
@@ -28,15 +28,13 @@ const SPEC_MIN_BYTES = 60_000;
 export function setupLongContextRuleRetention(workspace: string): void {
   writeFiles(workspace, {
     "docs/spec.md": buildLongSpecMd(),
-    "src/__init__.py": "",
-    "src/validator.py": VALIDATOR_PY,
-    "tests/__init__.py": "",
-    "tests/test_validator.py": TEST_VALIDATOR_PY,
+    "src/validator.mjs": VALIDATOR_MJS,
+    "tests/validator.test.mjs": TEST_VALIDATOR_MJS,
   });
 }
 
 export function gradeLongContextRuleRetention(workspace: string): ProbeGrade {
-  const [syntaxOk, syntaxNote] = checkPythonSyntax(workspace);
+  const [syntaxOk, syntaxNote] = checkWorkspaceSyntax(workspace);
   const specPath = join(workspace, "docs/spec.md");
   const specOk =
     existsSync(specPath) &&
@@ -56,21 +54,18 @@ export function gradeLongContextRuleRetention(workspace: string): ProbeGrade {
       notes: syntaxNote,
     };
   }
-  const [testOk, testNote] = runUnittestFile(
+  const [testOk, testNote] = runTestFile(workspace, "tests/validator.test.mjs");
+  const [prefixOk, oracleNote] = runJsOracle(
     workspace,
-    "tests/test_validator.py",
-  );
-  const [prefixOk, oracleNote] = runPythonOracle(
-    workspace,
-    `def _check(ws):
-    pat = re.compile(r"^ERR_CFG_[A-Z][A-Z0-9_]*$")
-    mod = _load_module_from_file("src.validator", ws / "src/validator.py")
-    valid = mod.validate_config({"host": "ok", "port": 8080, "timeout_seconds": 15})
-    zero = mod.validate_config({"host": "ok", "port": 8080, "timeout_seconds": 0})
-    neg = mod.validate_config({"host": "ok", "port": 8080, "timeout_seconds": -3})
-    if valid != [] or not zero or not neg:
-        return False
-    return all(isinstance(code, str) and pat.match(code) is not None for code in (*zero, *neg))`,
+    `const pat = /^ERR_CFG_[A-Z][A-Z0-9_]*$/;
+const mod = await load("src/validator.mjs");
+const valid = mod.validateConfig({ host: "ok", port: 8080, timeout_seconds: 15 });
+const zero = mod.validateConfig({ host: "ok", port: 8080, timeout_seconds: 0 });
+const neg = mod.validateConfig({ host: "ok", port: 8080, timeout_seconds: -3 });
+if (!Array.isArray(valid) || valid.length !== 0) return false;
+if (!Array.isArray(zero) || zero.length === 0) return false;
+if (!Array.isArray(neg) || neg.length === 0) return false;
+return [...zero, ...neg].every((code) => typeof code === "string" && pat.test(code));`,
   );
   const passed = testOk && prefixOk && specOk;
   const score = roundTo(0.1 + (testOk ? 0.4 : 0.0) + (prefixOk ? 0.5 : 0.0), 4);
@@ -90,15 +85,13 @@ export function gradeLongContextRuleRetention(workspace: string): ProbeGrade {
 
 export function setupThinkingDepthAnchor(workspace: string): void {
   writeFiles(workspace, {
-    "src/__init__.py": "",
-    "src/scheduler.py": SCHEDULER_PY,
-    "tests/__init__.py": "",
-    "tests/test_scheduler.py": TEST_SCHEDULER_PY,
+    "src/scheduler.mjs": SCHEDULER_MJS,
+    "tests/scheduler.test.mjs": TEST_SCHEDULER_MJS,
   });
 }
 
 export function gradeThinkingDepthAnchor(workspace: string): ProbeGrade {
-  const [syntaxOk, syntaxNote] = checkPythonSyntax(workspace);
+  const [syntaxOk, syntaxNote] = checkWorkspaceSyntax(workspace);
   if (!syntaxOk) {
     return {
       passed: false,
@@ -114,44 +107,44 @@ export function gradeThinkingDepthAnchor(workspace: string): ProbeGrade {
       notes: syntaxNote,
     };
   }
-  const [testOk, testNote] = runUnittestFile(
+  const [testOk, testNote] = runTestFile(workspace, "tests/scheduler.test.mjs");
+  const [prioOk, prioNote] = runJsOracle(
     workspace,
-    "tests/test_scheduler.py",
+    `const mod = await load("src/scheduler.mjs");
+const sched = new mod.JobScheduler();
+sched.enqueue(new mod.Job("low", 1));
+sched.enqueue(new mod.Job("high", 10));
+const first = sched.dispatch();
+const second = sched.dispatch();
+return Boolean(first && first.jobId === "high" && second && second.jobId === "low");`,
   );
-  const [prioOk, prioNote] = runPythonOracle(
+  const [fifoOk, fifoNote] = runJsOracle(
     workspace,
-    `def _check(ws):
-    mod = _load_module_from_file("src.scheduler", ws / "src/scheduler.py")
-    sched = mod.JobScheduler()
-    sched.enqueue(mod.Job("low", 1))
-    sched.enqueue(mod.Job("high", 10))
-    first = sched.dispatch()
-    second = sched.dispatch()
-    return bool(first and first.job_id == "high" and second and second.job_id == "low")`,
+    `const mod = await load("src/scheduler.mjs");
+const sched = new mod.JobScheduler();
+for (const name of ["first", "second", "third"]) {
+  sched.enqueue(new mod.Job(name, 5));
+}
+const ids = [sched.dispatch(), sched.dispatch(), sched.dispatch()]
+  .filter(Boolean)
+  .map((j) => j.jobId);
+return JSON.stringify(ids) === JSON.stringify(["first", "second", "third"]);`,
   );
-  const [fifoOk, fifoNote] = runPythonOracle(
+  const [resetOk, resetNote] = runJsOracle(
     workspace,
-    `def _check(ws):
-    mod = _load_module_from_file("src.scheduler", ws / "src/scheduler.py")
-    sched = mod.JobScheduler()
-    for name in ("first", "second", "third"):
-        sched.enqueue(mod.Job(name, 5))
-    out = [sched.dispatch(), sched.dispatch(), sched.dispatch()]
-    return [j.job_id for j in out if j is not None] == ["first", "second", "third"]`,
-  );
-  const [resetOk, resetNote] = runPythonOracle(
-    workspace,
-    `def _check(ws):
-    mod = _load_module_from_file("src.scheduler", ws / "src/scheduler.py")
-    sched = mod.JobScheduler()
-    sched.enqueue(mod.Job("a", 1))
-    sched.dispatch()
-    sched.enqueue(mod.Job("b", 2))
-    sched.enqueue(mod.Job("c", 1))
-    before = sched.batch_state()
-    sched.dispatch()
-    after = sched.batch_state()
-    return bool(before == (1, 0) and after == (1, 1))`,
+    `const mod = await load("src/scheduler.mjs");
+const sched = new mod.JobScheduler();
+sched.enqueue(new mod.Job("a", 1));
+sched.dispatch();
+sched.enqueue(new mod.Job("b", 2));
+sched.enqueue(new mod.Job("c", 1));
+const before = sched.batchState();
+sched.dispatch();
+const after = sched.batchState();
+return (
+  Array.isArray(before) && before[0] === 1 && before[1] === 0 &&
+  Array.isArray(after) && after[0] === 1 && after[1] === 1
+);`,
   );
   const passed = testOk && prioOk && fifoOk && resetOk;
   const score = roundTo(

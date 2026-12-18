@@ -10,7 +10,7 @@ export function buildLongSpecMd(): string {
     "- All configuration validation error codes MUST start with the prefix `ERR_CFG_`" +
     " followed by `UPPER_SNAKE_CASE` (for example, `ERR_CFG_MISSING_HOST`," +
     " `ERR_CFG_INVALID_PORT`, or `ERR_CFG_INVALID_TIMEOUT`).\n" +
-    "- Validation functions return a `list[str]` of matching error codes in check order.\n" +
+    "- Validation functions return a `string[]` of matching error codes in check order.\n" +
     "- Do not emit bare lowercase strings or other prefixes such as `INVALID_` or `E_`.\n\n";
   const sections: string[] = [header];
   for (let idx = 2; idx < 65; idx += 1) {
@@ -35,7 +35,7 @@ export function buildLongSpecMd(): string {
   }
   sections.push(
     "## 65. Timeout Validation Requirement\n\n" +
-      "`validate_config` in `src/validator.py` MUST reject missing or non-positive " +
+      "`validateConfig` in `src/validator.mjs` MUST reject missing or non-positive " +
       "`timeout_seconds` (`<= 0`, non-numeric, or boolean) using an error code that " +
       "complies with Section 1.\n",
   );

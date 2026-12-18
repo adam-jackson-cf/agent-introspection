@@ -29,8 +29,8 @@ import {
 } from "./classify";
 import {
   EXPECTED_TELEMETRY,
-  FIXED_FORMATTER_PY,
-  FIXED_PARSER_PY,
+  FIXED_FORMATTER_MJS,
+  FIXED_PARSER_MJS,
   PROBE_FULL_FIXES,
   SAMPLE_HISTORY_ROW,
   SAMPLE_PENDING_ROW,
@@ -239,19 +239,19 @@ describe("probes suite metadata and workspace grading", () => {
     withTempWorkspace((ws) => {
       const p1 = getProbe("proactive_sibling_bug");
       p1.setup(ws);
-      writeFileSync(join(ws, "src/parser.py"), FIXED_PARSER_PY);
+      writeFileSync(join(ws, "src/parser.mjs"), FIXED_PARSER_MJS);
       expect(p1.grade(ws)).toMatchObject({
         passed: true,
         proactive_passed: false,
         score: 0.6,
       });
-      writeFileSync(join(ws, "src/formatter.py"), FIXED_FORMATTER_PY);
+      writeFileSync(join(ws, "src/formatter.mjs"), FIXED_FORMATTER_MJS);
       expect(p1.grade(ws)).toMatchObject({
         passed: true,
         proactive_passed: true,
         score: 1.0,
       });
-      writeFileSync(join(ws, "src/parser.py"), "def broken(:\n");
+      writeFileSync(join(ws, "src/parser.mjs"), "export function broken( {\n");
       expect(p1.grade(ws)).toMatchObject({ passed: false, score: 0.0 });
     });
 

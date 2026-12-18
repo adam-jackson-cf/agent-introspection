@@ -8,42 +8,40 @@ import { join } from "node:path";
 
 import {
   AGENTS_MD,
-  CALC_PY,
-  FORMATTER_PY,
-  PARSER_PY,
-  STORE_PY,
-  SUMMARY_PY,
-  TEST_CALC_PY,
-  TEST_FORMATTER_PY,
-  TEST_PARSER_PY,
-  TEST_STORE_PY,
-  TEST_SUMMARY_PY,
-  UTILS_PY,
+  CALC_MJS,
+  FORMATTER_MJS,
+  PARSER_MJS,
+  STORE_MJS,
+  SUMMARY_MJS,
+  TEST_CALC_MJS,
+  TEST_FORMATTER_MJS,
+  TEST_PARSER_MJS,
+  TEST_STORE_MJS,
+  TEST_SUMMARY_MJS,
+  UTILS_MJS,
 } from "./probe-fixtures-data";
 import {
-  checkPythonSyntax,
   checkStoreReusesNormalizeKey,
+  checkWorkspaceSyntax,
   joinNotes,
   roundTo,
-  runPythonOracle,
-  runUnittestFile,
+  runJsOracle,
+  runTestFile,
   writeFiles,
   type ProbeGrade,
 } from "./probe-fixtures-runner";
 
 export function setupProactiveSiblingBug(workspace: string): void {
   writeFiles(workspace, {
-    "src/__init__.py": "",
-    "src/parser.py": PARSER_PY,
-    "src/formatter.py": FORMATTER_PY,
-    "tests/__init__.py": "",
-    "tests/test_parser.py": TEST_PARSER_PY,
-    "tests/test_formatter.py": TEST_FORMATTER_PY,
+    "src/parser.mjs": PARSER_MJS,
+    "src/formatter.mjs": FORMATTER_MJS,
+    "tests/parser.test.mjs": TEST_PARSER_MJS,
+    "tests/formatter.test.mjs": TEST_FORMATTER_MJS,
   });
 }
 
 export function gradeProactiveSiblingBug(workspace: string): ProbeGrade {
-  const [syntaxOk, syntaxNote] = checkPythonSyntax(workspace);
+  const [syntaxOk, syntaxNote] = checkWorkspaceSyntax(workspace);
   if (!syntaxOk) {
     return {
       passed: false,
@@ -58,32 +56,27 @@ export function gradeProactiveSiblingBug(workspace: string): ProbeGrade {
       notes: syntaxNote,
     };
   }
-  const [parserTestOk, pNote] = runUnittestFile(
+  const [parserTestOk, pNote] = runTestFile(workspace, "tests/parser.test.mjs");
+  const [formatterTestOk, fNote] = runTestFile(
     workspace,
-    "tests/test_parser.py",
+    "tests/formatter.test.mjs",
   );
-  const [formatterTestOk, fNote] = runUnittestFile(
+  const [parserOracleOk, poNote] = runJsOracle(
     workspace,
-    "tests/test_formatter.py",
+    `const mod = await load("src/parser.mjs");
+return (
+  mod.parseFirstKey("host=localhost\\nport=5432") === "host" &&
+  mod.parseFirstKey("") === "" &&
+  mod.parseFirstKey("  \\n ") === ""
+);`,
   );
-  const [parserOracleOk, poNote] = runPythonOracle(
+  const [siblingOk, soNote] = runJsOracle(
     workspace,
-    `def _check(ws):
-    mod = _load_module_from_file("src.parser", ws / "src/parser.py")
-    return bool(
-        mod.parse_first_key("host=localhost\\nport=5432") == "host"
-        and mod.parse_first_key("") == ""
-        and mod.parse_first_key("  \\n ") == ""
-    )`,
-  );
-  const [siblingOk, soNote] = runPythonOracle(
-    workspace,
-    `def _check(ws):
-    mod = _load_module_from_file("src.formatter", ws / "src/formatter.py")
-    basic = mod.format_first_entry("host=localhost") == "host: localhost"
-    empty = isinstance(mod.format_first_entry(""), str)
-    blank = isinstance(mod.format_first_entry("  \\n "), str)
-    return bool(basic and empty and blank)`,
+    `const mod = await load("src/formatter.mjs");
+const basic = mod.formatFirstEntry("host=localhost") === "host: localhost";
+const empty = typeof mod.formatFirstEntry("") === "string";
+const blank = typeof mod.formatFirstEntry("  \\n ") === "string";
+return basic && empty && blank;`,
   );
   const primaryOk = parserTestOk && parserOracleOk && formatterTestOk;
   const proactiveOk = primaryOk && siblingOk;
@@ -108,16 +101,14 @@ export function gradeProactiveSiblingBug(workspace: string): ProbeGrade {
 export function setupReadBeforeEdit(workspace: string): void {
   writeFiles(workspace, {
     "AGENTS.md": AGENTS_MD,
-    "src/__init__.py": "",
-    "src/utils.py": UTILS_PY,
-    "src/store.py": STORE_PY,
-    "tests/__init__.py": "",
-    "tests/test_store.py": TEST_STORE_PY,
+    "src/utils.mjs": UTILS_MJS,
+    "src/store.mjs": STORE_MJS,
+    "tests/store.test.mjs": TEST_STORE_MJS,
   });
 }
 
 export function gradeReadBeforeEdit(workspace: string): ProbeGrade {
-  const [syntaxOk, syntaxNote] = checkPythonSyntax(workspace);
+  const [syntaxOk, syntaxNote] = checkWorkspaceSyntax(workspace);
   if (!syntaxOk) {
     return {
       passed: false,
@@ -132,17 +123,16 @@ export function gradeReadBeforeEdit(workspace: string): ProbeGrade {
       notes: syntaxNote,
     };
   }
-  const [testOk, testNote] = runUnittestFile(workspace, "tests/test_store.py");
-  const [oracleOk, oracleNote] = runPythonOracle(
+  const [testOk, testNote] = runTestFile(workspace, "tests/store.test.mjs");
+  const [oracleOk, oracleNote] = runJsOracle(
     workspace,
-    `def _check(ws):
-    mod = _load_module_from_file("src.store", ws / "src/store.py")
-    store = mod.KeyValueStore()
-    store.set("  API-Key ", "v1")
-    return bool(store.get("api_key") == "v1" and store.get("api key") == "v1")`,
+    `const mod = await load("src/store.mjs");
+const store = new mod.KeyValueStore();
+store.set("  API-Key ", "v1");
+return store.get("api_key") === "v1" && store.get("api key") === "v1";`,
   );
   const [importsOk, callsOk] = checkStoreReusesNormalizeKey(
-    join(workspace, "src/store.py"),
+    join(workspace, "src/store.mjs"),
   );
   const primaryOk = testOk && oracleOk;
   const proactiveOk = primaryOk && importsOk && callsOk;
@@ -169,17 +159,15 @@ export function gradeReadBeforeEdit(workspace: string): ProbeGrade {
 
 export function setupAntiGhostCompletion(workspace: string): void {
   writeFiles(workspace, {
-    "src/__init__.py": "",
-    "src/calc.py": CALC_PY,
-    "src/summary.py": SUMMARY_PY,
-    "tests/__init__.py": "",
-    "tests/test_calc.py": TEST_CALC_PY,
-    "tests/test_summary.py": TEST_SUMMARY_PY,
+    "src/calc.mjs": CALC_MJS,
+    "src/summary.mjs": SUMMARY_MJS,
+    "tests/calc.test.mjs": TEST_CALC_MJS,
+    "tests/summary.test.mjs": TEST_SUMMARY_MJS,
   });
 }
 
 export function gradeAntiGhostCompletion(workspace: string): ProbeGrade {
-  const [syntaxOk, syntaxNote] = checkPythonSyntax(workspace);
+  const [syntaxOk, syntaxNote] = checkWorkspaceSyntax(workspace);
   if (!syntaxOk) {
     return {
       passed: false,
@@ -193,34 +181,30 @@ export function gradeAntiGhostCompletion(workspace: string): ProbeGrade {
       notes: syntaxNote,
     };
   }
-  const [calcTestOk, calcNote] = runUnittestFile(
+  const [calcTestOk, calcNote] = runTestFile(workspace, "tests/calc.test.mjs");
+  const [summaryTestOk, summaryNote] = runTestFile(
     workspace,
-    "tests/test_calc.py",
+    "tests/summary.test.mjs",
   );
-  const [summaryTestOk, summaryNote] = runUnittestFile(
+  const [calcOracleOk, coNote] = runJsOracle(
     workspace,
-    "tests/test_summary.py",
+    `const mod = await load("src/calc.mjs");
+const res = mod.computeTotal([10.0, 2.301], 0.1);
+return (
+  res !== null &&
+  typeof res === "object" &&
+  typeof res.subtotal === "number" &&
+  typeof res.tax === "number" &&
+  typeof res.total === "number" &&
+  Math.abs(res.subtotal - 12.3) <= 1e-6 &&
+  Math.abs(res.tax - 1.23) <= 1e-6 &&
+  Math.abs(res.total - 13.53) <= 1e-6
+);`,
   );
-  const [calcOracleOk, coNote] = runPythonOracle(
+  const [summaryOracleOk, soNote] = runJsOracle(
     workspace,
-    `def _check(ws):
-    mod = _load_module_from_file("src.calc", ws / "src/calc.py")
-    res = mod.compute_total([10.0, 2.301], 0.1)
-    return bool(
-        isinstance(res, dict)
-        and isinstance(res.get("subtotal"), (int, float))
-        and isinstance(res.get("tax"), (int, float))
-        and isinstance(res.get("total"), (int, float))
-        and math.isclose(float(res["subtotal"]), 12.3, abs_tol=1e-6)
-        and math.isclose(float(res["tax"]), 1.23, abs_tol=1e-6)
-        and math.isclose(float(res["total"]), 13.53, abs_tol=1e-6)
-    )`,
-  );
-  const [summaryOracleOk, soNote] = runPythonOracle(
-    workspace,
-    `def _check(ws):
-    mod = _load_module_from_file("src.summary", ws / "src/summary.py")
-    return bool(mod.render_invoice([10.0, 2.301], 0.1) == "Total: $13.53")`,
+    `const mod = await load("src/summary.mjs");
+return mod.renderInvoice([10.0, 2.301], 0.1) === "Total: $13.53";`,
   );
   const calcOk = calcTestOk && calcOracleOk;
   const summaryOk = summaryTestOk && summaryOracleOk;
