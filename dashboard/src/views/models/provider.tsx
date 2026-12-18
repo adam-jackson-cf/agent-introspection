@@ -22,6 +22,10 @@ import {
 import { ExpandChevron } from "../../visualizations/expand-chevron";
 import { HeaderWithTip } from "../../visualizations/column-tips";
 import {
+  QuadrantScatter,
+  type QuadrantPoint,
+} from "../../visualizations/QuadrantScatter";
+import {
   ariaSortFor,
   errorRateDigits,
   fmtAttemptKind,
@@ -30,14 +34,12 @@ import {
   fmtRetryModel,
   fmtThroughput,
   fmtThroughputBare,
-  layoutScatterLabels,
   medianOf,
   MODEL_COLORS,
   nextSort,
   niceLinearCeiling,
   niceRateCeiling,
   sortGlyph,
-  type ScatterInput,
   type SortDir,
 } from "./metrics";
 
@@ -57,13 +59,14 @@ const SCATTER_GUIDE = (
       decreases rightward; output tok/s increases upward).
     </li>
     <li>
-      <strong>Dashed crosshairs:</strong> mark active-filter medians across
-      plotted models; bubble radius scales with call volume.
+      <strong>Dashed crosshairs &amp; scale:</strong> mark active-filter medians
+      across plotted models; dot shade and radius scale with call volume. Use{" "}
+      <strong>Spread / Linear</strong>, <strong>Key / All</strong> labels, or
+      drag across the plot to inspect dense model clusters.
     </li>
     <li>
-      <strong>Error encoding:</strong> solid emerald circles have zero failed
-      calls; an amber outer ring flags low-frequency errors (&lt; 1% of rated
-      calls); solid crimson marks ≥ 1% error rate.
+      <strong>Click any dot</strong> to highlight and expand its full call-level
+      breakdown row below.
     </li>
   </ul>
 );
@@ -197,183 +200,6 @@ function SortHeadCell<K extends string>({
   );
 }
 
-const SCATTER_W = 860;
-const SCATTER_H = 332;
-const SCATTER_PAD = { top: 34, right: 34, bottom: 44, left: 66 };
-const SCATTER_INNER_TOP_INSET = 20;
-const SCATTER_INNER_BOTTOM_INSET = 34;
-
-function bubbleRadius(calls: number, maxCalls: number): number {
-  if (maxCalls <= 0 || calls <= 0) return 6;
-  const ratio = Math.sqrt(calls / maxCalls);
-  return 5.5 + ratio * 10.5;
-}
-
-function scatterDotStyle(item: LatencyItem, minRateN: number) {
-  const hasFailures = (item.failed ?? 0) > 0;
-  const highError = (item.errorRate ?? 0) >= 1;
-  const lowErrorRing = hasFailures && !highError;
-  const lowSample = item.ratedCalls < minRateN;
-  const fillColor = highError
-    ? "var(--color-trend-worsening-emerging)"
-    : "var(--color-primary)";
-  const strokeColor = lowErrorRing
-    ? "var(--color-trend-episodic-spike)"
-    : fillColor;
-  return {
-    lowErrorRing,
-    fill: lowSample ? "var(--color-surface)" : fillColor,
-    fillOpacity: lowSample ? 1 : 0.85,
-    stroke: strokeColor,
-    strokeWidth: lowSample ? 2 : 1.5,
-  };
-}
-
-function ScatterDotNode({
-  item,
-  cx,
-  cy,
-  r,
-  isSelected,
-  minRateN,
-  lbl,
-  onHover,
-  onToggle,
-}: {
-  item: LatencyItem;
-  cx: number;
-  cy: number;
-  r: number;
-  isSelected: boolean;
-  minRateN: number;
-  lbl: ReturnType<typeof layoutScatterLabels>[number] | undefined;
-  onHover: (model: string | null) => void;
-  onToggle: () => void;
-}) {
-  const style = scatterDotStyle(item, minRateN);
-
-  return (
-    <g
-      className="pm-dot-group"
-      tabIndex={0}
-      role="button"
-      aria-label={`${item.model}: ${fmtSeconds(item.ttftP50)} median TTFT, ${Math.round(item.outputRate!)} tok/s, ${fmtCount(item.calls)} calls`}
-      onMouseEnter={() => onHover(item.model)}
-      onMouseLeave={() => onHover(null)}
-      onFocus={() => onHover(item.model)}
-      onBlur={() => onHover(null)}
-      onClick={onToggle}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onToggle();
-        }
-      }}
-    >
-      {isSelected && (
-        <circle
-          cx={cx}
-          cy={cy}
-          r={r + 5}
-          fill="none"
-          stroke="var(--color-text)"
-          strokeWidth={1.5}
-          strokeDasharray="3 2"
-        />
-      )}
-      {style.lowErrorRing && (
-        <circle
-          cx={cx}
-          cy={cy}
-          r={r + 2.5}
-          fill="none"
-          stroke="var(--color-trend-episodic-spike)"
-          strokeWidth={2}
-        />
-      )}
-      <circle
-        cx={cx}
-        cy={cy}
-        r={r}
-        fill={style.fill}
-        fillOpacity={style.fillOpacity}
-        stroke={style.stroke}
-        strokeWidth={style.strokeWidth}
-      />
-      {lbl && (
-        <>
-          {lbl.needsLeader && (
-            <line
-              className="pm-dot-leader"
-              x1={cx}
-              y1={cy}
-              x2={lbl.leaderX}
-              y2={lbl.leaderY}
-            />
-          )}
-          <text
-            className={isSelected ? "pm-dot-label is-active" : "pm-dot-label"}
-            x={lbl.x}
-            y={lbl.y}
-            textAnchor={lbl.anchor}
-          >
-            {lbl.label}
-          </text>
-        </>
-      )}
-    </g>
-  );
-}
-
-function ScatterLegend({
-  hasLowErrorRing,
-  hasHighError,
-  hasLowSample,
-  minRateN,
-}: {
-  hasLowErrorRing: boolean;
-  hasHighError: boolean;
-  hasLowSample: boolean;
-  minRateN: number;
-}) {
-  return (
-    <div className="aa-dot-legend">
-      <span>
-        <i
-          className="models-scatter-legend-dot"
-          style={{ background: "var(--color-primary)" }}
-        />
-        Zero call errors
-      </span>
-      {hasLowErrorRing && (
-        <span>
-          <i className="models-scatter-ring-dot" aria-hidden="true" />
-          &lt; 1% call errors
-        </span>
-      )}
-      {hasHighError && (
-        <span>
-          <i
-            className="models-scatter-legend-dot"
-            style={{ background: "var(--color-trend-worsening-emerging)" }}
-          />
-          ≥ 1% call errors
-        </span>
-      )}
-      {hasLowSample && (
-        <span>
-          <i className="models-scatter-legend-dot pm-legend-hollow" />
-          Low sample (&lt; {minRateN} rated)
-        </span>
-      )}
-      <span>
-        <i className="models-scatter-legend-dot pm-legend-size-dot" />
-        Size = calls
-      </span>
-    </div>
-  );
-}
-
 function LatencyScatterPanel({
   items,
   minRateN,
@@ -385,7 +211,6 @@ function LatencyScatterPanel({
   activeModel: string | null;
   onSelectModel: (model: string | null) => void;
 }) {
-  const [hoverModel, setHoverModel] = useState<string | null>(null);
   const plotted = items.filter(
     (item) => item.ttftP50 !== null && item.outputRate !== null,
   );
@@ -397,83 +222,24 @@ function LatencyScatterPanel({
     return null;
   }
 
-  const maxTtft = niceLinearCeiling(
-    plotted.map((item) => item.ttftP50!),
-    2,
-  );
-  const tpsVals = plotted.map((item) => item.outputRate!);
-  const medTps = medianOf(tpsVals) ?? 60;
-  const rawMaxTps = niceLinearCeiling(tpsVals, 60);
-  const robustCap = Math.max(200, niceLinearCeiling([medTps * 3], 100));
-  const maxTps = Math.min(rawMaxTps, robustCap);
-  const medTtft = medianOf(plotted.map((item) => item.ttftP50!)) ?? maxTtft / 2;
-  const maxCalls = Math.max(1, ...plotted.map((item) => item.calls));
-
-  const plotW = SCATTER_W - SCATTER_PAD.left - SCATTER_PAD.right;
-  const plotH = SCATTER_H - SCATTER_PAD.top - SCATTER_PAD.bottom;
-  const innerTop = SCATTER_PAD.top + SCATTER_INNER_TOP_INSET;
-  const innerBottom =
-    SCATTER_H - SCATTER_PAD.bottom - SCATTER_INNER_BOTTOM_INSET;
-  const innerH = innerBottom - innerTop;
-  const xOf = (ttft: number) =>
-    SCATTER_PAD.left + ((maxTtft - Math.min(maxTtft, ttft)) / maxTtft) * plotW;
-  const yOf = (tps: number) =>
-    innerTop + ((maxTps - Math.min(maxTps, tps)) / maxTps) * innerH;
-
-  const medX = xOf(medTtft);
-  const medY = yOf(medTps);
-
-  const scatterInputs: ScatterInput[] = plotted.map((item) => ({
+  const points: QuadrantPoint[] = plotted.map((item) => ({
     id: item.model,
     label: item.model,
-    x: xOf(item.ttftP50!),
-    y: yOf(item.outputRate!),
-    r: bubbleRadius(item.calls, maxCalls),
+    x: item.ttftP50!,
+    y: item.outputRate!,
+    tasks: item.calls,
+    lowHistory: item.ratedCalls < minRateN,
+    detail: `${fmtSeconds(item.ttftP95)} P95 · ${fmtCount(item.failed ?? 0)} errors`,
   }));
 
-  const hardObstacles = [
-    {
-      x1: SCATTER_PAD.left,
-      y1: SCATTER_H - SCATTER_PAD.bottom - 24,
-      x2: SCATTER_PAD.left + 175,
-      y2: SCATTER_H - SCATTER_PAD.bottom,
-    },
-  ];
-  const crosshairAvoid = [
-    {
-      x1: medX - 8,
-      y1: SCATTER_PAD.top,
-      x2: medX + 8,
-      y2: SCATTER_H - SCATTER_PAD.bottom,
-    },
-    {
-      x1: SCATTER_PAD.left,
-      y1: medY - 8,
-      x2: SCATTER_W - SCATTER_PAD.right,
-      y2: medY + 8,
-    },
-  ];
-
-  const labels = layoutScatterLabels(
-    scatterInputs,
-    {
-      x1: SCATTER_PAD.left + 4,
-      y1: SCATTER_PAD.top + 4,
-      x2: SCATTER_W - SCATTER_PAD.right - 4,
-      y2: SCATTER_H - SCATTER_PAD.bottom - 24,
-    },
-    hardObstacles,
-    crosshairAvoid,
-  );
-  const labelById = new Map(labels.map((l) => [l.id, l]));
-
-  const inspected =
-    plotted.find((i) => i.model === (hoverModel ?? activeModel)) ?? plotted[0]!;
-  const hasLowErrorRing = plotted.some(
-    (i) => (i.failed ?? 0) > 0 && (i.errorRate ?? 0) < 1,
-  );
-  const hasHighError = plotted.some((i) => (i.errorRate ?? 0) >= 1);
-  const hasLowSample = plotted.some((i) => i.ratedCalls < minRateN);
+  const omittedFoot =
+    omitted.length > 0 ? (
+      <span>
+        {plural(omitted.length, "model")} omitted from map (unmeasured TTFT or
+        &lt; 5 timed calls: {omitted.map((m) => m.model).join(", ")}) — all{" "}
+        {fmtCount(items.length)} shown in the breakdown below.
+      </span>
+    ) : undefined;
 
   return (
     <Panel
@@ -494,7 +260,7 @@ function LatencyScatterPanel({
             calls.
           </li>
           <li>
-            <strong>Click any bubble</strong> to highlight and expand its full
+            <strong>Click any dot</strong> to highlight and expand its full
             call-level breakdown row below.
           </li>
         </ul>
@@ -504,189 +270,37 @@ function LatencyScatterPanel({
         dataset="provider_latency"
         subject="Responsiveness & throughput map"
       />
-      <div className="pm-scatter-wrap">
-        <div className="pm-top-bar">
-          <ScatterLegend
-            hasLowErrorRing={hasLowErrorRing}
-            hasHighError={hasHighError}
-            hasLowSample={hasLowSample}
-            minRateN={minRateN}
-          />
-          <div className="pm-readout" aria-live="polite">
-            <strong>{inspected.model}</strong> · {fmtCount(inspected.calls)}{" "}
-            calls · {fmtSeconds(inspected.ttftP50)} TTFT (
-            {fmtSeconds(inspected.ttftP95)} P95) ·{" "}
-            {Math.round(inspected.outputRate!)} tok/s ·{" "}
-            {fmtCount(inspected.failed ?? 0)} errors
-          </div>
-        </div>
-
-        <div className="pm-svg-frame">
-          <div className="models-scatter-head">
-            <span>
-              Active-filter models with measured TTFT &amp; ≥ 5 timed calls
-            </span>
-            <span>Top-right = fast start &amp; high throughput</span>
-          </div>
-          <svg
-            className="pm-scatter-svg"
-            viewBox={`0 0 ${SCATTER_W} ${SCATTER_H}`}
-            role="img"
-            aria-label="Provider responsiveness vs throughput quadrant map"
-          >
-            <rect
-              className="pm-quad-good"
-              x={medX}
-              y={SCATTER_PAD.top}
-              width={Math.max(0, SCATTER_W - SCATTER_PAD.right - medX)}
-              height={Math.max(0, medY - SCATTER_PAD.top)}
-            />
-            <rect
-              className="pm-quad-watch"
-              x={SCATTER_PAD.left}
-              y={medY}
-              width={Math.max(0, medX - SCATTER_PAD.left)}
-              height={Math.max(0, SCATTER_H - SCATTER_PAD.bottom - medY)}
-            />
-            <rect
-              x={SCATTER_PAD.left}
-              y={SCATTER_PAD.top}
-              width={plotW}
-              height={plotH}
-              fill="none"
-              stroke="var(--color-rule)"
-              strokeWidth={1}
-            />
-            <line
-              className="pm-crosshair"
-              x1={medX}
-              y1={SCATTER_PAD.top}
-              x2={medX}
-              y2={SCATTER_H - SCATTER_PAD.bottom}
-            />
-            <line
-              className="pm-crosshair"
-              x1={SCATTER_PAD.left}
-              y1={medY}
-              x2={SCATTER_W - SCATTER_PAD.right}
-              y2={medY}
-            />
-            <text
-              className="pm-quad-label pm-quad-label-good"
-              x={SCATTER_W - SCATTER_PAD.right}
-              y={SCATTER_PAD.top - 10}
-              textAnchor="end"
-            >
-              Fast &amp; responsive
-            </text>
-            <text
-              className="pm-quad-label pm-quad-label-watch"
-              x={SCATTER_PAD.left + 8}
-              y={SCATTER_H - SCATTER_PAD.bottom - 7}
-              textAnchor="start"
-            >
-              Slow start &amp; lower rate
-            </text>
-
-            <text
-              className="pm-axis-tick"
-              x={SCATTER_PAD.left - 8}
-              y={innerTop + 4}
-              textAnchor="end"
-            >
-              {Math.round(maxTps)}
-            </text>
-            <text
-              className="pm-axis-tick pm-axis-med"
-              x={SCATTER_PAD.left - 8}
-              y={medY + 4}
-              textAnchor="end"
-            >
-              {Math.round(medTps)}
-            </text>
-            <text
-              className="pm-axis-tick"
-              x={SCATTER_PAD.left - 8}
-              y={innerBottom + 4}
-              textAnchor="end"
-            >
-              0
-            </text>
-            <text
-              className="pm-axis-title"
-              x={16}
-              y={SCATTER_PAD.top + plotH / 2}
-              textAnchor="middle"
-              transform={`rotate(-90 16 ${SCATTER_PAD.top + plotH / 2})`}
-            >
-              Output tok/s (faster up ↑)
-            </text>
-
-            <text
-              className="pm-axis-tick"
-              x={SCATTER_PAD.left}
-              y={SCATTER_H - SCATTER_PAD.bottom + 16}
-              textAnchor="start"
-            >
-              {fmtSeconds(maxTtft)}
-            </text>
-            <text
-              className="pm-axis-tick pm-axis-med"
-              x={medX}
-              y={SCATTER_H - SCATTER_PAD.bottom + 16}
-              textAnchor="middle"
-            >
-              Med {fmtSeconds(medTtft)}
-            </text>
-            <text
-              className="pm-axis-tick"
-              x={SCATTER_W - SCATTER_PAD.right}
-              y={SCATTER_H - SCATTER_PAD.bottom + 16}
-              textAnchor="end"
-            >
-              0 s
-            </text>
-            <text
-              className="pm-axis-title"
-              x={SCATTER_PAD.left + plotW / 2}
-              y={SCATTER_H - 8}
-              textAnchor="middle"
-            >
-              Median time to first token — TTFT (faster right →)
-            </text>
-
-            {plotted.map((item) => (
-              <ScatterDotNode
-                key={item.key}
-                item={item}
-                cx={xOf(item.ttftP50!)}
-                cy={yOf(item.outputRate!)}
-                r={bubbleRadius(item.calls, maxCalls)}
-                isSelected={
-                  hoverModel === item.model || activeModel === item.model
-                }
-                minRateN={minRateN}
-                lbl={labelById.get(item.model)}
-                onHover={setHoverModel}
-                onToggle={() =>
-                  onSelectModel(activeModel === item.model ? null : item.model)
-                }
-              />
-            ))}
-          </svg>
-        </div>
-
-        {omitted.length > 0 && (
-          <div className="models-panel-foot">
-            <span>
-              {plural(omitted.length, "model")} omitted from map (unmeasured
-              TTFT or &lt; 5 timed calls:{" "}
-              {omitted.map((m) => m.model).join(", ")}) — all{" "}
-              {fmtCount(items.length)} shown in the breakdown below.
-            </span>
-          </div>
-        )}
-      </div>
+      <QuadrantScatter
+        points={points}
+        unitLabel="calls"
+        selectedId={activeModel}
+        onSelect={(model) =>
+          onSelectModel(activeModel === model ? null : model)
+        }
+        ariaLabel="Provider responsiveness vs throughput quadrant map"
+        subtitle="Active-filter models with measured TTFT & ≥ 5 timed calls"
+        xAxis={{
+          label: "Median time to first token — TTFT (faster right →)",
+          lowerRight: true,
+          min: 0,
+          format: (v) => fmtSeconds(v),
+          readoutFormat: (v) => `${fmtSeconds(v)} TTFT`,
+        }}
+        yAxis={{
+          label: "Output tok/s (faster up ↑)",
+          higherUp: true,
+          min: 0,
+          format: (v) => `${Math.round(v)}`,
+          readoutFormat: (v) => `${Math.round(v)} tok/s`,
+        }}
+        quadrants={{
+          topRight: "Fast & responsive",
+          topLeft: "Slow start, fast stream",
+          bottomRight: "Fast start, lower rate",
+          bottomLeft: "Slow start & lower rate",
+        }}
+        footer={omittedFoot}
+      />
     </Panel>
   );
 }

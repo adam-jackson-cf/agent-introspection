@@ -44,10 +44,11 @@ const SAFETY_MAP_GUIDE = (
       tasks).
     </li>
     <li>
-      <strong>Extreme outliers &amp; zoom:</strong> when one repo skews the
-      axes, the chart auto-focuses the main cluster and pins extreme outliers to
-      the edge — use <strong>Show all</strong> or <strong>+/−</strong> (or drag
-      across the plot) to zoom.
+      <strong>Scale, labels &amp; zoom:</strong> <strong>Spread</strong>{" "}
+      (default) uses a non-linear axis scale so dense clusters stay readable
+      alongside extreme outliers; switch to <strong>Linear</strong> for raw
+      spacing, toggle <strong>Key / All</strong> labels, or use{" "}
+      <strong>+/−</strong> (or drag across the plot) to zoom.
     </li>
     <li>
       <strong>Click any dot</strong> to inspect its 5-pillar safety profile

@@ -3,10 +3,15 @@ import { HoverTip } from "../components";
 import {
   buildRadarGeometry,
   clampScore,
+  radarScoreRadius,
+  radarTickPoint,
   type RadarSpoke,
-  type RadarVertex,
 } from "./radar-math";
-import { deltaSummary, RadarVertexTooltip } from "./radar-tooltip";
+import {
+  deltaSummary,
+  RadarVertexNode,
+  RadarVertexTooltip,
+} from "./radar-tooltip";
 
 export type { RadarSpoke };
 
@@ -14,23 +19,26 @@ const RADAR_W = 420;
 const RADAR_H = 308;
 const CX = 210;
 const CY = 154;
-const MAX_R = 96;
-const RINGS = [100, 75, 50, 25];
+const MAX_R = 108;
+const INNER_R = 14;
+const RING_BANDS = [100, 75, 50, 25, 0] as const;
+const RING_TICKS = [100, 75, 50, 25] as const;
+
+const RING_CLASS: Record<number, string> = {
+  100: "pm-radar-ring pm-radar-ring-outer",
+  75: "pm-radar-ring pm-radar-ring-alt",
+  50: "pm-radar-ring pm-radar-ring-even",
+  25: "pm-radar-ring pm-radar-ring-alt",
+  0: "pm-radar-ring pm-radar-ring-zero",
+};
 
 function ringPolygon(n: number, pct: number): string {
-  const r = (pct / 100) * MAX_R;
+  const r = radarScoreRadius(pct, MAX_R, INNER_R);
   return Array.from({ length: n }, (_, i) => {
     const a = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(1, n);
     return `${(CX + r * Math.cos(a)).toFixed(1)},${(CY + r * Math.sin(a)).toFixed(1)}`;
   }).join(" ");
 }
-
-const VERTEX_COLOR: Record<RadarVertex["tone"], string> = {
-  good: "var(--color-ok)",
-  flat: "var(--color-text-2)",
-  bad: "var(--color-err)",
-  missing: "var(--color-rule-strong)",
-};
 
 function RadarSvg({
   spokes,
@@ -51,11 +59,12 @@ function RadarSvg({
   onHover: (id: string | null) => void;
   onTogglePin: (id: string | null) => void;
 }) {
-  const geom = buildRadarGeometry(spokes, CX, CY, MAX_R);
+  const geom = buildRadarGeometry(spokes, CX, CY, MAX_R, INNER_R);
   const activeVertex =
     hotId !== null
       ? (geom.vertices.find((v) => v.spoke.id === hotId) ?? null)
       : null;
+
   return (
     <div className="pm-radar-stage">
       <div className="pm-radar-stage-head">
@@ -79,32 +88,18 @@ function RadarSvg({
           aria-label={`${subjectLabel} vs ${baselineLabel} radar across ${spokes.length} pillars`}
           onClick={() => onTogglePin(null)}
         >
-          {RINGS.map((pct) => (
+          {RING_BANDS.map((pct) => (
             <polygon
               key={pct}
               points={ringPolygon(spokes.length, pct)}
-              className={
-                pct === 100
-                  ? "pm-radar-ring pm-radar-ring-outer"
-                  : "pm-radar-ring"
-              }
+              className={RING_CLASS[pct]}
             />
-          ))}
-          {RINGS.map((pct) => (
-            <text
-              key={`t-${pct}`}
-              x={CX + 4}
-              y={CY - (pct / 100) * MAX_R + 12}
-              className="pm-radar-ring-tick"
-            >
-              {pct}
-            </text>
           ))}
           {geom.vertices.map((v) => (
             <line
               key={`s-${v.spoke.id}`}
-              x1={CX}
-              y1={CY}
+              x1={v.innerX}
+              y1={v.innerY}
               x2={v.axisX}
               y2={v.axisY}
               className={
@@ -129,56 +124,37 @@ function RadarSvg({
           {geom.openSegments.map((d) => (
             <path key={`ms-${d}`} d={d} className="pm-poly-segment" />
           ))}
-          {geom.vertices.map((v) => {
-            const hot = hotId === v.spoke.id;
-            const vx = v.pointX ?? v.missingX;
-            const vy = v.pointY ?? v.missingY;
+          {RING_TICKS.map((pct) => {
+            const tp = radarTickPoint({
+              spokesCount: spokes.length,
+              pct,
+              cx: CX,
+              cy: CY,
+              maxRadius: MAX_R,
+              innerRadius: INNER_R,
+            });
             return (
-              <g
-                key={`v-${v.spoke.id}`}
-                className="cr-vertex-group"
-                onMouseEnter={() => onHover(v.spoke.id)}
-                onMouseLeave={() => onHover(null)}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onTogglePin(v.spoke.id);
-                }}
+              <text
+                key={`t-${pct}`}
+                x={tp.x}
+                y={tp.y + 3}
+                textAnchor="middle"
+                className="pm-radar-ring-tick cr-ring-tick-halo"
+                pointerEvents="none"
               >
-                <circle
-                  cx={vx}
-                  cy={vy}
-                  r={15}
-                  fill="transparent"
-                  className="hit"
-                />
-                {v.pointX !== null && v.pointY !== null ? (
-                  <circle
-                    cx={v.pointX}
-                    cy={v.pointY}
-                    r={hot ? 6.5 : 4.8}
-                    fill={VERTEX_COLOR[v.tone]}
-                    stroke="var(--color-surface)"
-                    strokeWidth={1.6}
-                  />
-                ) : (
-                  <circle
-                    cx={v.missingX}
-                    cy={v.missingY}
-                    r={hot ? 6 : 4.5}
-                    className="pm-radar-dot-missing"
-                  />
-                )}
-                <text
-                  x={v.labelX}
-                  y={v.labelY + 4}
-                  textAnchor={v.anchor}
-                  className={hot ? "pm-radar-axis is-hot" : "pm-radar-axis"}
-                >
-                  {v.spoke.shortLabel ?? v.spoke.label}
-                </text>
-              </g>
+                {pct}
+              </text>
             );
           })}
+          {geom.vertices.map((v) => (
+            <RadarVertexNode
+              key={`v-${v.spoke.id}`}
+              v={v}
+              hot={hotId === v.spoke.id}
+              onHover={onHover}
+              onTogglePin={onTogglePin}
+            />
+          ))}
         </svg>
         {activeVertex && (
           <RadarVertexTooltip

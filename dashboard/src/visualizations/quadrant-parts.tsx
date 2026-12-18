@@ -1,8 +1,10 @@
 import { fmtCount } from "../format";
 import {
   EVIDENCE_RAMP_COLORS,
+  type LabelMode,
   type PlacedQuadrantPoint,
   type QuadrantAxisSpec,
+  type ScaleMode,
 } from "./quadrant-math";
 
 export const fmtUnit = (n: number, unit: string) =>
@@ -48,12 +50,14 @@ export function EvidenceLegend({ unitLabel }: { unitLabel: string }) {
 
 export function QuadrantReadout({
   point,
+  neighbors,
   xSpec,
   ySpec,
   unitLabel,
   emptyHint,
 }: {
   point: PlacedQuadrantPoint | null;
+  neighbors?: PlacedQuadrantPoint[] | undefined;
   xSpec: QuadrantAxisSpec;
   ySpec: QuadrantAxisSpec;
   unitLabel: string;
@@ -62,6 +66,14 @@ export function QuadrantReadout({
   if (!point) return <span className="pm-readout-hint">{emptyHint}</span>;
   const xText = (xSpec.readoutFormat ?? xSpec.format)(point.x);
   const yText = (ySpec.readoutFormat ?? ySpec.format)(point.y);
+  const near = neighbors ?? [];
+  const nearSummary =
+    near.length > 0
+      ? `+${near.length} nearby (${near
+          .slice(0, 2)
+          .map((n) => n.label)
+          .join(", ")}${near.length > 2 ? ", …" : ""})`
+      : null;
   return (
     <span className="pm-readout-live">
       <strong>{point.label}</strong>
@@ -77,55 +89,91 @@ export function QuadrantReadout({
           <span>{point.detail}</span>
         </>
       )}
+      {nearSummary && (
+        <>
+          <span className="pm-sep">·</span>
+          <span className="qs-near-hint">{nearSummary}</span>
+        </>
+      )}
     </span>
   );
 }
 
-export function QuadrantZoomControls({
-  hasOutliers,
-  outlierCount,
-  showingAll,
+export function QuadrantToolbarControls({
+  scaleMode,
+  labelMode,
   zoomLabel,
   canZoomIn,
   canZoomOut,
-  isModified,
-  onToggleOutliers,
+  isManualZoom,
+  onScaleMode,
+  onLabelMode,
   onZoomIn,
   onZoomOut,
   onReset,
 }: {
-  hasOutliers: boolean;
-  outlierCount: number;
-  showingAll: boolean;
+  scaleMode: ScaleMode;
+  labelMode: LabelMode;
   zoomLabel: string | null;
   canZoomIn: boolean;
   canZoomOut: boolean;
-  isModified: boolean;
-  onToggleOutliers: () => void;
+  isManualZoom: boolean;
+  onScaleMode: (next: ScaleMode) => void;
+  onLabelMode: (next: LabelMode) => void;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onReset: () => void;
 }) {
   return (
-    <div className="qs-controls" role="group" aria-label="Chart zoom controls">
-      {hasOutliers && (
+    <div className="qs-controls" role="group" aria-label="Chart controls">
+      <div className="qs-seg" role="group" aria-label="Axis scale">
         <button
           type="button"
           className={
-            showingAll ? "qs-pill-btn" : "qs-pill-btn qs-pill-btn-active"
+            scaleMode === "spread" ? "qs-seg-btn is-active" : "qs-seg-btn"
           }
-          onClick={onToggleOutliers}
-          title={
-            showingAll
-              ? "Zoom to main cluster and pin extreme outliers to the edge"
-              : "Expand axes to include extreme outliers at full linear scale"
-          }
+          aria-pressed={scaleMode === "spread"}
+          title="Non-linear spread scale expands dense clusters while keeping outliers in view"
+          onClick={() => onScaleMode("spread")}
         >
-          {showingAll
-            ? "Focus cluster"
-            : `Show all (${outlierCount} outlier${outlierCount === 1 ? "" : "s"})`}
+          Spread
         </button>
-      )}
+        <button
+          type="button"
+          className={
+            scaleMode === "linear" ? "qs-seg-btn is-active" : "qs-seg-btn"
+          }
+          aria-pressed={scaleMode === "linear"}
+          title="Strict linear axis scale"
+          onClick={() => onScaleMode("linear")}
+        >
+          Linear
+        </button>
+      </div>
+      <div className="qs-seg" role="group" aria-label="Label density">
+        <button
+          type="button"
+          className={
+            labelMode === "key" ? "qs-seg-btn is-active" : "qs-seg-btn"
+          }
+          aria-pressed={labelMode === "key"}
+          title="Label key standouts and selected point; hover any dot to reveal its label"
+          onClick={() => onLabelMode("key")}
+        >
+          Key
+        </button>
+        <button
+          type="button"
+          className={
+            labelMode === "all" ? "qs-seg-btn is-active" : "qs-seg-btn"
+          }
+          aria-pressed={labelMode === "all"}
+          title="Place non-overlapping labels for as many points as fit"
+          onClick={() => onLabelMode("all")}
+        >
+          All
+        </button>
+      </div>
       {zoomLabel && <span className="qs-zoom-badge">{zoomLabel}</span>}
       <button
         type="button"
@@ -147,7 +195,7 @@ export function QuadrantZoomControls({
       >
         +
       </button>
-      {isModified && (
+      {isManualZoom && (
         <button
           type="button"
           className="qs-pill-btn"
@@ -161,4 +209,8 @@ export function QuadrantZoomControls({
   );
 }
 
-export { QuadrantDot } from "./quadrant-dot";
+export {
+  QuadrantActiveLayer,
+  QuadrantDotLabel,
+  QuadrantDotMarker,
+} from "./quadrant-dot";

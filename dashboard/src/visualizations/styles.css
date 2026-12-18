@@ -27,8 +27,47 @@
 .qs-controls {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   flex-shrink: 0;
+}
+
+.qs-seg {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 1px;
+  border: 1px solid var(--color-rule-strong);
+  border-radius: var(--rounded-sm);
+  background: var(--color-raised);
+  gap: 1px;
+}
+
+.qs-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: calc(var(--rounded-sm) - 1px);
+  background: transparent;
+  color: var(--color-muted);
+  font-family: var(--type-mono-family);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.qs-seg-btn:hover {
+  color: var(--color-text);
+}
+
+.qs-seg-btn.is-active {
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-weight: 600;
+  box-shadow: 0 1px 2px var(--color-shadow);
 }
 
 .qs-zoom-btn,
@@ -67,12 +106,6 @@
   cursor: default;
 }
 
-.qs-pill-btn-active {
-  background: var(--color-selection);
-  color: var(--color-primary);
-  border-color: var(--color-primary);
-}
-
 .qs-zoom-badge {
   padding: 0 4px;
   font-size: 11px;
@@ -89,19 +122,46 @@
   stroke-dasharray: 4 2;
 }
 
+.qs-guide-line {
+  stroke: var(--color-rule);
+  stroke-width: 0.75;
+  stroke-dasharray: 2 4;
+  opacity: 0.75;
+}
+
+.qs-guide-tick {
+  fill: var(--color-muted);
+  opacity: 0.72;
+  font-size: 10.5px;
+}
+
 .qs-leader {
   stroke: var(--color-rule-strong);
   stroke-width: 0.9;
   stroke-dasharray: 2 2;
 }
 
-.qs-offscale-marker {
-  cursor: pointer;
+.qs-leader.is-active {
+  stroke: var(--color-text-2);
+  stroke-width: 1.1;
+  stroke-dasharray: none;
 }
 
-.qs-offscale-label {
-  fill: var(--color-warn, #b45309);
-  font-weight: 500;
+.qs-dot-group {
+  transition: opacity 110ms ease;
+}
+
+.qs-dot-group.is-dim {
+  opacity: 0.2;
+}
+
+.qs-near-hint {
+  color: var(--color-muted);
+  font-weight: 400;
+}
+
+.qs-offscale-marker {
+  cursor: pointer;
 }
 
 .qs-clipped-note {
@@ -123,10 +183,33 @@
   font-size: 12px;
 }
 
+.pm-radar-ring-alt {
+  fill: var(--color-paper);
+  fill-opacity: 0.65;
+}
+
+.pm-radar-ring-even {
+  fill: var(--color-surface);
+}
+
+.pm-radar-ring-zero {
+  fill: var(--color-paper);
+  stroke: var(--color-rule);
+}
+
+.cr-ring-tick-halo {
+  paint-order: stroke;
+  stroke: var(--color-surface);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
 .pm-radar-wrap.pm-radar-split {
   display: grid;
-  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: minmax(290px, 372px) minmax(0, 1fr);
+  gap: 18px;
   align-items: start;
 }
 
@@ -143,7 +226,7 @@
 }
 
 .pm-radar-split .pm-radar-svg {
-  max-width: 360px;
+  max-width: 368px;
 }
 
 .cr-poly-subject {
@@ -157,8 +240,8 @@
 .cr-pillar-row {
   display: grid;
   grid-template-columns:
-    minmax(124px, 1.1fr) minmax(112px, 0.85fr) minmax(90px, 1.35fr)
-    34px 48px;
+    minmax(148px, 1.3fr) minmax(88px, 0.72fr) minmax(84px, 1.15fr)
+    32px 46px;
   gap: 10px;
   align-items: center;
   padding: 8px 6px;

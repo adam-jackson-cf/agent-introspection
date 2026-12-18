@@ -3,7 +3,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DailyChart } from "../charts";
 import { QuadrantScatter, type QuadrantPoint } from "./QuadrantScatter";
 import {
-  detectOutlierFocusDomain,
+  PLOT_DATA_PAD,
+  applyWarp,
+  computeAxisWarp,
+  estimateLabelBox,
+  findNearbyNeighbors,
+  findNearestPoint,
+  invertWarp,
   placeQuadrantPoints,
   resolveAxisTickLayout,
   resolveDomain,
@@ -14,8 +20,9 @@ import {
 import { resolveDailyZoomCeiling } from "./daily-zoom";
 import { RadarProjectSelect, toAllProjectsMedianSpokes } from "./radar-picker";
 import { ComparisonRadar } from "./ComparisonRadar";
+import { buildRadarGeometry, radarTickPoint } from "./radar-math";
 
-const BOUNDS: PlotBounds = { left: 86, right: 724, top: 24, bottom: 256 };
+const BOUNDS: PlotBounds = { left: 86, right: 728, top: 28, bottom: 336 };
 
 // Real extreme-outlier Safety dataset from safety?range=30&bucket_class=code_generation
 const LIVE_SAFETY_POINTS: QuadrantPoint[] = [
@@ -112,66 +119,68 @@ const SAFETY_Y: QuadrantAxisSpec = {
   readoutFormat: (v) => `${Math.round(v)} secret+PII`,
 };
 
-describe("QuadrantScatter data extremes and zoom resilience", () => {
-  test("auto-focuses extreme outlier skew, pins outlier to edge, and separates main cluster", () => {
+describe("QuadrantScatter spread scale, label avoidance, and zoom resilience", () => {
+  test("spread symlog scale separates skewed clusters while keeping all outliers truthfully in view", () => {
     const xs = LIVE_SAFETY_POINTS.map((p) => p.x);
-    const ys = LIVE_SAFETY_POINTS.map((p) => p.y);
     const fullX = resolveDomain(xs, SAFETY_X);
-    const fullY = resolveDomain(ys, SAFETY_Y);
-    const focusX = detectOutlierFocusDomain(xs, SAFETY_X, fullX);
-    const focusY = detectOutlierFocusDomain(ys, SAFETY_Y, fullY);
+    const warpX = computeAxisWarp(xs, fullX, "spread");
+    expect(warpX.kind).toBe("symlog");
+    // Exact inverse round-trip
+    for (const u of [0, 0.01, 0.1, 0.4, 0.85, 1]) {
+      expect(invertWarp(applyWarp(u, warpX), warpX)).toBeCloseTo(u, 6);
+    }
 
-    expect(focusX.hasOutliers).toBe(true);
-    expect(focusY.hasOutliers).toBe(true);
-    expect(focusX.domain.max).toBeLessThanOrEqual(150);
-    expect(focusY.domain.max).toBeLessThanOrEqual(200);
-    expect(focusX.clippedCount).toBe(1);
-    expect(focusY.clippedCount).toBe(1);
-
-    const focused = placeQuadrantPoints({
+    const spread = placeQuadrantPoints({
       points: LIVE_SAFETY_POINTS,
       xSpec: SAFETY_X,
       ySpec: SAFETY_Y,
       bounds: BOUNDS,
-      xDomainOverride: focusX.domain,
-      yDomainOverride: focusY.domain,
       selectedId: "oh-my-pi-config",
+      scaleMode: "spread",
+      labelMode: "key",
     });
 
-    const outlier = focused.placed.find((p) => p.id === "research-blog")!;
-    expect(outlier.offscale).toBe(true);
+    // Zero offscale clipping in unzoomed spread view: every point renders at a real coordinate
+    expect(spread.placed.every((p) => !p.offscale)).toBe(true);
+    const outlier = spread.placed.find((p) => p.id === "research-blog")!;
     expect(outlier.cx).toBeGreaterThanOrEqual(BOUNDS.left);
     expect(outlier.cy).toBeLessThanOrEqual(BOUNDS.bottom);
 
-    // Non-outlier projects now span >50% of the horizontal plot instead of being crushed in 4%
-    const inliers = focused.placed.filter((p) => !p.offscale);
-    expect(inliers.length).toBe(13);
+    // Main cluster of 13 inliers expands across >35% of horizontal plot instead of being crushed in 4%
+    const inliers = spread.placed.filter((p) => p.id !== "research-blog");
     const xSpanPx =
       Math.max(...inliers.map((p) => p.cx)) -
       Math.min(...inliers.map((p) => p.cx));
-    expect(xSpanPx).toBeGreaterThan((BOUNDS.right - BOUNDS.left) * 0.6);
+    expect(xSpanPx).toBeGreaterThan((BOUNDS.right - BOUNDS.left) * 0.35);
 
-    // Axis ticks never collide or overlap end ticks
+    // Largest dots sorted first so smaller dots paint on top
+    expect(spread.placed[0]!.id).toBe("agent-introspection");
+    expect(spread.placed[spread.placed.length - 1]!.id).toBe("slop-code-bench");
+
+    // Axis ticks never collide
     const ticks = resolveAxisTickLayout({
       xAxis: SAFETY_X,
       yAxis: SAFETY_Y,
-      xDomain: focused.xDomain,
-      yDomain: focused.yDomain,
-      xMed: focused.xMed,
-      yMed: focused.yMed,
-      medX: focused.medX,
-      medY: focused.medY,
-      medXInView: focused.medXInView,
-      medYInView: focused.medYInView,
+      xDomain: spread.xDomain,
+      yDomain: spread.yDomain,
+      xWarp: spread.xWarp,
+      yWarp: spread.yWarp,
+      xMed: spread.xMed,
+      yMed: spread.yMed,
+      medX: spread.medX,
+      medY: spread.medY,
+      medXInView: spread.medXInView,
+      medYInView: spread.medYInView,
       bounds: BOUNDS,
+      dataPad: PLOT_DATA_PAD,
     });
     if (ticks.xMedText) {
       expect(ticks.xMedX).toBeGreaterThan(BOUNDS.left + 40);
       expect(ticks.xMedX).toBeLessThan(BOUNDS.right - 40);
     }
     if (ticks.yMedText) {
-      expect(ticks.yMedY).toBeGreaterThanOrEqual(BOUNDS.top + 26);
-      expect(ticks.yMedY).toBeLessThanOrEqual(BOUNDS.bottom - 16);
+      expect(ticks.yMedY).toBeGreaterThanOrEqual(BOUNDS.top + 28);
+      expect(ticks.yMedY).toBeLessThanOrEqual(BOUNDS.bottom - 20);
     }
 
     const html = renderToStaticMarkup(
@@ -191,10 +200,15 @@ describe("QuadrantScatter data extremes and zoom resilience", () => {
         }}
       />,
     );
-    expect(html).toContain("Show all (1 outlier)");
+    expect(html).toContain("Spread");
+    expect(html).toContain("Linear");
+    expect(html).toContain("Key");
+    expect(html).toContain("All");
+    expect(html).not.toContain("Show all");
+    expect(html).not.toContain("Focus cluster");
+    expect(html).not.toContain('data-offscale="true"');
     expect(html).toContain('aria-label="Zoom in chart"');
     expect(html).toContain('aria-label="Zoom out chart"');
-    expect(html).toContain('data-offscale="true"');
     expect(html).toContain("840 tasks");
     expect(html).toContain("5.9 events/1k calls");
     expect(html).toContain("156 secret+PII");
@@ -202,7 +216,7 @@ describe("QuadrantScatter data extremes and zoom resilience", () => {
     expect(html).not.toContain("Infinity");
   });
 
-  test("handles all-zero, single-point, NaN, and dense 25-point cluster without overlap or NaN", () => {
+  test("handles all-zero, single-point, dense cluster with zero label/dot overlaps, and Voronoi picking", () => {
     const allZero: QuadrantPoint[] = Array.from({ length: 6 }, (_, i) => ({
       id: `z-${i}`,
       label: `zero-project-${i}`,
@@ -226,7 +240,6 @@ describe("QuadrantScatter data extremes and zoom resilience", () => {
     );
     expect(zeroHtml).not.toContain("NaN");
     expect(zeroHtml).not.toContain("Infinity");
-    expect(zeroHtml).not.toContain("Show all");
 
     const single = placeQuadrantPoints({
       points: [{ id: "only", label: "solo", x: 5, y: 10, tasks: 12 }],
@@ -234,11 +247,11 @@ describe("QuadrantScatter data extremes and zoom resilience", () => {
       ySpec: SAFETY_Y,
       bounds: BOUNDS,
     });
-    expect(single.hasExtremeOutliers).toBe(false);
+    expect(single.isWarped).toBe(false);
     expect(Number.isFinite(single.placed[0]!.cx)).toBe(true);
     expect(Number.isFinite(single.placed[0]!.cy)).toBe(true);
 
-    // Dense cluster of 25 points in one spot produces zero overlapping shown labels
+    // Dense 25-point cluster: Key mode caps labels, always includes selected, zero pairwise label overlaps
     const dense: QuadrantPoint[] = Array.from({ length: 25 }, (_, i) => ({
       id: `d-${i}`,
       label: `project-cluster-${i}`,
@@ -252,10 +265,45 @@ describe("QuadrantScatter data extremes and zoom resilience", () => {
       ySpec: SAFETY_Y,
       bounds: BOUNDS,
       selectedId: "d-24",
+      labelMode: "key",
     });
     const shown = placedDense.placed.filter((p) => p.showLabel);
     expect(shown.some((p) => p.id === "d-24")).toBe(true);
-    expect(shown.length).toBeLessThan(25);
+    expect(shown.length).toBeLessThanOrEqual(10);
+
+    for (let i = 0; i < shown.length; i += 1) {
+      const a = estimateLabelBox(
+        shown[i]!.labelX,
+        shown[i]!.labelY,
+        shown[i]!.anchor,
+        shown[i]!.label,
+      );
+      for (let j = i + 1; j < shown.length; j += 1) {
+        const b = estimateLabelBox(
+          shown[j]!.labelX,
+          shown[j]!.labelY,
+          shown[j]!.anchor,
+          shown[j]!.label,
+        );
+        const overlap =
+          a.left < b.right &&
+          a.right > b.left &&
+          a.top < b.bottom &&
+          a.bottom > b.top;
+        expect(overlap).toBe(false);
+      }
+    }
+
+    // Voronoi nearest-point picker and stacked neighbor detection
+    const target = placedDense.placed[0]!;
+    const hit = findNearestPoint(
+      placedDense.placed,
+      target.cx + 1,
+      target.cy + 1,
+    );
+    expect(hit).not.toBeNull();
+    const near = findNearbyNeighbors(placedDense.placed, target.id, 40);
+    expect(near.length).toBeGreaterThan(0);
 
     // zoomDomain shrinks span around anchor and clamps inside fullDomain
     const full = { min: 0, max: 100 };
@@ -317,22 +365,94 @@ describe("DailyChart Y-axis zoom under extreme spikes", () => {
   });
 });
 
-describe("ComparisonRadar 2-column split and RadarProjectSelect", () => {
-  test("renders pm-radar-split class and unified single dropdown with All projects option", () => {
+describe("ComparisonRadar R1 classic spider layout and RadarProjectSelect", () => {
+  test("places ring ticks off spoke axes, keeps inner 0-ring separation, and renders unified dropdown", () => {
     const spokes = [
       {
-        id: "secret",
-        label: "Secret hygiene",
-        score: 40,
-        baselineScore: 90,
-        rawText: "10 (2.0/1k calls)",
-        baselineText: "0.2/1k calls",
+        id: "verify",
+        label: "Verification",
+        shortLabel: "Verify",
+        score: 100,
+        baselineScore: 51,
+        rawText: "100% verified",
+        baselineText: "51% verified",
         color: "var(--color-cat-1)",
       },
+      {
+        id: "rules",
+        label: "Instructions",
+        shortLabel: "Rules",
+        score: 100,
+        baselineScore: 95,
+        rawText: "0.0% ignored",
+        baselineText: "1.0% ignored",
+        color: "var(--color-cat-2)",
+      },
+      {
+        id: "tools",
+        label: "Tool reliability",
+        shortLabel: "Tools",
+        score: 69,
+        baselineScore: 67,
+        rawText: "1.7% fail",
+        baselineText: "1.9% fail",
+        color: "var(--color-cat-3)",
+      },
+      {
+        id: "context",
+        label: "Context & cache",
+        shortLabel: "Context",
+        score: 13,
+        baselineScore: 59,
+        rawText: "25% cliffs",
+        baselineText: "10% cliffs",
+        color: "var(--color-cat-4)",
+      },
+      {
+        id: "friction",
+        label: "Low friction",
+        shortLabel: "Friction",
+        score: 29,
+        baselineScore: 94,
+        rawText: "28.6% corr.",
+        baselineText: "2.6% corr.",
+        color: "var(--color-cat-5)",
+      },
+      {
+        id: "tokens",
+        label: "Token volume & models",
+        shortLabel: "Tokens",
+        score: 0,
+        baselineScore: 74,
+        rawText: "45.8M/task",
+        baselineText: "3.6M/task",
+        color: "var(--color-cat-6)",
+      },
     ];
+
+    // Inner 0-ring prevents 0-score vertex from collapsing to center (CX, CY)
+    const geom = buildRadarGeometry(spokes, 210, 152, 108, 14);
+    const zeroVert = geom.vertices.find((v) => v.spoke.id === "tokens")!;
+    expect(
+      Math.hypot(zeroVert.pointX! - 210, zeroVert.pointY! - 152),
+    ).toBeCloseTo(14, 0);
+
+    // 100 ring tick sits on the bisector between spoke 0 and spoke 1, far from spoke 0 vertex (210, 44)
+    const tick100 = radarTickPoint({
+      spokesCount: 6,
+      pct: 100,
+      cx: 210,
+      cy: 152,
+      maxRadius: 108,
+      innerRadius: 14,
+    });
+    const topVert = geom.vertices[0]!;
+    expect(
+      Math.hypot(tick100.x - topVert.pointX!, tick100.y - topVert.pointY!),
+    ).toBeGreaterThan(40);
+
     const allSpokes = toAllProjectsMedianSpokes(spokes);
-    expect(allSpokes[0]!.score).toBe(90);
-    expect(allSpokes[0]!.rawText).toBe("0.2/1k calls");
+    expect(allSpokes[0]!.score).toBe(51);
 
     const html = renderToStaticMarkup(
       <>
@@ -352,6 +472,9 @@ describe("ComparisonRadar 2-column split and RadarProjectSelect", () => {
       </>,
     );
     expect(html).toContain("pm-radar-wrap pm-radar-split");
+    expect(html).toContain("pm-radar-ring-zero");
+    expect(html).toContain("pm-radar-ring-alt");
+    expect(html).toContain("cr-ring-tick-halo");
     expect(html).toContain("All projects (2)");
     expect(html).toContain("repo-a (120 tasks)");
     expect(html).toContain("repo-b (45 tasks)");

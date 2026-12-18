@@ -55,6 +55,30 @@ export function QuadrantAxesLayer({
         className="pm-quad-watch"
         pointerEvents="none"
       />
+
+      {ticks.xGuides.map((g) => (
+        <line
+          key={`xg-${g.label}`}
+          x1={g.pos}
+          x2={g.pos}
+          y1={bounds.top}
+          y2={bounds.bottom}
+          className="qs-guide-line"
+          pointerEvents="none"
+        />
+      ))}
+      {ticks.yGuides.map((g) => (
+        <line
+          key={`yg-${g.label}`}
+          x1={bounds.left}
+          x2={bounds.right}
+          y1={g.pos}
+          y2={g.pos}
+          className="qs-guide-line"
+          pointerEvents="none"
+        />
+      ))}
+
       {medXInView && (
         <line
           x1={medX}
@@ -75,55 +99,51 @@ export function QuadrantAxesLayer({
           pointerEvents="none"
         />
       )}
+
+      {/* Quadrant labels outside plot border so dots and medians never strike through them */}
       <text
-        x={bounds.right - 8}
-        y={bounds.top + 16}
+        x={bounds.left}
+        y={bounds.top - 9}
+        textAnchor="start"
+        className="pm-quad-label"
+        pointerEvents="none"
+      >
+        ↖ {quadrants.topLeft}
+      </text>
+      <text
+        x={bounds.right}
+        y={bounds.top - 9}
         textAnchor="end"
         className="pm-quad-label pm-quad-label-good"
         pointerEvents="none"
       >
-        {quadrants.topRight}
-      </text>
-      <text
-        x={bounds.left + 8}
-        y={bounds.top + 16}
-        textAnchor="start"
-        className="pm-quad-label"
-        pointerEvents="none"
-      >
-        {quadrants.topLeft}
-      </text>
-      <text
-        x={bounds.right - 8}
-        y={bounds.bottom - 8}
-        textAnchor="end"
-        className="pm-quad-label"
-        pointerEvents="none"
-      >
-        {quadrants.bottomRight}
-      </text>
-      <text
-        x={bounds.left + 8}
-        y={bounds.bottom - 8}
-        textAnchor="start"
-        className="pm-quad-label pm-quad-label-watch"
-        pointerEvents="none"
-      >
-        {quadrants.bottomLeft}
+        {quadrants.topRight} ↗
       </text>
 
+      {/* X-axis ticks & interior guides */}
       <text
         x={bounds.left}
-        y={bounds.bottom + 18}
+        y={bounds.bottom + 17}
         textAnchor="start"
         className="pm-axis-tick"
       >
         {ticks.xLeft}
       </text>
+      {ticks.xGuides.map((g) => (
+        <text
+          key={`xt-${g.label}`}
+          x={g.pos}
+          y={bounds.bottom + 17}
+          textAnchor="middle"
+          className="pm-axis-tick qs-guide-tick"
+        >
+          {g.label}
+        </text>
+      ))}
       {ticks.xMedText && (
         <text
           x={ticks.xMedX}
-          y={bounds.bottom + 18}
+          y={bounds.bottom + 17}
           textAnchor="middle"
           className="pm-axis-tick pm-axis-med"
         >
@@ -132,15 +152,16 @@ export function QuadrantAxesLayer({
       )}
       <text
         x={bounds.right}
-        y={bounds.bottom + 18}
+        y={bounds.bottom + 17}
         textAnchor="end"
         className="pm-axis-tick"
       >
         {ticks.xRight}
       </text>
+
       <text
         x={(bounds.left + bounds.right) / 2}
-        y={bounds.bottom + 40}
+        y={bounds.bottom + 36}
         textAnchor="middle"
         className="pm-axis-title"
       >
@@ -148,13 +169,44 @@ export function QuadrantAxesLayer({
       </text>
 
       <text
+        x={bounds.left}
+        y={bounds.bottom + 54}
+        textAnchor="start"
+        className="pm-quad-label pm-quad-label-watch"
+        pointerEvents="none"
+      >
+        ↙ {quadrants.bottomLeft}
+      </text>
+      <text
+        x={bounds.right}
+        y={bounds.bottom + 54}
+        textAnchor="end"
+        className="pm-quad-label"
+        pointerEvents="none"
+      >
+        {quadrants.bottomRight} ↘
+      </text>
+
+      {/* Y-axis ticks & interior guides */}
+      <text
         x={bounds.left - 8}
-        y={bounds.top + 10}
+        y={bounds.top + 11}
         textAnchor="end"
         className="pm-axis-tick"
       >
         {ticks.yTop}
       </text>
+      {ticks.yGuides.map((g) => (
+        <text
+          key={`yt-${g.label}`}
+          x={bounds.left - 8}
+          y={g.pos + 4}
+          textAnchor="end"
+          className="pm-axis-tick qs-guide-tick"
+        >
+          {g.label}
+        </text>
+      ))}
       {ticks.yMedText && (
         <text
           x={bounds.left - 8}

@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
 import {
+  PLOT_DATA_PAD,
+  findNearbyNeighbors,
   placeQuadrantPoints,
   resolveAxisTickLayout,
   type PlotBounds,
@@ -9,9 +11,11 @@ import {
 import { QuadrantAxesLayer, type QuadrantLabels } from "./quadrant-axes";
 import {
   EvidenceLegend,
-  QuadrantDot,
+  QuadrantActiveLayer,
+  QuadrantDotLabel,
+  QuadrantDotMarker,
   QuadrantReadout,
-  QuadrantZoomControls,
+  QuadrantToolbarControls,
 } from "./quadrant-parts";
 import {
   resolveActiveQuadrantDomains,
@@ -21,7 +25,7 @@ import {
 export type { QuadrantAxisSpec, QuadrantLabels, QuadrantPoint };
 
 const SVG_W = 760;
-const BOUNDS: PlotBounds = { left: 86, right: 724, top: 24, bottom: 256 };
+const BOUNDS: PlotBounds = { left: 86, right: 728, top: 28, bottom: 336 };
 
 function defaultEmptyHint(
   count: number,
@@ -31,16 +35,16 @@ function defaultEmptyHint(
   if (custom) return custom;
   if (count === 0) return "No items with enough sample to plot in this view.";
   return interactive
-    ? "Hover or click any dot to inspect"
-    : "Hover any dot to inspect";
+    ? "Hover or click any dot to inspect · drag plot to zoom"
+    : "Hover any dot to inspect · drag plot to zoom";
 }
 
 function ClippedNotice({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
     <span className="qs-clipped-note">
-      ◇ {count} {count === 1 ? "item" : "items"} outside current zoom pinned to
-      edge (click to inspect or use Show all / Reset).
+      ◇ {count} {count === 1 ? "item" : "items"} outside current zoom (use Reset
+      to restore full view).
     </span>
   );
 }
@@ -61,6 +65,25 @@ function DragSelectionRect({
       pointerEvents="none"
     />
   );
+}
+
+function partitionQuadrantLayers(
+  placed: ReturnType<typeof placeQuadrantPoints>["placed"],
+  selectedId: string | null | undefined,
+  hoveredId: string | null,
+) {
+  const activeId = hoveredId ?? selectedId ?? null;
+  return {
+    isHovering: hoveredId !== null,
+    activePt: placed.find((p) => p.id === activeId) ?? null,
+    neighbors: hoveredId !== null ? findNearbyNeighbors(placed, hoveredId) : [],
+    basePoints: placed.filter((p) => p.id !== selectedId && p.id !== hoveredId),
+    topPoints: [
+      ...placed.filter((p) => p.id === selectedId && p.id !== hoveredId),
+      ...placed.filter((p) => p.id === hoveredId),
+    ],
+    clippedNow: placed.filter((p) => p.offscale).length,
+  };
 }
 
 export function QuadrantScatter({
@@ -89,7 +112,7 @@ export function QuadrantScatter({
   footer?: ReactNode;
 }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const svgH = BOUNDS.bottom + 54;
+  const svgH = BOUNDS.bottom + 64;
 
   const base = placeQuadrantPoints({
     points,
@@ -103,7 +126,6 @@ export function QuadrantScatter({
     svgW: SVG_W,
     svgH,
     pointCount: points.length,
-    hasExtremeOutliers: base.hasExtremeOutliers,
     xAxis,
     yAxis,
   });
@@ -112,12 +134,8 @@ export function QuadrantScatter({
     selectedId,
     fullX: base.fullXDomain,
     fullY: base.fullYDomain,
-    focusX: base.focusXDomain,
-    focusY: base.focusYDomain,
-    hasExtremeOutliers: base.hasExtremeOutliers,
     xMed: base.xMed,
     yMed: base.yMed,
-    showAllOutliers: zoom.showAllOutliers,
     zoomStep: zoom.zoomStep,
     customBox: zoom.customBox,
   });
@@ -126,15 +144,19 @@ export function QuadrantScatter({
     xSpec: xAxis,
     ySpec: yAxis,
     bounds: BOUNDS,
-    xDomainOverride: active.x,
-    yDomainOverride: active.y,
+    xDomainOverride: zoom.isManualZoom ? active.x : undefined,
+    yDomainOverride: zoom.isManualZoom ? active.y : undefined,
     selectedId,
+    scaleMode: zoom.scaleMode,
+    labelMode: zoom.labelMode,
   });
   const ticks = resolveAxisTickLayout({
     xAxis,
     yAxis,
     xDomain: layout.xDomain,
     yDomain: layout.yDomain,
+    xWarp: layout.xWarp,
+    yWarp: layout.yWarp,
     xMed: layout.xMed,
     yMed: layout.yMed,
     medX: layout.medX,
@@ -142,19 +164,19 @@ export function QuadrantScatter({
     medXInView: layout.medXInView,
     medYInView: layout.medYInView,
     bounds: BOUNDS,
+    dataPad: PLOT_DATA_PAD,
   });
 
-  const ordered = [
-    ...layout.placed.filter((p) => p.id !== selectedId && p.id !== hoveredId),
-    ...layout.placed.filter((p) => p.id === selectedId && p.id !== hoveredId),
-    ...layout.placed.filter((p) => p.id === hoveredId),
-  ];
-  const activePt =
-    layout.placed.find((p) => p.id === hoveredId) ??
-    layout.placed.find((p) => p.id === selectedId) ??
-    null;
-  const clippedNow = layout.placed.filter((p) => p.offscale).length;
-  const ptr = zoom.makePointerHandlers(layout.xDomain, layout.yDomain);
+  const { isHovering, activePt, neighbors, basePoints, topPoints, clippedNow } =
+    partitionQuadrantLayers(layout.placed, selectedId, hoveredId);
+  const ptr = zoom.makePointerHandlers({
+    xDomain: layout.xDomain,
+    yDomain: layout.yDomain,
+    xWarp: layout.xWarp,
+    yWarp: layout.yWarp,
+    placed: layout.placed,
+    onVoronoiHover: setHoveredId,
+  });
 
   return (
     <div className="qs-wrap">
@@ -163,6 +185,7 @@ export function QuadrantScatter({
         <div className="pm-readout">
           <QuadrantReadout
             point={activePt}
+            neighbors={neighbors}
             xSpec={xAxis}
             ySpec={yAxis}
             unitLabel={unitLabel}
@@ -180,15 +203,15 @@ export function QuadrantScatter({
             {subtitle ?? `Top-right = ${quadrants.topRight.toLowerCase()}`}
           </span>
           {points.length > 0 && (
-            <QuadrantZoomControls
-              hasOutliers={layout.hasExtremeOutliers}
-              outlierCount={layout.outlierCount}
-              showingAll={zoom.showAllOutliers && !zoom.isManualZoom}
+            <QuadrantToolbarControls
+              scaleMode={zoom.scaleMode}
+              labelMode={zoom.labelMode}
               zoomLabel={zoom.zoomLabel}
               canZoomIn={zoom.canZoomIn}
               canZoomOut={zoom.canZoomOut}
-              isModified={zoom.isManualZoom || zoom.showAllOutliers}
-              onToggleOutliers={zoom.toggleOutliers}
+              isManualZoom={zoom.isManualZoom}
+              onScaleMode={zoom.setScaleMode}
+              onLabelMode={zoom.setLabelMode}
               onZoomIn={zoom.zoomIn}
               onZoomOut={zoom.zoomOut}
               onReset={zoom.reset}
@@ -203,6 +226,7 @@ export function QuadrantScatter({
           aria-label={ariaLabel}
           onPointerDown={ptr.onPointerDown}
           onPointerMove={ptr.onPointerMove}
+          onPointerLeave={ptr.onPointerLeave}
           onPointerUp={ptr.onPointerUp}
           onPointerCancel={ptr.onPointerUp}
         >
@@ -217,20 +241,49 @@ export function QuadrantScatter({
             xLabel={xAxis.label}
             yLabel={yAxis.label}
           />
-          {ordered.map((pt) => (
-            <QuadrantDot
-              key={pt.id}
-              pt={pt}
-              xSpec={xAxis}
-              ySpec={yAxis}
-              selected={pt.id === selectedId}
-              hovered={pt.id === hoveredId}
-              interactive={Boolean(onSelect)}
-              unitLabel={unitLabel}
-              onHover={setHoveredId}
-              onSelect={onSelect}
-            />
-          ))}
+          <g className="qs-dots-layer">
+            {basePoints.map((pt) => (
+              <QuadrantDotMarker
+                key={`d-${pt.id}`}
+                pt={pt}
+                xSpec={xAxis}
+                ySpec={yAxis}
+                selected={false}
+                hovered={false}
+                dimmed={isHovering}
+                interactive={Boolean(onSelect)}
+                unitLabel={unitLabel}
+                onHover={setHoveredId}
+                onSelect={onSelect}
+              />
+            ))}
+          </g>
+          <g className="qs-labels-layer">
+            {basePoints
+              .filter((pt) => pt.showLabel)
+              .map((pt) => (
+                <QuadrantDotLabel
+                  key={`l-${pt.id}`}
+                  pt={pt}
+                  xSpec={xAxis}
+                  ySpec={yAxis}
+                  active={false}
+                  dimmed={isHovering}
+                  onHover={setHoveredId}
+                  onSelect={onSelect}
+                />
+              ))}
+          </g>
+          <QuadrantActiveLayer
+            points={topPoints}
+            xAxis={xAxis}
+            yAxis={yAxis}
+            selectedId={selectedId}
+            hoveredId={hoveredId}
+            unitLabel={unitLabel}
+            onHover={setHoveredId}
+            onSelect={onSelect}
+          />
           <DragSelectionRect drag={zoom.drag} />
         </svg>
       </div>

@@ -1,11 +1,17 @@
 import { useRef, useState, type PointerEvent } from "react";
 import {
+  PLOT_DATA_PAD,
   coordToDomainValue,
+  findNearestPoint,
   zoomDomain,
+  type AxisWarp,
   type Domain,
+  type LabelMode,
+  type PlacedQuadrantPoint,
   type PlotBounds,
   type QuadrantAxisSpec,
   type QuadrantPoint,
+  type ScaleMode,
 } from "./quadrant-math";
 
 const ZOOM_STEP_FACTOR = 1.8;
@@ -31,36 +37,19 @@ export function resolveActiveQuadrantDomains(opts: {
   selectedId?: string | null | undefined;
   fullX: Domain;
   fullY: Domain;
-  focusX: Domain;
-  focusY: Domain;
-  hasExtremeOutliers: boolean;
   xMed: number;
   yMed: number;
-  showAllOutliers: boolean;
   zoomStep: number;
   customBox: ZoomBox | null;
 }): ZoomBox {
-  const { customBox, hasExtremeOutliers, showAllOutliers, zoomStep } = opts;
+  const { customBox, zoomStep, fullX, fullY } = opts;
   if (customBox) return customBox;
-  const useFocus = hasExtremeOutliers && !showAllOutliers;
-  const baseX = useFocus ? opts.focusX : opts.fullX;
-  const baseY = useFocus ? opts.focusY : opts.fullY;
-  if (zoomStep <= 0) return { x: baseX, y: baseY };
+  if (zoomStep <= 0) return { x: fullX, y: fullY };
   const sel = opts.points.find((p) => p.id === opts.selectedId);
   const factor = ZOOM_STEP_FACTOR ** zoomStep;
   return {
-    x: zoomDomain(
-      baseX,
-      opts.fullX,
-      factor,
-      pickAnchor(sel?.x, baseX, opts.xMed),
-    ),
-    y: zoomDomain(
-      baseY,
-      opts.fullY,
-      factor,
-      pickAnchor(sel?.y, baseY, opts.yMed),
-    ),
+    x: zoomDomain(fullX, fullX, factor, pickAnchor(sel?.x, fullX, opts.xMed)),
+    y: zoomDomain(fullY, fullY, factor, pickAnchor(sel?.y, fullY, opts.yMed)),
   };
 }
 
@@ -89,13 +78,12 @@ export function useQuadrantZoom(opts: {
   svgW: number;
   svgH: number;
   pointCount: number;
-  hasExtremeOutliers: boolean;
   xAxis: QuadrantAxisSpec;
   yAxis: QuadrantAxisSpec;
 }) {
-  const { bounds, svgW, svgH, pointCount, hasExtremeOutliers, xAxis, yAxis } =
-    opts;
-  const [showAllOutliers, setShowAllOutliers] = useState(false);
+  const { bounds, svgW, svgH, pointCount, xAxis, yAxis } = opts;
+  const [scaleMode, setScaleMode] = useState<ScaleMode>("spread");
+  const [labelMode, setLabelMode] = useState<LabelMode>("key");
   const [zoomStep, setZoomStep] = useState(0);
   const [customBox, setCustomBox] = useState<ZoomBox | null>(null);
   const [drag, setDrag] = useState<DragBox | null>(null);
@@ -114,21 +102,26 @@ export function useQuadrantZoom(opts: {
   };
   const zoomOut = () => {
     if (customBox) return setCustomBox(null);
-    if (zoomStep > 0) return setZoomStep((s) => Math.max(0, s - 1));
-    if (hasExtremeOutliers && !showAllOutliers) setShowAllOutliers(true);
+    if (zoomStep > 0) setZoomStep((s) => Math.max(0, s - 1));
   };
   const reset = () => {
     setCustomBox(null);
     setZoomStep(0);
-    setShowAllOutliers(false);
   };
-  const toggleOutliers = () => {
+  const changeScaleMode = (next: ScaleMode) => {
+    setScaleMode(next);
     setCustomBox(null);
     setZoomStep(0);
-    setShowAllOutliers((cur) => !cur);
   };
 
-  const makePointerHandlers = (xDomain: Domain, yDomain: Domain) => ({
+  const makePointerHandlers = (cfg: {
+    xDomain: Domain;
+    yDomain: Domain;
+    xWarp: AxisWarp;
+    yWarp: AxisWarp;
+    placed: PlacedQuadrantPoint[];
+    onVoronoiHover: (id: string | null) => void;
+  }) => ({
     onPointerDown: (e: PointerEvent<SVGSVGElement>) => {
       if (e.button !== 0 || pointCount === 0) return;
       if ((e.target as Element).closest(".qs-dot-group")) return;
@@ -138,12 +131,23 @@ export function useQuadrantZoom(opts: {
       }
     },
     onPointerMove: (e: PointerEvent<SVGSVGElement>) => {
-      if (!drag) return;
       const raw = svgPoint(svgRef.current, e.clientX, e.clientY, svgW, svgH);
       if (!raw) return;
-      const x1 = Math.max(bounds.left, Math.min(bounds.right, raw.x));
-      const y1 = Math.max(bounds.top, Math.min(bounds.bottom, raw.y));
-      setDrag((cur) => (cur ? { ...cur, x1, y1 } : null));
+      if (drag) {
+        const x1 = Math.max(bounds.left, Math.min(bounds.right, raw.x));
+        const y1 = Math.max(bounds.top, Math.min(bounds.bottom, raw.y));
+        setDrag((cur) => (cur ? { ...cur, x1, y1 } : null));
+        return;
+      }
+      if (insideBounds(raw, bounds)) {
+        const hit = findNearestPoint(cfg.placed, raw.x, raw.y);
+        cfg.onVoronoiHover(hit ? hit.id : null);
+      } else {
+        cfg.onVoronoiHover(null);
+      }
+    },
+    onPointerLeave: () => {
+      cfg.onVoronoiHover(null);
     },
     onPointerUp: () => {
       if (!drag) return;
@@ -151,14 +155,18 @@ export function useQuadrantZoom(opts: {
         Math.abs(drag.x1 - drag.x0) >= 14 &&
         Math.abs(drag.y1 - drag.y0) >= 14
       ) {
-        const xS = xAxis.lowerRight ? bounds.right : bounds.left;
-        const xE = xAxis.lowerRight ? bounds.left : bounds.right;
-        const yS = yAxis.higherUp ? bounds.bottom : bounds.top;
-        const yE = yAxis.higherUp ? bounds.top : bounds.bottom;
-        const vx0 = coordToDomainValue(drag.x0, xS, xE, xDomain);
-        const vx1 = coordToDomainValue(drag.x1, xS, xE, xDomain);
-        const vy0 = coordToDomainValue(drag.y0, yS, yE, yDomain);
-        const vy1 = coordToDomainValue(drag.y1, yS, yE, yDomain);
+        const loX = bounds.left + PLOT_DATA_PAD;
+        const hiX = bounds.right - PLOT_DATA_PAD;
+        const loY = bounds.top + PLOT_DATA_PAD;
+        const hiY = bounds.bottom - PLOT_DATA_PAD;
+        const xS = xAxis.lowerRight ? hiX : loX;
+        const xE = xAxis.lowerRight ? loX : hiX;
+        const yS = yAxis.higherUp ? hiY : loY;
+        const yE = yAxis.higherUp ? loY : hiY;
+        const vx0 = coordToDomainValue(drag.x0, xS, xE, cfg.xDomain, cfg.xWarp);
+        const vx1 = coordToDomainValue(drag.x1, xS, xE, cfg.xDomain, cfg.xWarp);
+        const vy0 = coordToDomainValue(drag.y0, yS, yE, cfg.yDomain, cfg.yWarp);
+        const vy1 = coordToDomainValue(drag.y1, yS, yE, cfg.yDomain, cfg.yWarp);
         setCustomBox({
           x: { min: Math.min(vx0, vx1), max: Math.max(vx0, vx1) },
           y: { min: Math.min(vy0, vy1), max: Math.max(vy0, vy1) },
@@ -171,18 +179,20 @@ export function useQuadrantZoom(opts: {
 
   return {
     svgRef,
-    showAllOutliers,
+    scaleMode,
+    setScaleMode: changeScaleMode,
+    labelMode,
+    setLabelMode,
     zoomStep,
     customBox,
     drag,
     isManualZoom,
     zoomLabel,
     canZoomIn: pointCount > 0 && zoomStep < MAX_ZOOM_STEP,
-    canZoomOut: isManualZoom || (hasExtremeOutliers && !showAllOutliers),
+    canZoomOut: isManualZoom,
     zoomIn,
     zoomOut,
     reset,
-    toggleOutliers,
     makePointerHandlers,
   };
 }

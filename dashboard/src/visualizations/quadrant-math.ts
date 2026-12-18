@@ -1,6 +1,8 @@
 import {
+  applyWarp,
+  computeAxisWarp,
   coordToDomainValue,
-  detectOutlierFocusDomain,
+  invertWarp,
   mapCoord,
   medianOf,
   niceCeiling,
@@ -8,25 +10,44 @@ import {
   resolveDomain,
   zoomDomain,
   type AxisTickLayout,
+  type AxisWarp,
   type Domain,
+  type GuideTick,
   type PlotBounds,
   type QuadrantAxisSpec,
+  type ScaleMode,
 } from "./quadrant-scale";
+import {
+  estimateLabelBox,
+  layoutQuadrantLabels,
+  selectStandoutIds,
+  type LabelMode,
+} from "./quadrant-labels";
 
 export {
+  applyWarp,
+  computeAxisWarp,
   coordToDomainValue,
-  detectOutlierFocusDomain,
+  estimateLabelBox,
+  invertWarp,
   mapCoord,
   medianOf,
   niceCeiling,
   resolveAxisTickLayout,
   resolveDomain,
+  selectStandoutIds,
   zoomDomain,
   type AxisTickLayout,
+  type AxisWarp,
   type Domain,
+  type GuideTick,
+  type LabelMode,
   type PlotBounds,
   type QuadrantAxisSpec,
+  type ScaleMode,
 };
+
+export const PLOT_DATA_PAD = 12;
 
 export type QuadrantPoint = {
   id: string;
@@ -92,6 +113,8 @@ export type PlacedQuadrantPoint = QuadrantPoint & {
   visual: EvidenceVisual;
   labelX: number;
   labelY: number;
+  leaderX: number;
+  leaderY: number;
   anchor: "start" | "end";
   clippedX: -1 | 0 | 1;
   clippedY: -1 | 0 | 1;
@@ -100,170 +123,12 @@ export type PlacedQuadrantPoint = QuadrantPoint & {
   labelShifted: boolean;
 };
 
-type LabelBox = { left: number; right: number; top: number; bottom: number };
-type Candidate = { labelX: number; labelY: number; anchor: "start" | "end" };
-
-const LABEL_H = 13;
-const CHAR_W = 6.6;
-
-function boxesOverlap(a: LabelBox, b: LabelBox): boolean {
-  return (
-    a.left < b.right + 4 &&
-    a.right + 4 > b.left &&
-    a.top < b.bottom + 2 &&
-    a.bottom + 2 > b.top
-  );
-}
-
-function makeLabelBox(
-  labelX: number,
-  labelY: number,
-  anchor: "start" | "end",
-  width: number,
-): LabelBox {
-  const left = anchor === "end" ? labelX - width : labelX;
-  return {
-    left,
-    right: left + width,
-    top: labelY - LABEL_H + 2,
-    bottom: labelY + 2,
-  };
-}
-
-function insideLabelBounds(box: LabelBox, bounds: PlotBounds): boolean {
-  return (
-    box.left >= bounds.left + 4 &&
-    box.right <= bounds.right - 4 &&
-    box.top >= bounds.top + 22 &&
-    box.bottom <= bounds.bottom - 18
-  );
-}
-
-function labelCandidates(pt: PlacedQuadrantPoint, midX: number): Candidate[] {
-  const r = pt.visual.radius;
-  const preferRight = pt.cx <= midX;
-  const primaryAnchor: "start" | "end" = preferRight ? "start" : "end";
-  const altAnchor: "start" | "end" = preferRight ? "end" : "start";
-  const primaryX = preferRight ? pt.cx + r + 6 : pt.cx - r - 6;
-  const altX = preferRight ? pt.cx - r - 6 : pt.cx + r + 6;
-  const baseY = pt.cy + 4;
-  return [
-    { labelX: primaryX, labelY: baseY, anchor: primaryAnchor },
-    { labelX: primaryX, labelY: baseY - 15, anchor: primaryAnchor },
-    { labelX: primaryX, labelY: baseY + 15, anchor: primaryAnchor },
-    { labelX: altX, labelY: baseY, anchor: altAnchor },
-    { labelX: altX, labelY: baseY - 15, anchor: altAnchor },
-    { labelX: altX, labelY: baseY + 15, anchor: altAnchor },
-    { labelX: primaryX, labelY: baseY - 30, anchor: primaryAnchor },
-    { labelX: primaryX, labelY: baseY + 30, anchor: primaryAnchor },
-  ];
-}
-
-function layoutLabels(
-  placed: PlacedQuadrantPoint[],
-  bounds: PlotBounds,
-  selectedId?: string | null,
-): void {
-  const midX = (bounds.left + bounds.right) / 2;
-  const priority = placed.toSorted((a, b) => {
-    const aSel = a.id === selectedId ? 1 : 0;
-    const bSel = b.id === selectedId ? 1 : 0;
-    if (aSel !== bSel) return bSel - aSel;
-    if (a.offscale !== b.offscale) return a.offscale ? -1 : 1;
-    return b.tasks - a.tasks;
-  });
-  const occupied: LabelBox[] = [];
-  for (const pt of priority) {
-    const width = Math.max(24, pt.label.length * CHAR_W);
-    let chosen: Candidate | null = null;
-    for (const cand of labelCandidates(pt, midX)) {
-      const box = makeLabelBox(cand.labelX, cand.labelY, cand.anchor, width);
-      if (!insideLabelBounds(box, bounds)) continue;
-      if (occupied.every((occ) => !boxesOverlap(box, occ))) {
-        chosen = cand;
-        occupied.push(box);
-        break;
-      }
-    }
-    if (chosen) {
-      pt.labelX = chosen.labelX;
-      pt.labelY = chosen.labelY;
-      pt.anchor = chosen.anchor;
-      pt.showLabel = true;
-      pt.labelShifted = Math.abs(chosen.labelY - (pt.cy + 4)) >= 14;
-    } else {
-      pt.labelY = Math.max(
-        bounds.top + 34,
-        Math.min(bounds.bottom - 20, pt.cy + 4),
-      );
-      pt.showLabel = pt.id === selectedId;
-      pt.labelShifted = false;
-      if (pt.showLabel) {
-        occupied.push(makeLabelBox(pt.labelX, pt.labelY, pt.anchor, width));
-      }
-    }
-  }
-}
-
 function clipDir(val: number, domain: Domain): -1 | 0 | 1 {
   return val < domain.min ? -1 : val > domain.max ? 1 : 0;
 }
 
 function clampEdge(v: number, lo: number, hi: number, pad: number): number {
   return Math.max(lo + pad, Math.min(hi - pad, v));
-}
-
-function placePoint(
-  p: QuadrantPoint,
-  cfg: {
-    xD: Domain;
-    yD: Domain;
-    xS: number;
-    xE: number;
-    yS: number;
-    yE: number;
-    maxT: number;
-    b: PlotBounds;
-  },
-): PlacedQuadrantPoint {
-  const { xD, yD, xS, xE, yS, yE, maxT, b } = cfg;
-  const clippedX = clipDir(p.x, xD);
-  const clippedY = clipDir(p.y, yD);
-  const offscale = clippedX !== 0 || clippedY !== 0;
-  const rawCx = mapCoord(p.x, xD.min, xD.max, xS, xE);
-  const rawCy = mapCoord(p.y, yD.min, yD.max, yS, yE);
-  const cx = offscale ? clampEdge(rawCx, b.left, b.right, 9) : rawCx;
-  const cy = offscale ? clampEdge(rawCy, b.top, b.bottom, 9) : rawCy;
-  const visual = evidenceVisual(p.tasks, maxT, p.lowHistory);
-  const onRight = cx > (b.left + b.right) / 2;
-  const rawLabelX = onRight ? cx - visual.radius - 6 : cx + visual.radius + 6;
-  return {
-    ...p,
-    label: p.label.length > 22 ? `${p.label.slice(0, 21)}…` : p.label,
-    cx,
-    cy,
-    visual,
-    labelX: clampEdge(rawLabelX, b.left, b.right, 6),
-    labelY: cy + 4,
-    anchor: onRight ? "end" : "start",
-    clippedX,
-    clippedY,
-    offscale,
-    showLabel: true,
-    labelShifted: false,
-  };
-}
-
-function countOutliers(
-  points: QuadrantPoint[],
-  fx: Domain,
-  fy: Domain,
-  active: boolean,
-): number {
-  if (!active) return 0;
-  return points.filter(
-    (p) => p.x > fx.max || p.x < fx.min || p.y > fy.max || p.y < fy.min,
-  ).length;
 }
 
 function axisRange(
@@ -278,6 +143,53 @@ function axisMedian(vals: number[], d: Domain): number {
   return vals.length > 0 ? medianOf(vals) : (d.min + d.max) / 2;
 }
 
+function placePoint(
+  p: QuadrantPoint,
+  cfg: {
+    xD: Domain;
+    yD: Domain;
+    xWarp: AxisWarp;
+    yWarp: AxisWarp;
+    xS: number;
+    xE: number;
+    yS: number;
+    yE: number;
+    maxT: number;
+    b: PlotBounds;
+  },
+): PlacedQuadrantPoint {
+  const { xD, yD, xWarp, yWarp, xS, xE, yS, yE, maxT, b } = cfg;
+  const clippedX = clipDir(p.x, xD);
+  const clippedY = clipDir(p.y, yD);
+  const offscale = clippedX !== 0 || clippedY !== 0;
+  const rawCx = mapCoord(p.x, xD, xS, xE, xWarp);
+  const rawCy = mapCoord(p.y, yD, yS, yE, yWarp);
+  const cx = offscale ? clampEdge(rawCx, b.left, b.right, 9) : rawCx;
+  const cy = offscale ? clampEdge(rawCy, b.top, b.bottom, 9) : rawCy;
+  const visual = evidenceVisual(p.tasks, maxT, p.lowHistory);
+  const onRight = cx > (b.left + b.right) / 2;
+  const rawLabelX = onRight ? cx - visual.radius - 6 : cx + visual.radius + 6;
+  const labelX = clampEdge(rawLabelX, b.left, b.right, 6);
+  const labelY = cy + 4;
+  return {
+    ...p,
+    label: p.label.length > 22 ? `${p.label.slice(0, 21)}…` : p.label,
+    cx,
+    cy,
+    visual,
+    labelX,
+    labelY,
+    leaderX: labelX,
+    leaderY: cy,
+    anchor: onRight ? "end" : "start",
+    clippedX,
+    clippedY,
+    offscale,
+    showLabel: true,
+    labelShifted: false,
+  };
+}
+
 export function placeQuadrantPoints(opts: {
   points: QuadrantPoint[];
   xSpec: QuadrantAxisSpec;
@@ -286,24 +198,47 @@ export function placeQuadrantPoints(opts: {
   xDomainOverride?: Domain | undefined;
   yDomainOverride?: Domain | undefined;
   selectedId?: string | null | undefined;
+  scaleMode?: ScaleMode | undefined;
+  labelMode?: LabelMode | undefined;
 }) {
-  const { points, xSpec, ySpec, bounds, selectedId } = opts;
+  const {
+    points,
+    xSpec,
+    ySpec,
+    bounds,
+    selectedId,
+    scaleMode = "spread",
+    labelMode = "key",
+  } = opts;
   const xs = points.map((p) => p.x).filter((v) => Number.isFinite(v));
   const ys = points.map((p) => p.y).filter((v) => Number.isFinite(v));
   const fullXDomain = resolveDomain(xs, xSpec);
   const fullYDomain = resolveDomain(ys, ySpec);
-  const focusX = detectOutlierFocusDomain(xs, xSpec, fullXDomain);
-  const focusY = detectOutlierFocusDomain(ys, ySpec, fullYDomain);
-  const hasExtremeOutliers = focusX.hasOutliers || focusY.hasOutliers;
   const xDomain = opts.xDomainOverride ?? fullXDomain;
   const yDomain = opts.yDomainOverride ?? fullYDomain;
+  const isManualZoom =
+    opts.xDomainOverride !== undefined || opts.yDomainOverride !== undefined;
+  // When manually zoomed into a box, linear mapping inside the zoomed sub-box feels natural
+  const effectiveScale: ScaleMode = isManualZoom ? "linear" : scaleMode;
+  const xWarp = computeAxisWarp(xs, xDomain, effectiveScale);
+  const yWarp = computeAxisWarp(ys, yDomain, effectiveScale);
   const xMed = axisMedian(xs, fullXDomain);
   const yMed = axisMedian(ys, fullYDomain);
-  const [xS, xE] = axisRange(bounds.left, bounds.right, xSpec.lowerRight);
-  const [yS, yE] = axisRange(bounds.top, bounds.bottom, ySpec.higherUp);
+  const [xS, xE] = axisRange(
+    bounds.left + PLOT_DATA_PAD,
+    bounds.right - PLOT_DATA_PAD,
+    xSpec.lowerRight,
+  );
+  const [yS, yE] = axisRange(
+    bounds.top + PLOT_DATA_PAD,
+    bounds.bottom - PLOT_DATA_PAD,
+    ySpec.higherUp,
+  );
   const cfg = {
     xD: xDomain,
     yD: yDomain,
+    xWarp,
+    yWarp,
     xS,
     xE,
     yS,
@@ -311,30 +246,73 @@ export function placeQuadrantPoints(opts: {
     maxT: Math.max(1, ...points.map((p) => p.tasks)),
     b: bounds,
   };
+  // Sort largest-first so smaller dots paint on top of larger dots and stay visible/clickable
   const placed = points
-    .toSorted((a, b) => a.tasks - b.tasks)
+    .toSorted((a, b) => b.tasks - a.tasks)
     .map((p) => placePoint(p, cfg));
-  layoutLabels(placed, bounds, selectedId);
+  const medX = mapCoord(xMed, xDomain, xS, xE, xWarp);
+  const medY = mapCoord(yMed, yDomain, yS, yE, yWarp);
+  const medXInView = xMed >= xDomain.min && xMed <= xDomain.max;
+  const medYInView = yMed >= yDomain.min && yMed <= yDomain.max;
+
+  layoutQuadrantLabels(placed, bounds, {
+    medX,
+    medY,
+    medXInView,
+    medYInView,
+    selectedId,
+    labelMode,
+  });
+
   return {
     placed,
     xMed,
     yMed,
-    medX: mapCoord(xMed, xDomain.min, xDomain.max, xS, xE),
-    medY: mapCoord(yMed, yDomain.min, yDomain.max, yS, yE),
-    medXInView: xMed >= xDomain.min && xMed <= xDomain.max,
-    medYInView: yMed >= yDomain.min && yMed <= yDomain.max,
+    medX,
+    medY,
+    medXInView,
+    medYInView,
     xDomain,
     yDomain,
     fullXDomain,
     fullYDomain,
-    focusXDomain: focusX.domain,
-    focusYDomain: focusY.domain,
-    hasExtremeOutliers,
-    outlierCount: countOutliers(
-      points,
-      focusX.domain,
-      focusY.domain,
-      hasExtremeOutliers,
-    ),
+    xWarp,
+    yWarp,
+    isWarped: xWarp.kind === "symlog" || yWarp.kind === "symlog",
   };
+}
+
+export function findNearestPoint(
+  placed: PlacedQuadrantPoint[],
+  px: number,
+  py: number,
+  maxRadius = 30,
+): PlacedQuadrantPoint | null {
+  let best: PlacedQuadrantPoint | null = null;
+  let bestDist = maxRadius;
+  for (const pt of placed) {
+    const d = Math.hypot(pt.cx - px, pt.cy - py);
+    const effective = d - (14 - pt.visual.radius) * 0.08;
+    if (d <= maxRadius && effective < bestDist) {
+      bestDist = effective;
+      best = pt;
+    }
+  }
+  return best;
+}
+
+export function findNearbyNeighbors(
+  placed: PlacedQuadrantPoint[],
+  targetId: string,
+  radius = 12,
+): PlacedQuadrantPoint[] {
+  const target = placed.find((p) => p.id === targetId);
+  if (!target) return [];
+  return placed
+    .filter(
+      (p) =>
+        p.id !== targetId &&
+        Math.hypot(p.cx - target.cx, p.cy - target.cy) <= radius,
+    )
+    .toSorted((a, b) => b.tasks - a.tasks);
 }

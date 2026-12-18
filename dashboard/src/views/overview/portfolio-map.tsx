@@ -6,6 +6,7 @@ import {
   type ViewId,
 } from "../../contracts";
 import {
+  HoverTip,
   Panel,
   pillarDrilldownQuery,
   Section,
@@ -406,24 +407,25 @@ function PortfolioLensToggle({
 }
 
 function PortfolioOmittedNote({
-  omitted,
-  total,
+  omittedNames,
   lens,
-  onSwitch,
 }: {
-  omitted: number;
-  total: number;
+  omittedNames: string[];
   lens: CrosshairLens;
-  onSwitch: () => void;
 }) {
-  if (omitted <= 0 || lens !== "execution") return undefined;
+  if (omittedNames.length <= 0 || lens !== "execution") return undefined;
   return (
-    <span>
-      {omitted} project{omitted === 1 ? "" : "s"} omitted (&lt; 10 labelled
-      follow-up prompts to score assistant corrections) ·{" "}
-      <button type="button" className="pm-switch-link" onClick={onSwitch}>
-        View all {total} in Context vs. Token volume
-      </button>
+    <span className="pm-omitted-note">
+      <HoverTip
+        align="left"
+        tip={`Omitted (< 10 labelled follow-up prompts): ${omittedNames.join(", ")}`}
+      >
+        <span>
+          {omittedNames.length} project{omittedNames.length === 1 ? "" : "s"}{" "}
+          omitted
+        </span>
+      </HoverTip>{" "}
+      (&lt; 10 labelled follow-up prompts to score assistant corrections)
     </span>
   );
 }
@@ -482,12 +484,10 @@ export function OverviewPortfolioMapSection({
     niceCeiling(Math.max(1, ...points.map((p) => p.y)), 5),
   );
   const spec = buildPortfolioLensSpec(lens, maxPctX, maxPctY);
-  const omittedNote = PortfolioOmittedNote({
-    omitted: profiles.length - points.length,
-    total: profiles.length,
-    lens,
-    onSwitch: () => setLens("context"),
-  });
+  const omittedNames = profiles
+    .filter((p) => p.correctionRate === null)
+    .map((p) => p.bucket);
+  const omittedNote = PortfolioOmittedNote({ omittedNames, lens });
   const radarSpokes = portfolioRadarSpokes(
     anchorProfile,
     profiles,

@@ -14,6 +14,8 @@ export type RadarSpoke = {
 export type RadarVertex = {
   spoke: RadarSpoke;
   angle: number;
+  innerX: number;
+  innerY: number;
   axisX: number;
   axisY: number;
   labelX: number;
@@ -54,6 +56,34 @@ export function vertexTone(
   return "flat";
 }
 
+export function radarScoreRadius(
+  pct: number,
+  maxRadius: number,
+  innerRadius = 0,
+): number {
+  const clamped = Math.max(0, Math.min(100, pct));
+  return innerRadius + (clamped / 100) * (maxRadius - innerRadius);
+}
+
+export function radarTickPoint(opts: {
+  spokesCount: number;
+  pct: number;
+  cx: number;
+  cy: number;
+  maxRadius: number;
+  innerRadius: number;
+}): { x: number; y: number } {
+  const n = Math.max(3, opts.spokesCount);
+  // Bisector midway between spoke 0 (top) and spoke 1: zero spokes or vertices sit here
+  const bisector = -Math.PI / 2 + Math.PI / n;
+  const r = radarScoreRadius(opts.pct, opts.maxRadius, opts.innerRadius);
+  const apothem = r * Math.cos(Math.PI / n);
+  return {
+    x: Math.round((opts.cx + apothem * Math.cos(bisector)) * 10) / 10,
+    y: Math.round((opts.cy + apothem * Math.sin(bisector)) * 10) / 10,
+  };
+}
+
 function polarPoint(
   cx: number,
   cy: number,
@@ -91,11 +121,13 @@ export function buildRadarGeometry(
   cx: number,
   cy: number,
   maxRadius: number,
+  innerRadius = 0,
 ): RadarGeometry {
   const n = Math.max(1, spokes.length);
-  const labelRadius = maxRadius + 22;
+  const labelRadius = maxRadius + 19;
   const vertices: RadarVertex[] = spokes.map((spoke, i) => {
     const angle = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    const [innerX, innerY] = polarPoint(cx, cy, innerRadius, angle);
     const [axisX, axisY] = polarPoint(cx, cy, maxRadius, angle);
     const [labelX, labelY] = polarPoint(cx, cy, labelRadius, angle);
     const cos = Math.cos(angle);
@@ -104,13 +136,24 @@ export function buildRadarGeometry(
     const s = clampScore(spoke.score);
     const b = clampScore(spoke.baselineScore);
     const pt =
-      s !== null ? polarPoint(cx, cy, (s / 100) * maxRadius, angle) : null;
+      s !== null
+        ? polarPoint(cx, cy, radarScoreRadius(s, maxRadius, innerRadius), angle)
+        : null;
     const bp =
-      b !== null ? polarPoint(cx, cy, (b / 100) * maxRadius, angle) : null;
-    const [missingX, missingY] = polarPoint(cx, cy, maxRadius * 0.5, angle);
+      b !== null
+        ? polarPoint(cx, cy, radarScoreRadius(b, maxRadius, innerRadius), angle)
+        : null;
+    const [missingX, missingY] = polarPoint(
+      cx,
+      cy,
+      radarScoreRadius(50, maxRadius, innerRadius),
+      angle,
+    );
     return {
       spoke,
       angle,
+      innerX,
+      innerY,
       axisX,
       axisY,
       labelX,
