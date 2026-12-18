@@ -4,7 +4,7 @@
  */
 
 import { existsSync, mkdirSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { requireHost, type AppConfig } from "../core/config";
 import {
   backupsDir,
@@ -26,6 +26,7 @@ export type ToolLocator = (name: string) => string | null;
 export interface SchedulerHost {
   readonly platform: string;
   readonly executablePath: string;
+  readonly scriptPath?: string | undefined;
   readonly lingerDirectory: string;
   readonly launchctl: SchedulerCommand;
   readonly systemctl: SchedulerCommand;
@@ -52,6 +53,7 @@ export function runSystemctl(...args: string[]): SchedulerCommandResult {
 export const SYSTEM_HOST: SchedulerHost = {
   platform: process.platform,
   executablePath: process.execPath,
+  scriptPath: process.argv[1] ? resolve(process.argv[1]) : undefined,
   lingerDirectory: LINGER,
   launchctl: runLaunchctl,
   systemctl: runSystemctl,
@@ -103,19 +105,36 @@ export function jobPath(config: AppConfig, host: SchedulerHost): string[] {
   return required.map((name) => toolDirectory(name, host));
 }
 
+function resolveInvocation(host: SchedulerHost): readonly string[] {
+  if (!existsSync(host.executablePath)) {
+    throw new Error(
+      `${host.executablePath} not found; cannot schedule a missing executable`,
+    );
+  }
+  const script = host.scriptPath;
+  if (script !== undefined) {
+    if (!existsSync(script)) {
+      throw new Error(
+        `${script} not found; cannot schedule a missing executable`,
+      );
+    }
+    return [host.executablePath, script];
+  }
+  return [host.executablePath];
+}
+
 export function check(
   loaded: AppConfig,
   host: SchedulerHost,
-): readonly ["launchd" | "systemd", string, readonly string[]] {
+): readonly ["launchd" | "systemd", readonly string[], readonly string[]] {
   const scheduler = platformScheduler(host);
   requireHost(loaded, "the scheduled `facts sync` needs SigNoz's ClickHouse");
-  const executable = join(dirname(host.executablePath), "agent-introspection");
-  if (!existsSync(executable)) {
-    throw new Error(
-      `${executable} not found; cannot schedule a missing executable`,
-    );
-  }
-  return [scheduler, executable, [...jobPath(loaded, host), ...SYSTEM_PATH]];
+  const invocation = resolveInvocation(host);
+  return [
+    scheduler,
+    invocation,
+    [dirname(host.executablePath), ...jobPath(loaded, host), ...SYSTEM_PATH],
+  ];
 }
 
 export function launchdDomain(host?: SchedulerHost): string {

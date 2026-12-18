@@ -141,15 +141,16 @@ function dedupeStrings(values: Iterable<string>): string[] {
 }
 
 function programArguments(
-  executable: string,
+  executable: string | readonly string[],
   config?: string | null,
 ): string[] {
+  const prefix = typeof executable === "string" ? [executable] : executable;
   const selected = config != null ? ["--config", config] : [];
-  return [executable, ...selected, "facts", "sync", "--log"];
+  return [...prefix, ...selected, "facts", "sync", "--log"];
 }
 
 export function plist(
-  executable: string,
+  executable: string | readonly string[],
   pathDirs: Iterable<string>,
   config?: string | null,
   home?: string,
@@ -175,7 +176,7 @@ export function unitQuote(value: string): string {
 }
 
 export function serviceUnit(
-  executable: string,
+  executable: string | readonly string[],
   pathDirs: Iterable<string>,
   config?: string | null,
 ): string {

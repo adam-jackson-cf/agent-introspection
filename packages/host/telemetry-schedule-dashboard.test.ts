@@ -52,7 +52,8 @@ function fakeHost(
 ) {
   return schedule.createSchedulerHost({
     platform,
-    executablePath: join(home, "python"),
+    executablePath: join(home, "node"),
+    scriptPath: join(home, "agent-introspection.mjs"),
     lingerDirectory: join(home, "linger"),
     home,
     uid: 501,
@@ -227,7 +228,8 @@ test("telemetry-install gateway, doctor, flush, and harness hooks with fakes", (
 
 test("schedule launchd & systemd install, status, remove, rollback, logLine", () => {
   const home = mkDir();
-  writeFile(join(home, "agent-introspection"), "");
+  writeFile(join(home, "node"), "");
+  writeFile(join(home, "agent-introspection.mjs"), "");
   const cfg = join(home, "config.toml");
   writeFile(cfg, '[labels]\ntypesafe_key_command = ["tool", "key"]\n');
   const legacy = schedule

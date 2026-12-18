@@ -148,7 +148,7 @@ function restoreLaunchdJob(
 }
 
 export function installLaunchd(
-  executable: string,
+  executable: string | readonly string[],
   pathDirs: Iterable<string>,
   config: string | null,
   host: SchedulerHost,

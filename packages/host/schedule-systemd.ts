@@ -109,7 +109,7 @@ function restoreSystemdUnits(
 }
 
 export function installSystemd(
-  executable: string,
+  executable: string | readonly string[],
   pathDirs: Iterable<string>,
   config: string | null,
   host: SchedulerHost,

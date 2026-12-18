@@ -77,7 +77,8 @@ export function makeFakeSetupHost(root: string, opts: FakeSqlOptions = {}) {
     fs.mkdirSync(dir, { recursive: true });
     return dir;
   }) as [string, string, string];
-  writeText(join(binDir, "agent-introspection"), "#!/bin/sh\n");
+  writeText(join(binDir, "node"), "#!/bin/sh\n");
+  writeText(join(binDir, "agent-introspection.mjs"), "// entry\n");
   const statements: string[] = [];
   const urls: string[] = [];
   const bunCalls: string[][] = [];
@@ -85,6 +86,7 @@ export function makeFakeSetupHost(root: string, opts: FakeSqlOptions = {}) {
   const scheduler: SchedulerHost = createSchedulerHost({
     platform: "linux",
     executablePath: join(binDir, "node"),
+    scriptPath: join(binDir, "agent-introspection.mjs"),
     lingerDirectory: lingerDir,
     home,
     user: "tester",
