@@ -106,6 +106,11 @@ function validateAssetName(name: string): string {
   return name;
 }
 
+/** Look up an in-memory SQL asset override without touching the filesystem. */
+export function getSqlAssetOverride(name: string): string | undefined {
+  return assetOverrides?.get(validateAssetName(name));
+}
+
 /** Load a SQL (or registry) asset by filename from overrides or disk. */
 export function loadSqlAsset(name: string): string {
   const safeName = validateAssetName(name);

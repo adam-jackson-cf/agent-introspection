@@ -17,6 +17,7 @@ import {
   STATE_KEYS,
   type QuestionMap,
 } from "./classify-rubric-questions";
+import { getSqlAssetOverride, resolveSqlAssetDir } from "./sql-assets";
 
 export * from "./classify-rubric-questions";
 
@@ -76,11 +77,21 @@ export const THRESHOLDS_PATH: string = resolve(
   "../../src/agent_introspection/facts/prompt_label_thresholds.json",
 );
 
-/** Load the enforced Jev threshold configuration table from disk. */
-export function loadThresholds(
-  path: string = THRESHOLDS_PATH,
-): ThresholdsTable {
-  return JSON.parse(readFileSync(path, "utf8")) as ThresholdsTable;
+/** Load the enforced Jev threshold configuration table from overrides or disk. */
+export function loadThresholds(path?: string): ThresholdsTable {
+  if (path !== undefined) {
+    return JSON.parse(readFileSync(path, "utf8")) as ThresholdsTable;
+  }
+  const override = getSqlAssetOverride("prompt_label_thresholds.json");
+  if (override !== undefined) {
+    return JSON.parse(override) as ThresholdsTable;
+  }
+  const resolved = resolve(
+    resolveSqlAssetDir(),
+    "..",
+    "prompt_label_thresholds.json",
+  );
+  return JSON.parse(readFileSync(resolved, "utf8")) as ThresholdsTable;
 }
 
 function thresholdFor(table: ThresholdsTable, questionId: string): number {

@@ -12,7 +12,6 @@ import {
   EXPOSURE_SNIPPET_RADIUS,
   REDACTED_CONTEXT_FALLBACK,
   redactCoreSecrets,
-  redactHomePaths,
   redactOpaqueTokens,
 } from "../../telemetry/protocol/redact";
 import {
@@ -119,6 +118,27 @@ const SQL_DIAGNOSTIC_JS_RES: readonly (readonly [RegExp, string])[] =
     compileRe2(pat, "g"),
     repl.replaceAll("\\1", "$1").replaceAll("\\2", "$2"),
   ]);
+
+const HOME_WINDOWS_RE =
+  /[A-Za-z]:(?:\\{1,2}Users\\{1,2}(?:[^\\/\r\n;:")]+(?=\\)|[^\\/\s;:")]+(?<![',]))|\/Users\/(?:[^\\/\r\n;:")]+(?=\/)|[^\\/\s;:")]+(?<![',])))/gi;
+const HOME_POSIX_RE =
+  /(?<![A-Za-z0-9._-])(?:\/private)?\/(?:Users|home)\/(?:[^/\r\n;:")]+(?=\/)|[^/\s;:")]+(?<![',]))/g;
+const HOME_ROOT_RE = /(?<![A-Za-z0-9._-])\/root(?=$|[/\s;:'",)])/g;
+const URL_QUERY_RE = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s?#]+)\?[^\s]*/g;
+
+/** Replace Windows, POSIX, macOS /private, and /root home paths with `~` (Python parity). */
+export function redactHomePaths(text: string): string {
+  return text
+    .replace(HOME_WINDOWS_RE, "~")
+    .replace(HOME_POSIX_RE, "~")
+    .replace(HOME_ROOT_RE, "~");
+}
+
+/** Strip URL query tokens, core secrets, emails, and home paths from a target. */
+export function sanitizeTarget(target: string): string {
+  const withoutQuery = target.trim().replace(URL_QUERY_RE, "$1");
+  return redactHomePaths(redactCoreSecrets(withoutQuery, true));
+}
 
 /** External egress redaction matching `foundation/redact.py:redact_egress`. */
 export function redactEgress(text: string): string {

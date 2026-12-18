@@ -2,9 +2,7 @@
  * Shared types, constants, and TOML file loader for the signal registry and capabilities.
  */
 
-import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { loadSqlAsset } from "./sql-assets";
 
 export const DATABASE = "introspection";
 export const REGISTRY_FILE = "signal_support.toml";
@@ -78,11 +76,6 @@ export function requireText(
   return value;
 }
 
-const SQL_DIR = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  "../../src/agent_introspection/facts/sql",
-);
-
 export function readRegistryText(fileName = REGISTRY_FILE): string {
-  return readFileSync(join(SQL_DIR, fileName), "utf8");
+  return loadSqlAsset(fileName);
 }
