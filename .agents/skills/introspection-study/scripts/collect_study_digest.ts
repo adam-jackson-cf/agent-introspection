@@ -36,6 +36,11 @@ export interface CaveatEntry {
   readonly sources: string[];
 }
 
+export interface WindowAnchors {
+  readonly as_of_pinned: readonly string[];
+  readonly current_context_now: readonly string[];
+}
+
 export interface StudyDigest {
   readonly schema_version: string;
   readonly window: {
@@ -46,6 +51,7 @@ export interface StudyDigest {
     readonly baseline_days: number;
     readonly window_mode: WindowMode;
   };
+  readonly window_anchors: WindowAnchors;
   readonly data_caveats: CaveatEntry[];
   readonly sensitivity_flips: SensitivityFlip[];
   readonly preflight: {
@@ -245,6 +251,44 @@ export function collectCaveats(
     }
   }
   return Array.from(merged.values());
+}
+
+export function classifyWindowAnchors(
+  plan: Readonly<Record<string, readonly string[]>>,
+): WindowAnchors {
+  const pinned: string[] = [];
+  const currentNow: string[] = [];
+  for (const [key, cmd] of Object.entries(plan)) {
+    if (cmd.includes("--as-of")) {
+      pinned.push(key);
+    } else if (key !== "facts_status") {
+      currentNow.push(key);
+    }
+  }
+  return {
+    as_of_pinned: pinned.toSorted(),
+    current_context_now: currentNow.toSorted(),
+  };
+}
+
+export function buildWindowAnchorCaveats(
+  asOf: string,
+  anchors: WindowAnchors,
+  todayUtc = new Date().toISOString().slice(0, 10),
+): CaveatEntry[] {
+  if (asOf === todayUtc || anchors.current_context_now.length === 0) {
+    return [];
+  }
+  return [
+    {
+      code: "current_context_now_anchor",
+      severity: "warning",
+      message:
+        `diagnose themes commands are pinned to --as-of ${asOf}, whereas summary, ` +
+        `drift, and error_clusters run against current now()-anchored windows (${todayUtc}).`,
+      sources: [...anchors.current_context_now],
+    },
+  ];
 }
 
 export function sortJsonKeys(value: unknown): unknown {

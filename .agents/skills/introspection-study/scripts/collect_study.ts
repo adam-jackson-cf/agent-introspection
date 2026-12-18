@@ -13,6 +13,8 @@ import {
 } from "./collect_study_cli";
 import {
   type StudyDigest,
+  buildWindowAnchorCaveats,
+  classifyWindowAnchors,
   collectCaveats,
   detectDriftFlips,
   detectThemeFlips,
@@ -105,6 +107,12 @@ export function runStudy(
     ),
   ];
 
+  const windowAnchors = classifyWindowAnchors(plan);
+  const dataCaveats = [
+    ...collectCaveats(outputs),
+    ...buildWindowAnchorCaveats(resolved.asOf, windowAnchors),
+  ];
+
   return {
     schema_version: SCHEMA_VERSION,
     window: {
@@ -115,7 +123,8 @@ export function runStudy(
       baseline_days: resolved.baselineDays,
       window_mode: resolved.windowMode,
     },
-    data_caveats: collectCaveats(outputs),
+    window_anchors: windowAnchors,
+    data_caveats: dataCaveats,
     sensitivity_flips: sensitivityFlips,
     preflight: {
       facts_status: requireOutput(outputs, "facts_status"),

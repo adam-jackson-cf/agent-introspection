@@ -196,8 +196,9 @@ describe("collect_study", () => {
 
     expect(digest.schema_version).toBe(SCHEMA_VERSION);
     expect(seenCmds).toHaveLength(Object.keys(planCommands(opts)).length);
-    expect(digest.data_caveats).toHaveLength(1);
+    expect(digest.data_caveats).toHaveLength(2);
     expect(digest.data_caveats[0]?.code).toBe("harness_attribution_drop");
+    expect(digest.data_caveats[1]?.code).toBe("current_context_now_anchor");
     expect(digest.data_caveats[0]?.sources.length).toBeGreaterThanOrEqual(2);
     expect(new Set(digest.sensitivity_flips.map((f) => f.kind))).toEqual(
       new Set(["theme_state_flip", "drift_status_flip"]),
@@ -292,6 +293,17 @@ describe("collect_study", () => {
       const parsed = JSON.parse(readFileSync(outPath, "utf8")) as JsonObject;
       expect(parsed["schema_version"]).toBe(SCHEMA_VERSION);
       expect(Object.keys(parsed)).toEqual(Object.keys(parsed).toSorted());
+      const anchors = parsed["window_anchors"] as {
+        as_of_pinned: string[];
+        current_context_now: string[];
+      };
+      expect(anchors.as_of_pinned).toContain("themes:code_generation");
+      expect(anchors.current_context_now).toContain("drift:code_generation");
+      expect(anchors.current_context_now).toContain("cluster_errors");
+      const caveats = parsed["data_caveats"] as { code: string }[];
+      expect(caveats.some((c) => c.code === "current_context_now_anchor")).toBe(
+        true,
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

@@ -33,6 +33,7 @@ Choose the output guide matching your audience:
      ```
 
    - Keep work strictly stratified across `code_generation`, `prose_generation`, `sandbox_automation`, and individual governed codebases. Never pool maintained software repositories with quick prose, throwaway prototypes, or automated sandboxes.
+   - Respect `window_anchors` in the digest: `diagnose themes` commands are pinned to `--as-of`, whereas `diagnose summary`, `diagnose drift`, and `facts cluster-errors` evaluate current `now()`-anchored windows (and emit a `current_context_now_anchor` caveat when `--as-of` is historical). Treat `summary`, `drift`, and `error_clusters` as current-context signals rather than backdated point-in-time snapshots.
 4. **Bounded `--include-unattributed` sensitivity diff:**
    - Inspect `sensitivity_flips` in the digest (comparing default attributed metrics against bounded `--include-unattributed` on `code_generation` themes and drift).
    - Never blend unattributed rows into governed codebase or portfolio scores. If a verdict flips when unattributed rows are included, classify it as an attribution gap—never a genuine workflow improvement or regression.
