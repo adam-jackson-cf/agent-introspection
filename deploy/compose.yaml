@@ -41,14 +41,14 @@ services:
         const harnessesToml = harnesses.map((h) => JSON.stringify(h)).join(", ");
         const lines = [
           "[signoz]",
-          `clickhouse_url = ${JSON.stringify(chUrl)}`,
-          `clickhouse_user = ${JSON.stringify(chUser)}`,
+          "clickhouse_url = " + JSON.stringify(chUrl),
+          "clickhouse_user = " + JSON.stringify(chUser),
           "allow_remote_clickhouse = true",
         ];
         if (hasPw) {
           lines.push('clickhouse_password_env = "INTROSPECTION_CLICKHOUSE_PASSWORD"');
         }
-        lines.push("", "[harnesses]", `enabled = [${harnessesToml}]`, "");
+        lines.push("", "[harnesses]", "enabled = [" + harnessesToml + "]", "");
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), "introspection-facts-"));
         const cfg = path.join(dir, "config.toml");
         fs.writeFileSync(cfg, lines.join("\n"), "utf8");

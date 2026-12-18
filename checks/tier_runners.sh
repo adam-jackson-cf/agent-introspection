@@ -20,6 +20,7 @@ prepare() {
   digest="$(bun_lock_digest)"
   rm -f "$bun_lock_stamp"
   bun install --cwd dashboard --frozen-lockfile
+  bun telemetry/build.ts
   printf '%s\n' "$digest" >"$bun_lock_stamp"
 }
 
