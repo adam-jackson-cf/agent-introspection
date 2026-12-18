@@ -1,156 +1,216 @@
 /**
- * Phase 3 CLI placeholder for `agent-introspection diagnose ...` subcommands.
+ * CLI command handlers for `agent-introspection diagnose ...`.
  *
- * Registers the `diagnose` command group cleanly for parser parity; full
- * diagnosis engines will replace this module in Phase 4.
+ * Parity port of `src/agent_introspection/cli/diagnose.py`.
  */
 
+import * as study from "../diagnosis/study";
+import * as diagnose from "../diagnosis/summary";
+import { runner as factsRunner, type SqlRunner } from "../facts/store";
 import {
   CliValidationError,
+  boolArg,
+  intArg,
+  optIntArg,
+  optStrArg,
   strArg,
+  strListArg,
   type ParsedArgs,
-  type SubparsersBuilder,
 } from "./args";
-import type { CliContext } from "./context";
+import { appConfig, defaultCliContext, type CliContext } from "./context";
+import {
+  buildJevRunner,
+  extractOutputSummary,
+  jevUnavailableCaveat,
+  normalizeThemesWindowMode,
+  scopeOutputSummary,
+  themesOutputSummary,
+  writeDiagnoseOutput,
+  type JevSliceEvaluator,
+} from "./diagnose-helpers";
+import { addDiagnoseParser } from "./diagnose-parser";
+import {
+  loadExtractJsons,
+  parseAsOf,
+  resolveThemesWindow,
+} from "./diagnose-window";
 
-const HYGIENE_CHOICES = ["structural_clean", "clean_interactive"] as const;
-const WINDOW_MODE_CHOICES = ["calendar", "active", "active_days"] as const;
-const SAFETY_FAMILY_CHOICES = [
-  "secret_exposure",
-  "pii_exposure",
-  "tool_refusal",
-  "sensitive_access",
-] as const;
-const SAFETY_TIER_CHOICES = [
-  "compromise",
-  "test_fixture_warning",
-  "all",
-] as const;
+export { addDiagnoseParser };
 
-/** Register `diagnose summary|drift|session|scope|extract|themes` on the root parser. */
-export function addDiagnoseParser(commands: SubparsersBuilder): void {
-  const parser = commands
-    .addParser("diagnose", {
-      help: "run rollup summaries, PCA Q + MEWMA drift checks, session trajectories, and studies",
-    })
-    .addSubparsers("diagnose_command", { required: true });
-
-  parser
-    .addParser("summary", {
-      help: "rollup-backed diagnostic summary with AE-19 bucket trends and PCA Q + MEWMA alerts",
-    })
-    .addIntOption("--days", { defaultValue: 30 })
-    .addOption("--harness", { defaultValue: "" })
-    .addOption("--window-mode", {
-      choices: WINDOW_MODE_CHOICES,
-      defaultValue: "calendar",
-    })
-    .addOption("--bucket", { defaultValue: "" })
-    .addOption("--bucket-class", { defaultValue: null })
-    .addFlag("--include-unattributed")
-    .addFlag("--include-all-classes");
-
-  parser
-    .addParser("drift", {
-      help: "PCA Q + MEWMA and Stop-hook drift analysis with structural-clean filters",
-    })
-    .addOption("--model", { defaultValue: "" })
-    .addOption("--harness", { defaultValue: "" })
-    .addOption("--bucket", { defaultValue: "" })
-    .addOption("--bucket-class", { defaultValue: null })
-    .addFlag("--include-unattributed")
-    .addFlag("--include-all-classes")
-    .addIntOption("--baseline-days", { defaultValue: 60 })
-    .addIntOption("--recent-days", { defaultValue: 14 })
-    .addFlag("--by-effort");
-
-  parser
-    .addParser("session", {
-      help: "annotated Facts v2 per-task trajectory for a single session",
-    })
-    .addPositional("harness", { help: "harness name, e.g. claude-code" })
-    .addPositional("session_id", { help: "session identifier" })
-    .addIntOption("--safety-limit", { defaultValue: 100 })
-    .addIntOption("--safety-offset", { defaultValue: 0 })
-    .addOption("--safety-family", {
-      choices: SAFETY_FAMILY_CHOICES,
-      defaultValue: "",
-    })
-    .addOption("--safety-tier", {
-      choices: SAFETY_TIER_CHOICES,
-      defaultValue: "",
-    });
-
-  parser
-    .addParser("scope", {
-      help: "Stage 0 scoping: inventory project buckets, tiers, and AE-18 baselines",
-    })
-    .addAppendOption("--search-root", { defaultValue: [] })
-    .addOption("--overrides", { defaultValue: null })
-    .addIntOption("--days", { defaultValue: null })
-    .addFlag("--no-history")
-    .addOption("--output", { defaultValue: null });
-
-  parser
-    .addParser("extract", {
-      help: "Stage 1 external anchor extraction: git/AST, AE-18, AE-16 fault linkage, and bridges",
-    })
-    .addOption("--repo", { required: true })
-    .addOption("--bucket", { defaultValue: "" })
-    .addOption("--since", { defaultValue: null })
-    .addOption("--until", { defaultValue: null })
-    .addIntOption("--max-commits", { defaultValue: 200 })
-    .addAppendOption("--agent-rails-log", { defaultValue: [] })
-    .addOption("--jev-audit-dir", { defaultValue: null })
-    .addAppendOption("--session-jsonl", { defaultValue: [] })
-    .addOption("--session-harness", { defaultValue: "claude-code" })
-    .addFlag("--include-gh")
-    .addOption("--gh-repo", { defaultValue: null })
-    .addFlag("--offline")
-    .addOption("--output", { defaultValue: null });
-
-  parser
-    .addParser("themes", {
-      help: "Stage 2 deterministic TH-01..TH-13 theme packets with AE-19 trend gating",
-    })
-    .addOption("--bucket", { defaultValue: "" })
-    .addOption("--bucket-class", { defaultValue: null })
-    .addFlag("--include-unattributed")
-    .addAppendOption("--theme", { defaultValue: [] })
-    .addOption("--harness", { defaultValue: "" })
-    .addOption("--hygiene", { choices: HYGIENE_CHOICES, defaultValue: null })
-    .addOption("--as-of", { defaultValue: null })
-    .addIntOption("--days", { defaultValue: 90 })
-    .addIntOption("--recent-days", { defaultValue: 14 })
-    .addIntOption("--prior-days", { defaultValue: 42 })
-    .addOption("--window-mode", {
-      choices: WINDOW_MODE_CHOICES,
-      defaultValue: "calendar",
-    })
-    .addOption("--since", { defaultValue: null })
-    .addOption("--until", { defaultValue: null })
-    .addAppendOption("--extract-json", { defaultValue: [] })
-    .addFlag("--run-jev")
-    .addFlag("--portfolio")
-    .addAppendOption("--family", {
-      choices: SAFETY_FAMILY_CHOICES,
-      defaultValue: [],
-    })
-    .addFlag("--exclude-pii")
-    .addOption("--tier", {
-      choices: SAFETY_TIER_CHOICES,
-      defaultValue: "all",
-    })
-    .addOption("--output", { defaultValue: null });
+export interface DiagnoseCommandOptions {
+  readonly jevEvaluator?: JevSliceEvaluator | undefined;
 }
 
-/** Phase 3 placeholder handler until Phase 4 diagnosis engines are ported. */
-export function diagnoseCommand(
+async function runScope(
   args: ParsedArgs,
-  _ctx?: CliContext,
-): Record<string, unknown> {
-  const sub = strArg(args, "diagnose_command", "unknown");
-  throw new CliValidationError(
-    `diagnose ${sub} is not yet implemented in the TypeScript CLI (scheduled for Phase 4)`,
+  ctx: CliContext,
+): Promise<Record<string, unknown>> {
+  const run = factsRunner(appConfig(args), ctx.machine.clickhouse);
+  const result = (await study.scopeStudy(run, {
+    searchRoots: strListArg(args, "search_root"),
+    overridesPath: optStrArg(args, "overrides"),
+    days: optIntArg(args, "days"),
+    includeHistory: !boolArg(args, "no_history"),
+  })) as unknown as Record<string, unknown>;
+  const outputPath = optStrArg(args, "output");
+  if (outputPath !== null) {
+    writeDiagnoseOutput(outputPath, result);
+    return scopeOutputSummary(outputPath, result);
+  }
+  return result;
+}
+
+async function runExtract(
+  args: ParsedArgs,
+  ctx: CliContext,
+): Promise<Record<string, unknown>> {
+  let run: SqlRunner | null = null;
+  if (!boolArg(args, "offline")) {
+    run = factsRunner(appConfig(args), ctx.machine.clickhouse);
+  }
+  const result = (await study.extract(strArg(args, "repo"), {
+    bucket: strArg(args, "bucket"),
+    since: optStrArg(args, "since"),
+    until: optStrArg(args, "until"),
+    maxCommits: intArg(args, "max_commits", 200),
+    run,
+    agentRailsLogs: strListArg(args, "agent_rails_log"),
+    jevAuditDir: optStrArg(args, "jev_audit_dir"),
+    sessionJsonls: strListArg(args, "session_jsonl"),
+    sessionHarness: strArg(args, "session_harness", "claude-code"),
+    includeGh: boolArg(args, "include_gh"),
+    ghRepo: optStrArg(args, "gh_repo"),
+  })) as unknown as Record<string, unknown>;
+  const outputPath = optStrArg(args, "output");
+  if (outputPath !== null) {
+    writeDiagnoseOutput(outputPath, result);
+    return extractOutputSummary(outputPath, result);
+  }
+  return result;
+}
+
+async function runThemes(
+  args: ParsedArgs,
+  ctx: CliContext,
+  options: DiagnoseCommandOptions,
+): Promise<Record<string, unknown>> {
+  const run = factsRunner(appConfig(args), ctx.machine.clickhouse);
+  const extractPaths = strListArg(args, "extract_json");
+  const extractPayloads = loadExtractJsons(extractPaths);
+  const [since, until] = resolveThemesWindow(args, extractPayloads);
+  const asOf = parseAsOf(optStrArg(args, "as_of"));
+  const [jevRunner, caveats, jevUnavailable] = buildJevRunner(
+    args,
+    ctx,
+    options.jevEvaluator,
   );
+  const result = await study.themePackets(run, {
+    bucket: strArg(args, "bucket"),
+    bucketClass: optStrArg(args, "bucket_class") ?? "",
+    includeUnattributed: boolArg(args, "include_unattributed"),
+    themeIds: strListArg(args, "theme"),
+    days: intArg(args, "days", 90),
+    recentDays: intArg(args, "recent_days", 14),
+    priorDays: intArg(args, "prior_days", 42),
+    windowMode: normalizeThemesWindowMode(
+      strArg(args, "window_mode", "calendar"),
+    ),
+    harness: strArg(args, "harness"),
+    since,
+    until,
+    hygiene: optStrArg(args, "hygiene") ?? "",
+    extractJsons: extractPaths.length > 0 ? extractPaths : null,
+    asOf,
+    jevRunner,
+    extraCaveats: caveats,
+    portfolio: boolArg(args, "portfolio"),
+    safetyFamilies: strListArg(args, "family"),
+    excludePii: boolArg(args, "exclude_pii"),
+    safetyTier: strArg(args, "tier", "all") || "all",
+  });
+  if (jevUnavailable.length > 0) {
+    const caveat = jevUnavailableCaveat(
+      `Jev stopped mid-run: ${jevUnavailable[0]!}`,
+    );
+    for (const bucketPackets of Object.values(result.packets)) {
+      for (const packet of bucketPackets) {
+        packet.data_caveats.push({ ...caveat });
+      }
+    }
+  }
+  const outputPath = optStrArg(args, "output");
+  const recordResult = result as unknown as Record<string, unknown>;
+  if (outputPath !== null) {
+    writeDiagnoseOutput(outputPath, recordResult);
+    return themesOutputSummary(outputPath, recordResult);
+  }
+  return recordResult;
+}
+
+async function runSummary(
+  args: ParsedArgs,
+  run: SqlRunner,
+): Promise<Record<string, unknown>> {
+  return (await diagnose.summary(run, {
+    days: intArg(args, "days", 30),
+    harness: strArg(args, "harness"),
+    bucket: strArg(args, "bucket"),
+    bucketClass: optStrArg(args, "bucket_class") ?? "",
+    includeUnattributed: boolArg(args, "include_unattributed"),
+    includeAllClasses: boolArg(args, "include_all_classes"),
+    windowMode: normalizeThemesWindowMode(
+      strArg(args, "window_mode", "calendar") || "calendar",
+    ),
+  })) as unknown as Record<string, unknown>;
+}
+
+async function runDrift(
+  args: ParsedArgs,
+  run: SqlRunner,
+): Promise<Record<string, unknown>> {
+  return (await diagnose.drift(run, {
+    model: strArg(args, "model"),
+    harness: strArg(args, "harness"),
+    bucket: strArg(args, "bucket"),
+    bucketClass: optStrArg(args, "bucket_class") ?? "",
+    includeUnattributed: boolArg(args, "include_unattributed"),
+    includeAllClasses: boolArg(args, "include_all_classes"),
+    baselineDays: intArg(args, "baseline_days", 60),
+    recentDays: intArg(args, "recent_days", 14),
+    byEffort: boolArg(args, "by_effort"),
+  })) as unknown as Record<string, unknown>;
+}
+
+async function runSession(
+  args: ParsedArgs,
+  run: SqlRunner,
+): Promise<Record<string, unknown>> {
+  return (await diagnose.session(run, {
+    harness: strArg(args, "harness"),
+    sessionId: strArg(args, "session_id"),
+    safetyPage: new diagnose.SafetyPage({
+      limit: intArg(args, "safety_limit", 100),
+      offset: intArg(args, "safety_offset", 0),
+      family: strArg(args, "safety_family"),
+      tier: strArg(args, "safety_tier"),
+    }),
+  })) as unknown as Record<string, unknown>;
+}
+
+/** Dispatch `agent-introspection diagnose <subcommand>` to the ported diagnosis engines. */
+export async function diagnoseCommand(
+  args: ParsedArgs,
+  ctx: CliContext = defaultCliContext(),
+  options: DiagnoseCommandOptions = {},
+): Promise<Record<string, unknown>> {
+  const sub = strArg(args, "diagnose_command");
+  if (sub === "scope") return runScope(args, ctx);
+  if (sub === "extract") return runExtract(args, ctx);
+  if (sub === "themes") return runThemes(args, ctx, options);
+
+  const run = factsRunner(appConfig(args), ctx.machine.clickhouse);
+  if (sub === "summary") return runSummary(args, run);
+  if (sub === "drift") return runDrift(args, run);
+  if (sub === "session") return runSession(args, run);
+  throw new CliValidationError(`unknown diagnose subcommand: '${sub}'`);
 }

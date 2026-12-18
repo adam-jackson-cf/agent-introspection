@@ -19,7 +19,11 @@ export default {
   },
   overrides: [
     {
-      files: ["telemetry/**/*.ts", "packages/**/*.ts"],
+      files: [
+        "telemetry/**/*.ts",
+        "packages/**/*.ts",
+        "dashboard/server/trend-classifier.ts",
+      ],
       rules: {
         "unicorn/no-array-sort": "off",
       },

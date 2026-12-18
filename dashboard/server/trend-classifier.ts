@@ -174,7 +174,7 @@ export function weightedRatioInterval(
 }
 
 function medianOf(values: readonly number[]): number {
-  const sorted = [...values].toSorted((a, b) => a - b);
+  const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 === 1
     ? sorted[mid]!
@@ -293,7 +293,7 @@ export function selectActiveDayWindows(
     throw new Error("recentDays and priorDays must be >= 1");
   const active = dailyPoints
     .filter((pt) => pointIsActive(pt) && pointDate(pt) !== "")
-    .toSorted((a, b) => pointDate(a).localeCompare(pointDate(b)));
+    .sort((a, b) => pointDate(a).localeCompare(pointDate(b)));
   const recent = active.slice(-recentDays);
   const beforeRecent =
     active.length > recentDays ? active.slice(0, -recentDays) : [];
@@ -310,7 +310,7 @@ function selectCalendarWindows(
   const dated = dailyPoints
     .map((pt): [string, TrendDailyPoint] => [pointDate(pt), pt])
     .filter(([day]) => day !== "")
-    .toSorted((a, b) => a[0].localeCompare(b[0]));
+    .sort((a, b) => a[0].localeCompare(b[0]));
   if (dated.length === 0) return [[], []];
   const endMs = parseIsoDayMs(asOf ?? dated[dated.length - 1]![0]);
   const recentStartMs = endMs - (recentDays - 1) * DAY_MS;

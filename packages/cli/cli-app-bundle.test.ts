@@ -163,9 +163,19 @@ describe("CLI app exit codes and checked commands", () => {
     expect(secretLeak.stderr[0]).toContain("~/secret.toml");
     expect(secretLeak.stderr[0]).not.toContain("/Users/alice");
 
-    const diagnosePlaceholder = await captureMain(["diagnose", "summary"]);
-    expect(diagnosePlaceholder.exitCode).toBe(EXIT_VALIDATION);
-    expect(diagnosePlaceholder.stderr[0]).toContain("Phase 4");
+    const diagnoseHelp = await captureMain(["diagnose", "--help"]);
+    expect(diagnoseHelp.exitCode).toBe(0);
+    expect(diagnoseHelp.stdout.join("\n")).toContain("extract");
+
+    const diagnoseMissingRepo = await captureMain([
+      "diagnose",
+      "extract",
+      "--offline",
+      "--repo",
+      "/nonexistent-repo-for-cli-test",
+    ]);
+    expect(diagnoseMissingRepo.exitCode).toBe(EXIT_VALIDATION);
+    expect(diagnoseMissingRepo.stderr[0]).toContain("does not exist");
 
     expect(parseCommandArgv("op read 'op://vault/item/password'")).toEqual([
       "op",
@@ -179,8 +189,8 @@ describe("CLI app exit codes and checked commands", () => {
   });
 });
 
-describe("Node >=18 single-file CLI bundle and 9-scenario oracle parity", () => {
-  test("builds deterministic dist/agent-introspection.mjs and passes 9/9 oracle-diff scenarios", async () => {
+describe("Node >=18 single-file CLI bundle and 12-scenario oracle parity", () => {
+  test("builds deterministic dist/agent-introspection.mjs and passes 12/12 oracle-diff scenarios", async () => {
     const built = await buildCliBundle();
     expect(existsSync(built.outFile)).toBe(true);
     expect(existsSync(built.shaFile)).toBe(true);
@@ -219,8 +229,8 @@ describe("Node >=18 single-file CLI bundle and 9-scenario oracle parity", () => 
         diffs: [],
       });
     }
-    expect(suite.total).toBe(9);
-    expect(suite.passedCount).toBe(9);
+    expect(suite.total).toBe(12);
+    expect(suite.passedCount).toBe(12);
     expect(suite.failedCount).toBe(0);
     expect(suite.passed).toBe(true);
   }, 60_000);

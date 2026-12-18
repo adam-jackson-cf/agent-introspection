@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 
 export interface SandboxWorld {
   readonly rootDir: string;
@@ -208,5 +208,50 @@ export function snapshotTree(
     }
   };
   walkDir(rootDir);
+  return out;
+}
+
+export function normalizeSandboxText(
+  text: string,
+  world: SandboxWorld,
+): string {
+  return text
+    .replaceAll(world.homeDir, "<SANDBOX_HOME>")
+    .replaceAll(world.rootDir, "<SANDBOX_ROOT>")
+    .replaceAll(basename(world.rootDir), "<SANDBOX_DIR>");
+}
+
+export function tryParseJsonStdout(
+  label: string,
+  stdout: string,
+  world: SandboxWorld,
+):
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly note: string } {
+  try {
+    return { ok: true, value: JSON.parse(normalizeSandboxText(stdout, world)) };
+  } catch (err) {
+    return {
+      ok: false,
+      note: `${label} stdout is not valid JSON: ${String(err)}`,
+    };
+  }
+}
+
+export function parseJsonTreeEntries(
+  files: Readonly<Record<string, string>>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [rel, raw] of Object.entries(files)) {
+    if (rel.endsWith(".json")) {
+      try {
+        out[rel] = JSON.parse(raw);
+        continue;
+      } catch {
+        // Fall through to raw text comparison for malformed JSON files.
+      }
+    }
+    out[rel] = raw;
+  }
   return out;
 }

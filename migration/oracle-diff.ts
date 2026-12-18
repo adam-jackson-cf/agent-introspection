@@ -26,7 +26,14 @@ import {
   type DiffEntry,
   type KnownDrift,
 } from "./compare";
-import { createSandboxWorld, snapshotTree, type SandboxWorld } from "./sandbox";
+import {
+  createSandboxWorld,
+  normalizeSandboxText,
+  parseJsonTreeEntries,
+  snapshotTree,
+  tryParseJsonStdout,
+  type SandboxWorld,
+} from "./sandbox";
 
 export interface CommandSpec {
   readonly bin: string;
@@ -75,12 +82,6 @@ export function parseCommandSpec(raw: string): CommandSpec {
   return { bin, prefixArgs: parts.slice(1) };
 }
 
-function normalizeSandboxText(text: string, world: SandboxWorld): string {
-  return text
-    .replaceAll(world.homeDir, "<SANDBOX_HOME>")
-    .replaceAll(world.rootDir, "<SANDBOX_ROOT>");
-}
-
 function runInWorld(
   spec: CommandSpec,
   args: readonly string[],
@@ -125,33 +126,20 @@ function compareStdout(input: StdoutComparisonInput): {
     candidateWorld,
     options,
   } = input;
-  const notes: string[] = [];
   if (scenario.expectJson !== true) {
     const oText = normalizeSandboxText(oracleOut.stdout, oracleWorld).trim();
     const cText = normalizeSandboxText(
       candidateOut.stdout,
       candidateWorld,
     ).trim();
-    if (oText !== cText) {
-      return {
-        diffs: [
-          { path: "$.stdout", kind: "value", expected: oText, actual: cText },
-        ],
-        allowedDrifts: [],
-        notes,
-      };
-    }
-    return { diffs: [], allowedDrifts: [], notes };
+    const diffs: DiffEntry[] =
+      oText === cText
+        ? []
+        : [{ path: "$.stdout", kind: "value", expected: oText, actual: cText }];
+    return { diffs, allowedDrifts: [], notes: [] };
   }
-
-  let expectedJson: unknown;
-  let actualJson: unknown;
-  try {
-    expectedJson = JSON.parse(
-      normalizeSandboxText(oracleOut.stdout, oracleWorld),
-    );
-  } catch (err) {
-    notes.push(`oracle stdout is not valid JSON: ${String(err)}`);
+  const expParsed = tryParseJsonStdout("oracle", oracleOut.stdout, oracleWorld);
+  if (!expParsed.ok) {
     return {
       diffs: [
         {
@@ -162,30 +150,29 @@ function compareStdout(input: StdoutComparisonInput): {
         },
       ],
       allowedDrifts: [],
-      notes,
+      notes: [expParsed.note],
     };
   }
-  try {
-    actualJson = JSON.parse(
-      normalizeSandboxText(candidateOut.stdout, candidateWorld),
-    );
-  } catch (err) {
-    notes.push(`candidate stdout is not valid JSON: ${String(err)}`);
+  const actParsed = tryParseJsonStdout(
+    "candidate",
+    candidateOut.stdout,
+    candidateWorld,
+  );
+  if (!actParsed.ok) {
     return {
       diffs: [
         {
           path: "$.stdout",
           kind: "type",
-          expected: expectedJson,
+          expected: expParsed.value,
           actual: candidateOut.stdout,
         },
       ],
       allowedDrifts: [],
-      notes,
+      notes: [actParsed.note],
     };
   }
-
-  const cmp = compareJson(expectedJson, actualJson, {
+  const cmp = compareJson(expParsed.value, actParsed.value, {
     suite: scenario.id,
     floatEpsilon: options.floatEpsilon ?? 1e-6,
     ignorePaths: new Set(scenario.ignorePaths ?? []),
@@ -194,7 +181,7 @@ function compareStdout(input: StdoutComparisonInput): {
   return {
     diffs: [...cmp.diffs],
     allowedDrifts: [...cmp.allowedDrifts],
-    notes,
+    notes: [],
   };
 }
 
@@ -239,10 +226,15 @@ export function runScenario(
     diffs.push(...stdoutCmp.diffs);
     notes.push(...stdoutCmp.notes);
 
-    const fsCmp = compareJson(oracleOut.homeFiles, candidateOut.homeFiles, {
-      suite: `${scenario.id}:fs`,
-      knownDrifts: options.knownDrifts ?? [],
-    });
+    const fsCmp = compareJson(
+      parseJsonTreeEntries(oracleOut.homeFiles),
+      parseJsonTreeEntries(candidateOut.homeFiles),
+      {
+        suite: `${scenario.id}:fs`,
+        floatEpsilon: options.floatEpsilon ?? 1e-6,
+        knownDrifts: options.knownDrifts ?? [],
+      },
+    );
     for (const diff of fsCmp.diffs) {
       diffs.push({ ...diff, path: `$.home_fs${diff.path.slice(1)}` });
     }
