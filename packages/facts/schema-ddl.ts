@@ -65,7 +65,9 @@ function renderSelectTemplate(selectFile: string): string {
     canonical_log_service: canonicalServiceSql(
       "resource.`service.name`::String",
     ),
-    canonical_span_service: canonicalServiceSql("serviceName"),
+    canonical_span_service: canonicalServiceSql(
+      "distributed_signoz_index_v3.serviceName",
+    ),
     ...redactSqlParts(),
   };
   const rendered = fill(select, values);
