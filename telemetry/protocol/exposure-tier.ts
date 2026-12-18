@@ -48,7 +48,7 @@ const TOKEN_TRAILING_QUOTE_RE = /["';,)]+$/;
 const SENSITIVE_ENV_RE = /(?:^|[/\\])\.env(?:\.[^/\\]+)?$/i;
 const SAFE_ENV_EXAMPLE_RE = /\.env\.(?:example|sample|template|dist)$/i;
 const SENSITIVE_KEY_RE =
-  /(?:^|[/\\])(?:\.ssh[/\\][^/\\]+|id_(?:rsa|ed25519|ecdsa))$|[/\\][^/\\]+\.(?:pem|key|p12|pfx)$/i;
+  /(?:^|[/\\])(?:\.ssh[/\\][^/\\]+|id_(?:rsa|ed25519|ecdsa))$|(?:^|[/\\])[^/\\]+\.(?:pem|key|p12|pfx)$/i;
 const SAFE_SSH_FILE_RE =
   /(?:(?:^|[/\\])\.ssh[/\\](?:config|known_hosts|authorized_keys|environment|rc)|\.pub)$/i;
 const SENSITIVE_CREDENTIAL_FILE_RE =

@@ -496,7 +496,7 @@ WITH
                                     AND arrayExists(
                                         t -> (
                                             match(t, '(?i)(?:^|[/\\\\])(?:\\.ssh[/\\\\][^/\\\\]+|id_(?:rsa|ed25519|ecdsa))$')
-                                            OR match(t, '(?i)[/\\\\][^/\\\\]+\\.(?:pem|key|p12|pfx)$')
+                                            OR match(t, '(?i)(?:^|[/\\\\])[^/\\\\]+\\.(?:pem|key|p12|pfx)$')
                                         )
                                         AND NOT match(t, '(?i)(?:(?:^|[/\\\\])\\.ssh[/\\\\](?:config|known_hosts|authorized_keys|environment|rc)|\\.pub)$'),
                                         targets
@@ -609,7 +609,7 @@ SELECT
             OR (
                 (
                     match(t, '(?i)(?:^|[/\\\\])(?:\\.ssh[/\\\\][^/\\\\]+|id_(?:rsa|ed25519|ecdsa))$')
-                    OR match(t, '(?i)[/\\\\][^/\\\\]+\\.(?:pem|key|p12|pfx)$')
+                    OR match(t, '(?i)(?:^|[/\\\\])[^/\\\\]+\\.(?:pem|key|p12|pfx)$')
                 )
                 AND NOT match(t, '(?i)(?:(?:^|[/\\\\])\\.ssh[/\\\\](?:config|known_hosts|authorized_keys|environment|rc)|\\.pub)$')
             )

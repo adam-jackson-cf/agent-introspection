@@ -4413,6 +4413,10 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       "tests/fixtures/secret.yaml",
       "tests/fixtures/app_secrets.toml",
       "tests/fixtures/service_credentials.json",
+      "server.key",
+      "certificate.p12",
+      "bundle.pfx",
+      "server.pem",
     ];
     for (const target of sensitiveUnderTests) {
       expect(
