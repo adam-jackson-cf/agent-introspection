@@ -58,7 +58,7 @@ WITH
             {exposure_scan_kv_secret} AS scan_kv_secret,
             {exposure_scan_email} AS scan_email
         SELECT
-            canonical_service AS serviceName,
+            canonical_service AS harness,
             timestamp,
             traceID,
             spanID,
@@ -177,7 +177,7 @@ WITH
             AND ({window})
     )
 SELECT
-    serviceName AS harness,
+    harness,
     timestamp AS ts,
     toString(traceID) AS trace_id,
     spanID AS span_id,
