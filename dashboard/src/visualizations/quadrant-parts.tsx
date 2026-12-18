@@ -63,7 +63,14 @@ export function QuadrantReadout({
   unitLabel: string;
   emptyHint: string;
 }) {
-  if (!point) return <span className="pm-readout-hint">{emptyHint}</span>;
+  if (!point) {
+    return (
+      <span className="pm-readout-hint" title={emptyHint}>
+        {emptyHint}
+      </span>
+    );
+  }
+  const unitText = fmtUnit(point.tasks, unitLabel);
   const xText = (xSpec.readoutFormat ?? xSpec.format)(point.x);
   const yText = (ySpec.readoutFormat ?? ySpec.format)(point.y);
   const near = neighbors ?? [];
@@ -74,11 +81,21 @@ export function QuadrantReadout({
           .map((n) => n.label)
           .join(", ")}${near.length > 2 ? ", …" : ""})`
       : null;
+  const fullSummary = [
+    point.label,
+    unitText,
+    xText,
+    yText,
+    point.detail,
+    nearSummary,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
-    <span className="pm-readout-live">
+    <span className="pm-readout-live" title={fullSummary}>
       <strong>{point.label}</strong>
       <span className="pm-sep">·</span>
-      <span>{fmtUnit(point.tasks, unitLabel)}</span>
+      <span>{unitText}</span>
       <span className="pm-sep">·</span>
       <span>{xText}</span>
       <span className="pm-sep">·</span>

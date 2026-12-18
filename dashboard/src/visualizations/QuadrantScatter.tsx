@@ -169,20 +169,23 @@ export function QuadrantScatter({
 
   const { isHovering, activePt, neighbors, basePoints, topPoints, clippedNow } =
     partitionQuadrantLayers(layout.placed, selectedId, hoveredId);
+  const frameTitle =
+    subtitle ?? `Top-right = ${quadrants.topRight.toLowerCase()}`;
   const ptr = zoom.makePointerHandlers({
     xDomain: layout.xDomain,
     yDomain: layout.yDomain,
     xWarp: layout.xWarp,
     yWarp: layout.yWarp,
     placed: layout.placed,
+    hoveredId,
     onVoronoiHover: setHoveredId,
   });
 
   return (
     <div className="qs-wrap">
-      <div className="pm-top-bar">
+      <div className="pm-top-bar qs-top-bar">
         <EvidenceLegend unitLabel={unitLabel} />
-        <div className="pm-readout">
+        <div className="pm-readout qs-readout" aria-live="polite">
           <QuadrantReadout
             point={activePt}
             neighbors={neighbors}
@@ -199,8 +202,8 @@ export function QuadrantScatter({
       </div>
       <div className="pm-svg-frame">
         <div className="qs-frame-head">
-          <span>
-            {subtitle ?? `Top-right = ${quadrants.topRight.toLowerCase()}`}
+          <span className="qs-frame-title" title={frameTitle}>
+            {frameTitle}
           </span>
           {points.length > 0 && (
             <QuadrantToolbarControls
@@ -242,23 +245,28 @@ export function QuadrantScatter({
             yLabel={yAxis.label}
           />
           <g className="qs-dots-layer">
-            {basePoints.map((pt) => (
-              <QuadrantDotMarker
-                key={`d-${pt.id}`}
-                pt={pt}
-                xSpec={xAxis}
-                ySpec={yAxis}
-                selected={false}
-                hovered={false}
-                dimmed={isHovering}
-                interactive={Boolean(onSelect)}
-                unitLabel={unitLabel}
-                onHover={setHoveredId}
-                onSelect={onSelect}
-              />
-            ))}
+            {layout.placed.map((pt) => {
+              const isSel = pt.id === selectedId;
+              const isHov = pt.id === hoveredId;
+              return (
+                <QuadrantDotMarker
+                  key={`d-${pt.id}`}
+                  pt={pt}
+                  xSpec={xAxis}
+                  ySpec={yAxis}
+                  selected={isSel}
+                  hovered={isHov}
+                  dimmed={isHovering && !isHov}
+                  visualHidden={isSel || isHov}
+                  interactive={Boolean(onSelect)}
+                  unitLabel={unitLabel}
+                  onFocusHover={setHoveredId}
+                  onSelect={onSelect}
+                />
+              );
+            })}
           </g>
-          <g className="qs-labels-layer">
+          <g className="qs-labels-layer" pointerEvents="none">
             {basePoints
               .filter((pt) => pt.showLabel)
               .map((pt) => (
@@ -269,8 +277,6 @@ export function QuadrantScatter({
                   ySpec={yAxis}
                   active={false}
                   dimmed={isHovering}
-                  onHover={setHoveredId}
-                  onSelect={onSelect}
                 />
               ))}
           </g>
@@ -280,9 +286,6 @@ export function QuadrantScatter({
             yAxis={yAxis}
             selectedId={selectedId}
             hoveredId={hoveredId}
-            unitLabel={unitLabel}
-            onHover={setHoveredId}
-            onSelect={onSelect}
           />
           <DragSelectionRect drag={zoom.drag} />
         </svg>

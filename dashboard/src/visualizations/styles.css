@@ -13,15 +13,63 @@
   gap: 8px;
 }
 
+/* Fixed-height stacked top bar so hover readouts never wrap into new rows or shift the plot */
+.pm-top-bar.qs-top-bar {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+
+.qs-top-bar .qs-legend-ramp {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  height: 18px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.pm-readout.qs-readout {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 20px;
+  min-height: 20px;
+  line-height: 20px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pm-readout.qs-readout .pm-readout-live {
+  display: inline;
+  white-space: nowrap;
+}
+
+.pm-readout.qs-readout .pm-sep {
+  margin: 0 5px;
+}
+
 .qs-frame-head {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 10px;
+  gap: 8px 10px;
+  min-height: 22px;
   font-family: var(--type-mono-family);
   font-size: var(--type-caption-size);
   color: var(--color-muted);
+}
+
+.qs-frame-title {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .qs-controls {
@@ -181,6 +229,10 @@
 .pm-axis-title,
 .pm-dot-label {
   font-size: 12px;
+}
+
+.pm-dot-label.is-active {
+  stroke-width: 4.5px;
 }
 
 .pm-radar-ring-alt {

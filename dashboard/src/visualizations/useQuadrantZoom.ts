@@ -120,6 +120,7 @@ export function useQuadrantZoom(opts: {
     xWarp: AxisWarp;
     yWarp: AxisWarp;
     placed: PlacedQuadrantPoint[];
+    hoveredId: string | null;
     onVoronoiHover: (id: string | null) => void;
   }) => ({
     onPointerDown: (e: PointerEvent<SVGSVGElement>) => {
@@ -139,8 +140,22 @@ export function useQuadrantZoom(opts: {
         setDrag((cur) => (cur ? { ...cur, x1, y1 } : null));
         return;
       }
+      const target = e.target instanceof Element ? e.target : null;
+      const directDotId = target
+        ?.closest("[data-qs-dot-id]")
+        ?.getAttribute("data-qs-dot-id");
+      if (directDotId) {
+        cfg.onVoronoiHover(directDotId);
+        return;
+      }
       if (insideBounds(raw, bounds)) {
-        const hit = findNearestPoint(cfg.placed, raw.x, raw.y);
+        const hit = findNearestPoint(
+          cfg.placed,
+          raw.x,
+          raw.y,
+          30,
+          cfg.hoveredId,
+        );
         cfg.onVoronoiHover(hit ? hit.id : null);
       } else {
         cfg.onVoronoiHover(null);

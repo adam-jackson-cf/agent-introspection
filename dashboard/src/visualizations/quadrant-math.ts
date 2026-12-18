@@ -287,16 +287,29 @@ export function findNearestPoint(
   px: number,
   py: number,
   maxRadius = 30,
+  preferredId?: string | null,
 ): PlacedQuadrantPoint | null {
   let best: PlacedQuadrantPoint | null = null;
-  let bestDist = maxRadius;
+  let bestDist = Infinity;
+  let preferred: PlacedQuadrantPoint | null = null;
+  let preferredDist = Infinity;
   for (const pt of placed) {
     const d = Math.hypot(pt.cx - px, pt.cy - py);
+    if (d > maxRadius) continue;
     const effective = d - (14 - pt.visual.radius) * 0.08;
-    if (d <= maxRadius && effective < bestDist) {
+    // Use <= so exact coordinate/radius ties resolve to the last dot in `placed`,
+    // matching SVG paint order (top-most dot in `.qs-dots-layer`).
+    if (effective <= bestDist) {
       bestDist = effective;
       best = pt;
     }
+    if (preferredId && pt.id === preferredId) {
+      preferred = pt;
+      preferredDist = effective;
+    }
+  }
+  if (preferred && preferredDist <= bestDist + 0.5) {
+    return preferred;
   }
   return best;
 }

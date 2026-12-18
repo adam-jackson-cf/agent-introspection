@@ -73,9 +73,10 @@ export function QuadrantDotMarker({
   selected,
   hovered,
   dimmed,
+  visualHidden = false,
   interactive,
   unitLabel,
-  onHover,
+  onFocusHover,
   onSelect,
 }: {
   pt: PlacedQuadrantPoint;
@@ -84,9 +85,12 @@ export function QuadrantDotMarker({
   selected: boolean;
   hovered: boolean;
   dimmed: boolean;
+  visualHidden?: boolean;
   interactive: boolean;
   unitLabel: string;
-  onHover: (id: string | null) => void;
+  onFocusHover: (
+    next: string | null | ((cur: string | null) => string | null),
+  ) => void;
   onSelect: ((id: string) => void) | undefined;
 }) {
   const active = selected || hovered;
@@ -111,10 +115,11 @@ export function QuadrantDotMarker({
           ? "qs-dot-group pm-dot-group is-dim"
           : "qs-dot-group pm-dot-group"
       }
+      data-qs-dot-id={pt.id}
       data-offscale={pt.offscale ? "true" : undefined}
       aria-label={`${pt.label}: ${fmtDotUnit(pt.tasks, unitLabel)}`}
-      onMouseEnter={() => onHover(pt.id)}
-      onMouseLeave={() => onHover(null)}
+      onFocus={() => onFocusHover(pt.id)}
+      onBlur={() => onFocusHover((cur) => (cur === pt.id ? null : cur))}
       onClick={handleSelect}
       onKeyDown={(e) => {
         if (interactive && (e.key === "Enter" || e.key === " ")) {
@@ -125,7 +130,7 @@ export function QuadrantDotMarker({
     >
       <title>{formatDotTitle(pt, xSpec, ySpec, unitLabel)}</title>
       <circle cx={pt.cx} cy={pt.cy} r={hitR} fill="transparent" />
-      {selected && (
+      {!visualHidden && selected && (
         <circle
           cx={pt.cx}
           cy={pt.cy}
@@ -136,7 +141,7 @@ export function QuadrantDotMarker({
           strokeDasharray="3 2"
         />
       )}
-      <QuadrantMarkerShape pt={pt} active={active} />
+      {!visualHidden && <QuadrantMarkerShape pt={pt} active={active} />}
     </g>
   );
 }
@@ -147,16 +152,12 @@ export function QuadrantDotLabel({
   ySpec,
   active,
   dimmed,
-  onHover,
-  onSelect,
 }: {
   pt: PlacedQuadrantPoint;
   xSpec: QuadrantAxisSpec;
   ySpec: QuadrantAxisSpec;
   active: boolean;
   dimmed: boolean;
-  onHover: (id: string | null) => void;
-  onSelect: ((id: string) => void) | undefined;
 }) {
   const labelText = pt.offscale
     ? `${offscaleArrow(pt, xSpec, ySpec)} ${pt.label}`
@@ -165,12 +166,7 @@ export function QuadrantDotLabel({
   return (
     <g
       className={dimmed ? "qs-dot-group is-dim" : "qs-dot-group"}
-      onMouseEnter={() => onHover(pt.id)}
-      onMouseLeave={() => onHover(null)}
-      onClick={(e) => {
-        e.stopPropagation();
-        onSelect?.(pt.id);
-      }}
+      pointerEvents="none"
     >
       {(pt.labelShifted || active) &&
         Math.hypot(pt.leaderX - pt.cx, pt.leaderY - pt.cy) >
@@ -197,48 +193,43 @@ export function QuadrantActiveLayer({
   yAxis,
   selectedId,
   hoveredId,
-  unitLabel,
-  onHover,
-  onSelect,
 }: {
   points: PlacedQuadrantPoint[];
   xAxis: QuadrantAxisSpec;
   yAxis: QuadrantAxisSpec;
   selectedId?: string | null | undefined;
   hoveredId: string | null;
-  unitLabel: string;
-  onHover: (id: string | null) => void;
-  onSelect: ((id: string) => void) | undefined;
 }) {
   const isHovering = hoveredId !== null;
   return (
-    <g className="qs-active-layer">
+    <g className="qs-active-layer" pointerEvents="none" aria-hidden="true">
       {points.map((pt) => {
         const isHov = pt.id === hoveredId;
         const isSel = pt.id === selectedId;
         const dimSel = isHovering && !isHov;
         return (
-          <g key={`top-${pt.id}`}>
-            <QuadrantDotMarker
-              pt={pt}
-              xSpec={xAxis}
-              ySpec={yAxis}
-              selected={isSel}
-              hovered={isHov}
-              dimmed={dimSel}
-              interactive={Boolean(onSelect)}
-              unitLabel={unitLabel}
-              onHover={onHover}
-              onSelect={onSelect}
-            />
+          <g
+            key={`top-${pt.id}`}
+            className={dimSel ? "qs-dot-group is-dim" : "qs-dot-group"}
+          >
+            {isSel && (
+              <circle
+                cx={pt.cx}
+                cy={pt.cy}
+                r={pt.visual.radius + 4}
+                fill="none"
+                stroke="var(--color-text)"
+                strokeWidth={1.6}
+                strokeDasharray="3 2"
+              />
+            )}
+            <QuadrantMarkerShape pt={pt} active={isHov || isSel} />
             <QuadrantDotLabel
               pt={pt}
               xSpec={xAxis}
               ySpec={yAxis}
               active={isHov || isSel}
               dimmed={dimSel}
-              onHover={onHover}
-              onSelect={onSelect}
             />
           </g>
         );

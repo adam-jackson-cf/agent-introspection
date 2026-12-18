@@ -314,6 +314,111 @@ describe("QuadrantScatter spread scale, label avoidance, and zoom resilience", (
     expect(z4.min).toBe(37.5);
     expect(z4.max).toBe(62.5);
   });
+
+  test("overlapping identical dots resolve consistently with SVG top-most paint order and avoid hover flicker", () => {
+    // Mirrors Verification map: multiple 1-task projects stacked at (0%, 100%)
+    const stacked: QuadrantPoint[] = [
+      {
+        id: "research-blog",
+        label: "research-blog",
+        x: 0,
+        y: 100,
+        tasks: 1,
+        lowHistory: true,
+        detail: "0 red · 0 bypasses",
+      },
+      {
+        id: "eval:enaible-sandboxes",
+        label: "eval:enaible-sandboxes",
+        x: 0,
+        y: 100,
+        tasks: 1,
+        lowHistory: true,
+        detail: "0 red · 0 bypasses",
+      },
+      {
+        id: "warrior-cats",
+        label: "warrior-cats",
+        x: 0,
+        y: 100,
+        tasks: 1,
+        lowHistory: true,
+        detail: "0 red · 0 bypasses",
+      },
+    ];
+    const placed = placeQuadrantPoints({
+      points: stacked,
+      xSpec: {
+        label: "Abandoned red + bypass rate",
+        lowerRight: true,
+        format: (v) => `${v.toFixed(1)}%`,
+      },
+      ySpec: {
+        label: "Verified after edit",
+        higherUp: true,
+        min: 0,
+        max: 100,
+        format: (v) => `${Math.round(v)}%`,
+      },
+      bounds: BOUNDS,
+    }).placed;
+
+    const topDomDot = placed[placed.length - 1]!;
+    // Exact coordinate & radius tie picks the top-most painted dot (last in placed)
+    const initialHit = findNearestPoint(placed, topDomDot.cx, topDomDot.cy);
+    expect(initialHit?.id).toBe(topDomDot.id);
+
+    // Passing preferredId preserves the hovered dot across tiny pointer jitter
+    const firstDot = placed[0]!;
+    const stableHit = findNearestPoint(
+      placed,
+      firstDot.cx + 0.25,
+      firstDot.cy - 0.25,
+      30,
+      firstDot.id,
+    );
+    expect(stableHit?.id).toBe(firstDot.id);
+
+    // Fixed-height top bar + non-interactive active overlay + stable dots layer prevent layout shift & hover ping-pong
+    const html = renderToStaticMarkup(
+      <QuadrantScatter
+        points={stacked}
+        selectedId="warrior-cats"
+        onSelect={() => {}}
+        ariaLabel="Verification map"
+        subtitle="Project verification discipline vs. abandoned-red & bypass rate"
+        xAxis={{
+          label: "Abandoned red + bypass rate",
+          lowerRight: true,
+          format: (v) => `${v.toFixed(1)}%`,
+        }}
+        yAxis={{
+          label: "Verified after edit",
+          higherUp: true,
+          min: 0,
+          max: 100,
+          format: (v) => `${Math.round(v)}%`,
+        }}
+        quadrants={{
+          topRight: "Exemplar discipline",
+          topLeft: "Verified w/ bypasses",
+          bottomRight: "Low verify, low bypass",
+          bottomLeft: "Needs guardrails",
+        }}
+      />,
+    );
+    expect(html).toContain('class="pm-top-bar qs-top-bar"');
+    expect(html).toContain('class="pm-readout qs-readout"');
+    expect(html).toContain('class="qs-frame-title"');
+    expect(html).toContain(
+      'class="qs-active-layer" pointer-events="none" aria-hidden="true"',
+    );
+    expect(html).toContain('class="qs-labels-layer" pointer-events="none"');
+    // All 3 dots remain stably mounted in qs-dots-layer even when one is selected
+    for (const pt of stacked) {
+      expect(html).toContain(`data-qs-dot-id="${pt.id}"`);
+    }
+  });
 });
 
 describe("DailyChart Y-axis zoom under extreme spikes", () => {
