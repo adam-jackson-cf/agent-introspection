@@ -2,18 +2,18 @@
 
 Single-machine host install (or reinstall after facts-store changes). Finish this workflow on the host before following the [additional machines workflow](additional-machines-workflow.md). For containerized Docker or Podman host deployment, see [`deploy/README.md`](../../../../deploy/README.md).
 
-Run commands from the repository root (or pass `--repo <path>`). Check `agent-introspection setup --help` for the full flag list.
+Run `agent-introspection` from anywhere when installed via `@adam-jackson-cf/agent-introspection` (it auto-discovers its sibling pre-built `dashboard/` and `telemetry/` bundles), or from a repository checkout (or pass `--repo <path>`). Check `agent-introspection setup --help` for the full flag list.
 
 ## Requirements
 
 - Self-hosted SigNoz with ClickHouse 24.10+ (SigNoz Cloud and multi-node clusters are unsupported).
 - ClickHouse HTTP reachable locally (loopback IP, `localhost`, `*.localhost`, or `*.orb.local`), or a remote/container ClickHouse with `--allow-remote-clickhouse`. If local ClickHouse HTTP is unpublished, the user may opt in to `.agents/skills/introspection-onboarding/scripts/signoz/docker-compose.clickhouse-http.yaml` (requires Compose 2.24.4+).
-- Node.js ≥18 for `dist/agent-introspection.mjs`, `relay.mjs`, `gateway.mjs`, and the pre-built dashboard (`dashboard/dist/server.mjs`), plus [Bun](https://bun.sh) if building bundles from source.
+- Node.js ≥18 only when installed from `@adam-jackson-cf/agent-introspection` (includes CLI, pre-built dashboard, `relay.mjs`/`gateway.mjs`, and skills), plus [Bun](https://bun.sh) only if building bundles from a source checkout.
 - ClickHouse user with `SELECT` on `signoz_traces.*`, `signoz_logs.*`, `system.view_refreshes` and DDL/DML on `introspection.*`.
 
 ## Steps
 
-1. **Build & install CLI:** `bun telemetry/build.ts && bun packages/cli/build.ts` (creates executable `dist/agent-introspection.mjs`; symlink or copy onto `PATH` as `agent-introspection`, or run `node dist/agent-introspection.mjs`), then verify `agent-introspection --help`.
+1. **Install CLI & skills:** install `@adam-jackson-cf/agent-introspection` (from GitHub Releases `.tgz`, GitHub Packages, or your enterprise npm mirror) and register skills via `agent-introspection skills install`; or build from a git checkout with `bun telemetry/build.ts && bun packages/cli/build.ts`. Verify `agent-introspection --help`.
 2. **Detect SigNoz:** `agent-introspection signoz detect` (checks Docker or Podman; pass `--clickhouse-url` / `--otlp-endpoint` for non-default endpoints). Connect to any existing SigNoz without modifying it.
 3. **Install SigNoz (only on explicit user request when none exists):** run `bash .agents/skills/introspection-onboarding/scripts/signoz/install-signoz.sh --dry-run`, show the plan, and run without `--dry-run` only after confirmation (see [SigNoz scripts README](../scripts/signoz/README.md)).
 4. **Confirm user decisions** (never ask them to paste a secret):

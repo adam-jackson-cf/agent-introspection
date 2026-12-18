@@ -20,7 +20,7 @@ Forward harness telemetry and hooks from another machine (no local SigNoz or fac
 
 ## On each additional machine (Node.js ≥18 only)
 
-1. **Copy and install `relay.mjs`:** copy `telemetry/dist/relay.mjs` (verify against `telemetry/dist/relay.mjs.sha256`), preview with `--dry-run`, confirm, then run without `--dry-run` (pass `--proxy` so native OTLP routes through the loopback scrubber while `:4318` stays loopback-only on the host):
+1. **Copy and install `relay.mjs`:** download `relay.mjs` + `relay.mjs.sha256` from GitHub Releases (or copy `telemetry/relay.mjs` from `@adam-jackson-cf/agent-introspection` / `telemetry/dist/relay.mjs` from a checkout), verify its SHA-256 checksum, preview with `--dry-run`, confirm, then run without `--dry-run` (pass `--proxy` so native OTLP routes through the loopback scrubber while `:4318` stays loopback-only on the host):
 
    ```bash
    AGENT_INTROSPECTION_RELAY_AUTH_TOKEN="<token>" \

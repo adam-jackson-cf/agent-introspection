@@ -23,6 +23,7 @@ import { addHarnessParser, harnessCommand } from "./harness";
 import { addProducersParser, producersCommand } from "./producers";
 import { addSetupParser, setupCommand } from "./setup";
 import { addSignozParser, signozCommand } from "./signoz";
+import { addSkillsParser, skillsCommand } from "./skills";
 
 function buildDashboardServiceOps(ctx: CliContext): DashboardServiceOps {
   return {
@@ -30,6 +31,7 @@ function buildDashboardServiceOps(ctx: CliContext): DashboardServiceOps {
       (await installDashboardService(config, repoPath, {
         configPath,
         host: ctx.scheduler,
+        env: ctx.env,
       })) as unknown as Record<string, unknown>,
     status: async (options) =>
       (await statusDashboardService(ctx.scheduler, {
@@ -73,6 +75,7 @@ export const ONBOARDING_HANDLERS: Readonly<Record<string, Handler>> = {
   dashboard: runDashboard,
   doctor: (args, ctx) => doctorCommand(args, ctx),
   setup: (args, ctx) => setupCommand(args, ctx),
+  skills: (args, ctx) => skillsCommand(args, ctx),
 };
 
 /** Register all onboarding subcommand parsers on the root CLI parser. */
@@ -83,4 +86,5 @@ export function addOnboardingParsers(commands: SubparsersBuilder): void {
   addDashboardParser(commands);
   addDoctorParser(commands);
   addSetupParser(commands);
+  addSkillsParser(commands);
 }

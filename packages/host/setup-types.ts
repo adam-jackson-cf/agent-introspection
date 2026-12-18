@@ -26,7 +26,7 @@ export interface SetupOptions {
   readonly installSchedule?: boolean | undefined;
   readonly dashboard?: boolean | undefined;
   readonly dashboardPort?: number | null | undefined;
-  readonly repo?: string | undefined;
+  readonly repo?: string | null | undefined;
   readonly dryRun?: boolean | undefined;
   readonly omp?: OmpProgram | undefined;
   readonly scheduler?: SchedulerHost | undefined;
@@ -50,7 +50,7 @@ export interface NormalizedSetupOptions {
   readonly installSchedule: boolean;
   readonly dashboard: boolean;
   readonly dashboardPort: number | null;
-  readonly repo: string;
+  readonly repo: string | null;
   readonly dryRun: boolean;
   readonly omp: OmpProgram;
   readonly scheduler: SchedulerHost;
@@ -104,7 +104,7 @@ function defaultNormalizedOptions(): NormalizedSetupOptions {
     installSchedule: true,
     dashboard: true,
     dashboardPort: null,
-    repo: ".",
+    repo: null,
     dryRun: false,
     omp: SYSTEM_OMP,
     scheduler: SYSTEM_HOST,

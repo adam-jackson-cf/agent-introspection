@@ -103,7 +103,7 @@ export type SessionPageInput = Partial<SessionPage>;
 export interface DashboardServiceOps {
   readonly install: (
     config: AppConfig,
-    repoPath: string,
+    repoPath: string | null,
     configPath: string | null,
   ) => Record<string, unknown> | Promise<Record<string, unknown>>;
   readonly status: (options: {

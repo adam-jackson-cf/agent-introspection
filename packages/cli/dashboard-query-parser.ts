@@ -184,12 +184,12 @@ export function addDashboardParser(commands: SubparsersBuilder): void {
 
   const install = dashboard.addParser("install", {
     help:
-      "build the dashboard in a checkout and (re)start its service on 127.0.0.1 at " +
+      "build or serve the dashboard and (re)start its service on 127.0.0.1 at " +
       "[dashboard] port (default 4173)",
   });
   install.addOption("--repo", {
-    defaultValue: ".",
-    help: "the agent-introspection checkout to build and serve from (default: here)",
+    defaultValue: null,
+    help: "agent-introspection checkout or pre-built dashboard directory (default: auto-detect)",
   });
 
   dashboard.addParser("status", {

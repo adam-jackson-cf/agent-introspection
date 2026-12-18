@@ -162,7 +162,7 @@ async function dispatchServiceSubcommand(
   }
   return await ops.install(
     appConfig(args),
-    strArg(args, "repo", "."),
+    optStrArg(args, "repo"),
     configPath,
   );
 }

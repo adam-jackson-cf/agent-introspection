@@ -310,7 +310,10 @@ describe("dashboard query CLI against local mock node:http server", () => {
       DashboardUnavailableError,
     );
     const serviceOps = {
-      install: (_cfg: unknown, repo: string) => ({ action: "install", repo }),
+      install: (_cfg: unknown, repo: string | null) => ({
+        action: "install",
+        repo,
+      }),
       status: () => ({ action: "status" }),
       remove: () => ({ action: "remove" }),
     };

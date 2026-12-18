@@ -24,6 +24,7 @@ import {
   SYSTEM_BUN,
   waitHttpReady,
   type BunProgram,
+  type DashboardDirectoryOptions,
   type HttpGet,
   type ReadinessResult,
 } from "./dashboard-service-probe";
@@ -53,6 +54,7 @@ export interface DashboardInstallOptions {
   readonly httpGet?: HttpGet | undefined;
   readonly readyTimeout?: number | undefined;
   readonly sleep?: ((seconds: number) => Promise<void> | void) | undefined;
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
 }
 
 export interface DashboardInstallResult {
@@ -98,22 +100,27 @@ function requireNoPassword(config: AppConfig): void {
 
 export function prepareBuild(
   config: AppConfig,
-  repo: string,
+  repo: string | null | undefined,
   program: BunProgram,
+  dirOptions?: DashboardDirectoryOptions,
 ): readonly [string, string] {
   requireHost(config, "the dashboard reads the host's ClickHouse");
-  const directory = dashboardDirectory(repo);
+  const directory = dashboardDirectory(repo, dirOptions);
   const [runtime] = resolveDashboardRuntime(directory, program);
   return [directory, runtime];
 }
 
 export function check(
   config: AppConfig,
-  repo: string,
+  repo: string | null | undefined,
   host: SchedulerHost,
   program: BunProgram,
+  dirOptions?: DashboardDirectoryOptions,
 ): readonly ["launchd" | "systemd", string, string] {
-  const [directory, bun] = prepareBuild(config, repo, program);
+  const [directory, bun] = prepareBuild(config, repo, program, {
+    home: host.home,
+    ...dirOptions,
+  });
   requireNoPassword(config);
   return [platformScheduler(host), directory, bun];
 }
@@ -143,24 +150,28 @@ function startDashboardService(
   );
 }
 
-function normalizeInstallOptions(options?: DashboardInstallOptions) {
+function normalizeInstallOptions(options: DashboardInstallOptions = {}) {
   return {
-    host: options?.host ?? SYSTEM_HOST,
-    program: options?.program ?? SYSTEM_BUN,
-    configPath: options?.configPath ?? null,
-    httpGet: options?.httpGet,
-    readyTimeout: options?.readyTimeout,
-    sleep: options?.sleep,
+    host: options.host ?? SYSTEM_HOST,
+    program: options.program ?? SYSTEM_BUN,
+    configPath: options.configPath ?? null,
+    httpGet: options.httpGet,
+    readyTimeout: options.readyTimeout,
+    sleep: options.sleep,
+    env: options.env,
   };
 }
 
 export async function install(
   config: AppConfig,
-  repo: string,
+  repo: string | null = null,
   options?: DashboardInstallOptions,
 ): Promise<DashboardInstallResult> {
   const opts = normalizeInstallOptions(options);
-  const [scheduler, directory] = check(config, repo, opts.host, opts.program);
+  const [scheduler, directory] = check(config, repo, opts.host, opts.program, {
+    home: opts.host.home,
+    env: opts.env,
+  });
   const [runtime, entry, needsBuild] = resolveDashboardRuntime(
     directory,
     opts.program,

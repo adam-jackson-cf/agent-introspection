@@ -1,30 +1,35 @@
 # Containerized Analytics Host stack for Agent Introspection.
 # Works with both `docker compose` and `podman compose`.
 #
-# Runs:
-#   - gateway:    zero-dep Node.js >=18 Telemetry Gateway (`telemetry/dist/gateway.mjs`)
-#   - dashboard:  zero-dep Node.js >=18 pre-built Web Dashboard (`dashboard/dist/server.mjs`)
-#   - facts-init: one-shot zero-dep Node.js >=18 CLI schema install (`dist/agent-introspection.mjs`) into SigNoz ClickHouse
+# Runs all three roles from one minimal non-root Node.js 22 Alpine image
+# (built via `deploy/Dockerfile`, or pulled from GHCR / an internal OCI mirror):
+#   - facts-init: one-shot CLI schema install into SigNoz ClickHouse
+#   - gateway:    zero-dep Telemetry Gateway (`telemetry/gateway.mjs`)
+#   - dashboard:  zero-dep pre-built Web Dashboard (`dashboard/server.mjs`)
 #
-# Prerequisites:
-#   - Built bundles: `bun telemetry/build.ts && bun packages/cli/build.ts && bun run --cwd dashboard build`
+# Configuration:
+#   - Set `INTROSPECTION_IMAGE` to pull from an internal OCI registry mirror
+#     (default: `ghcr.io/adam-jackson-cf/agent-introspection:0.1.0`), or pass
+#     `--build` from a source checkout.
 #   - Reachable SigNoz OTel collector (`OTLP_UPSTREAM`, default http://host.docker.internal:4318)
-#     and ClickHouse HTTP (`CLICKHOUSE_URL`, default http://host.docker.internal:8123)
+#     and ClickHouse HTTP (`CLICKHOUSE_URL`, default http://host.docker.internal:8123).
 #   - Set `INTROSPECTION_GATEWAY_AUTH_TOKENS` before exposing port 4320 beyond loopback.
+
+x-image: &introspection-image
+  image: ${INTROSPECTION_IMAGE:-ghcr.io/adam-jackson-cf/agent-introspection:0.1.0}
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
 
 services:
   facts-init:
-    image: node:22-alpine
-    working_dir: /app
-    volumes:
-      - ../dist/agent-introspection.mjs:/app/agent-introspection.mjs:ro
+    <<: *introspection-image
     environment:
       INTROSPECTION_CLICKHOUSE_URL: ${CLICKHOUSE_URL:-http://host.docker.internal:8123}
       INTROSPECTION_CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       INTROSPECTION_CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
       INTROSPECTION_HARNESSES: ${INTROSPECTION_HARNESSES:-claude-code,codex}
     command:
-      - node
       - -e
       - |
         const fs = require("node:fs");
@@ -54,7 +59,7 @@ services:
         fs.writeFileSync(cfg, lines.join("\n"), "utf8");
         const res = spawnSync(
           process.execPath,
-          ["/app/agent-introspection.mjs", "--config", cfg, "facts", "install"],
+          ["/opt/agent-introspection/bin/agent-introspection.mjs", "--config", cfg, "facts", "install"],
           { stdio: "inherit" },
         );
         process.exit(res.status ?? 1);
@@ -63,16 +68,13 @@ services:
     restart: "no"
 
   gateway:
-    image: node:22-alpine
-    working_dir: /app
-    volumes:
-      - ../telemetry/dist/gateway.mjs:/app/gateway.mjs:ro
+    <<: *introspection-image
     environment:
       INTROSPECTION_GATEWAY_LISTEN: 0.0.0.0:4320
       INTROSPECTION_GATEWAY_UPSTREAM: ${OTLP_UPSTREAM:-http://host.docker.internal:4318}
       INTROSPECTION_GATEWAY_AUTH_TOKENS: ${INTROSPECTION_GATEWAY_AUTH_TOKENS:-}
       INTROSPECTION_GATEWAY_PROMPT_EXPORT: ${INTROSPECTION_GATEWAY_PROMPT_EXPORT:-0}
-    command: ["node", "/app/gateway.mjs"]
+    command: ["/opt/agent-introspection/telemetry/gateway.mjs"]
     ports:
       - "${GATEWAY_BIND:-127.0.0.1:4320}:4320"
     extra_hosts:
@@ -80,20 +82,17 @@ services:
     restart: unless-stopped
 
   dashboard:
-    image: node:22-alpine
-    working_dir: /app
+    <<: *introspection-image
     depends_on:
       facts-init:
         condition: service_completed_successfully
-    volumes:
-      - ../dashboard/dist:/app:ro
     environment:
       INTROSPECTION_DASHBOARD_HOST: 0.0.0.0
       INTROSPECTION_CLICKHOUSE_URL: ${CLICKHOUSE_URL:-http://host.docker.internal:8123}
       INTROSPECTION_CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       INTROSPECTION_CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
       INTROSPECTION_ALLOW_REMOTE_CLICKHOUSE: "1"
-    command: ["node", "/app/server.mjs"]
+    command: ["/opt/agent-introspection/dashboard/server.mjs"]
     ports:
       - "${DASHBOARD_BIND:-127.0.0.1:4173}:4173"
     extra_hosts:

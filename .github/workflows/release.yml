@@ -1,0 +1,212 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build/publish (e.g. v0.1.0)"
+        type: string
+        required: true
+      dry_run:
+        description: "Build and smoke-test release artifacts without publishing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  package:
+    name: Build & verify scoped npm tarball and fleet bundles
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      is_dry_run: ${{ steps.meta.outputs.is_dry_run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: dashboard/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Resolve and validate release version
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [[ "${GITHUB_EVENT_NAME}" == "push" ]]; then
+            tag="${GITHUB_REF_NAME}"
+            is_dry_run="false"
+          else
+            tag="${INPUT_TAG}"
+            is_dry_run="${INPUT_DRY_RUN}"
+          fi
+          version="${tag#v}"
+          expected="$(bun -e 'import { PACKAGE_VERSION } from "./packages/core/version"; console.log(PACKAGE_VERSION);')"
+          if [[ "${version}" != "${expected}" ]]; then
+            echo "Release tag version (${version}) does not match packages/core/version.ts (${expected})" >&2
+            exit 1
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "is_dry_run=${is_dry_run}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare dependencies and build release artifacts
+        run: |
+          bash checks/run.sh prepare
+          bun scripts/build-release.ts --out dist/release --version "${{ steps.meta.outputs.version }}"
+
+      - name: Verify checksums and smoke-test npm tarball (Node 22)
+        run: |
+          (cd dist/release && sha256sum -c SHA256SUMS)
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          npm install --prefix "$tmp/prefix" --no-audit --no-fund \
+            "dist/release/adam-jackson-cf-agent-introspection-${{ steps.meta.outputs.version }}.tgz"
+          cli="$tmp/prefix/node_modules/.bin/agent-introspection"
+          "$cli" --help >/dev/null
+          "$cli" probe list | grep -q '"count"'
+          HOME="$tmp/home" "$cli" skills install --dry-run | grep -q '"introspection-onboarding"'
+          HOME="$tmp/home" "$cli" skills install | grep -q '"add"'
+          HOME="$tmp/home" "$cli" skills status | grep -q '"installed"'
+          pkg="$tmp/prefix/node_modules/@adam-jackson-cf/agent-introspection"
+          node --check "$pkg/dashboard/server.mjs"
+          node --check "$pkg/telemetry/relay.mjs"
+          node --check "$pkg/telemetry/gateway.mjs"
+
+      - name: Upload release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-artifacts
+          path: |
+            dist/release/*.tgz
+            dist/release/relay.mjs
+            dist/release/relay.mjs.sha256
+            dist/release/gateway.mjs
+            dist/release/gateway.mjs.sha256
+            dist/release/SHA256SUMS
+          retention-days: 7
+
+  smoke-node18:
+    name: Smoke-test npm tarball on Node.js 18
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "18"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts
+          path: dist/release
+      - name: Install and exercise packaged CLI on Node 18
+        run: |
+          (cd dist/release && sha256sum -c SHA256SUMS)
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          npm install --prefix "$tmp/prefix" --no-audit --no-fund \
+            "dist/release/adam-jackson-cf-agent-introspection-${{ needs.package.outputs.version }}.tgz"
+          cli="$tmp/prefix/node_modules/.bin/agent-introspection"
+          "$cli" probe list | grep -q '"count"'
+          HOME="$tmp/home" "$cli" skills install --copy | grep -q '"copy"'
+          HOME="$tmp/home" "$cli" skills status | grep -q '"installed"'
+          node dist/release/relay.mjs version | grep -q "${{ needs.package.outputs.version }}"
+          node dist/release/gateway.mjs version | grep -q "${{ needs.package.outputs.version }}"
+
+  container:
+    name: Build & publish OCI image (GHCR)
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and smoke-test minimal Node 22 Alpine image
+        run: |
+          docker build -f deploy/Dockerfile -t agent-introspection:smoke .
+          docker run --rm agent-introspection:smoke /opt/agent-introspection/bin/agent-introspection.mjs probe list | grep -q '"count"'
+          docker run --rm agent-introspection:smoke /opt/agent-introspection/telemetry/gateway.mjs version | grep -q "${{ needs.package.outputs.version }}"
+          docker run --rm agent-introspection:smoke --check /opt/agent-introspection/dashboard/server.mjs
+
+      - name: Push OCI image to GHCR
+        if: ${{ needs.package.outputs.is_dry_run != 'true' }}
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/${{ github.repository }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          image_lower="$(printf '%s' "$IMAGE" | tr '[:upper:]' '[:lower:]')"
+          docker tag agent-introspection:smoke "${image_lower}:${VERSION}"
+          docker tag agent-introspection:smoke "${image_lower}:latest"
+          docker push "${image_lower}:${VERSION}"
+          docker push "${image_lower}:latest"
+
+  publish:
+    name: Publish GitHub Release and GitHub Packages
+    needs:
+      - package
+      - smoke-node18
+      - container
+    if: ${{ needs.package.outputs.is_dry_run != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-artifacts
+          path: dist/release
+
+      - name: Publish GitHub Release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.package.outputs.tag }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          files=(
+            "dist/release/adam-jackson-cf-agent-introspection-${VERSION}.tgz"
+            "dist/release/relay.mjs"
+            "dist/release/relay.mjs.sha256"
+            "dist/release/gateway.mjs"
+            "dist/release/gateway.mjs.sha256"
+            "dist/release/SHA256SUMS"
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            gh release create "$TAG" "${files[@]}" \
+              --title "Agent Introspection ${TAG}" \
+              --generate-notes
+          fi
+
+      - name: Publish scoped package to GitHub Packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          npmrc="$(mktemp)"
+          trap 'rm -f "$npmrc"' EXIT
+          cat > "$npmrc" <<'EOF'
+          @adam-jackson-cf:registry=https://npm.pkg.github.com
+          //npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}
+          EOF
+          tarball="dist/release/adam-jackson-cf-agent-introspection-${VERSION}.tgz"
+          if npm view "@adam-jackson-cf/agent-introspection@${VERSION}" version --userconfig "$npmrc" >/dev/null 2>&1; then
+            echo "Version ${VERSION} already published to GitHub Packages; skipping."
+          else
+            npm publish "$tarball" --registry https://npm.pkg.github.com --userconfig "$npmrc"
+          fi

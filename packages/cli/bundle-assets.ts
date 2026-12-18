@@ -123,8 +123,17 @@ function collectFlatDir(
   return out;
 }
 
-function isIncludedRuntimeAsset(rel: string): boolean {
-  if (rel === "relay.mjs" || rel === "gateway.mjs") return true;
+export interface CollectEmbeddedAssetsOptions {
+  readonly embedTelemetryBundles?: boolean | undefined;
+}
+
+function isIncludedRuntimeAsset(
+  rel: string,
+  embedTelemetryBundles: boolean,
+): boolean {
+  if (rel === "relay.mjs" || rel === "gateway.mjs") {
+    return embedTelemetryBundles;
+  }
   if (rel.startsWith("omp/")) {
     const base = rel.slice(rel.lastIndexOf("/") + 1);
     return (
@@ -138,17 +147,18 @@ function visitRuntimeEntry(
   baseDir: string,
   rel: string,
   target: Record<string, string>,
+  embedTelemetryBundles: boolean,
 ): void {
   const full = join(baseDir, ...rel.split("/"));
   if (isDirectory(full)) {
     if (rel === "omp" || rel.startsWith("omp/")) {
-      collectRuntimeTree(baseDir, rel, target);
+      collectRuntimeTree(baseDir, rel, target, embedTelemetryBundles);
     }
     return;
   }
   if (
     isRegularFile(full) &&
-    isIncludedRuntimeAsset(rel) &&
+    isIncludedRuntimeAsset(rel, embedTelemetryBundles) &&
     !Object.hasOwn(target, rel)
   ) {
     target[rel] = readFileSync(full, "utf8");
@@ -159,13 +169,14 @@ function collectRuntimeTree(
   baseDir: string,
   relPrefix: string,
   target: Record<string, string>,
+  embedTelemetryBundles: boolean,
 ): void {
   const dir = relPrefix ? join(baseDir, relPrefix) : baseDir;
   if (!isDirectory(dir)) return;
   for (const entry of [...readdirSync(dir)].sort()) {
     if (entry === "__pycache__" || entry.startsWith(".")) continue;
     const rel = relPrefix ? `${relPrefix}/${entry}` : entry;
-    visitRuntimeEntry(baseDir, rel, target);
+    visitRuntimeEntry(baseDir, rel, target, embedTelemetryBundles);
   }
 }
 
@@ -180,7 +191,11 @@ function sortRecordKeys(
 }
 
 /** Collect all SQL, threshold, harness profile, and packaged runtime assets. */
-export function collectEmbeddedAssets(repoRoot?: string): EmbeddedAssetBundle {
+export function collectEmbeddedAssets(
+  repoRoot?: string,
+  options: CollectEmbeddedAssetsOptions = {},
+): EmbeddedAssetBundle {
+  const embedTelemetryBundles = options.embedTelemetryBundles ?? true;
   const root = resolveRepoRoot(repoRoot);
   const sql = collectFlatDir(join(root, SQL_REL_DIR), SQL_EXTENSIONS);
   const thresholdsPath = join(root, THRESHOLDS_REL_PATH);
@@ -192,8 +207,15 @@ export function collectEmbeddedAssets(repoRoot?: string): EmbeddedAssetBundle {
     new Set([".toml"]),
   );
   const runtime: Record<string, string> = {};
-  collectRuntimeTree(join(root, RUNTIME_PRIMARY_REL_DIR), "", runtime);
-  collectRuntimeTree(join(root, RUNTIME_FALLBACK_REL_DIR), "", runtime);
+  if (embedTelemetryBundles) {
+    collectRuntimeTree(join(root, RUNTIME_PRIMARY_REL_DIR), "", runtime, true);
+  }
+  collectRuntimeTree(
+    join(root, RUNTIME_FALLBACK_REL_DIR),
+    "",
+    runtime,
+    embedTelemetryBundles,
+  );
   return {
     sql: sortRecordKeys(sql),
     profiles: sortRecordKeys(profiles),

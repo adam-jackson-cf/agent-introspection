@@ -15,7 +15,6 @@ import {
   intArg,
   optIntArg,
   optStrArg,
-  strArg,
   strListArg,
   type ParsedArgs,
   type SubparsersBuilder,
@@ -171,8 +170,8 @@ export function addSetupParser(commands: SubparsersBuilder): void {
       help: "[dashboard] port the dashboard service listens on (default 4173)",
     })
     .addOption("--repo", {
-      defaultValue: ".",
-      help: "the checkout the dashboard is built from (default: here)",
+      defaultValue: null,
+      help: "checkout or pre-built dashboard directory (default: auto-detect checkout or installed package)",
     });
 }
 
@@ -200,7 +199,7 @@ export async function setupCommand(
       installSchedule: !boolArg(args, "no_schedule"),
       dashboard: !boolArg(args, "no_dashboard"),
       dashboardPort: optIntArg(args, "dashboard_port"),
-      repo: strArg(args, "repo", "."),
+      repo: optStrArg(args, "repo"),
       dryRun: boolArg(args, "dry_run"),
       omp: ctx.omp,
       scheduler: ctx.scheduler,

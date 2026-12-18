@@ -1,15 +1,17 @@
 /**
  * Runtime asset loader for packaged telemetry bundles (`relay.mjs`, `gateway.mjs`, `omp/*`).
  *
- * Resolves `relay.mjs` / `gateway.mjs` from `telemetry/dist/` and `omp/*`
- * from `packages/host/runtime/`, with in-memory overrides for single-file bundling.
+ * Resolves `relay.mjs` / `gateway.mjs` from `telemetry/dist/` or a packaged sibling
+ * `telemetry/` directory, and `omp/*` from `packages/host/runtime/`, with in-memory
+ * overrides for single-file bundling.
  */
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const PRIMARY_REL_PATH = join("telemetry", "dist");
+const PACKAGE_TELEMETRY_REL_PATH = "telemetry";
 const FALLBACK_REL_PATH = join("packages", "host", "runtime");
 
 let assetOverrides: Map<string, string> | null = null;
@@ -59,12 +61,38 @@ function collectCandidateDirs(moduleDir: string, relPath: string): string[] {
   return candidates;
 }
 
+function safeRealpathDir(targetPath: string): string | null {
+  try {
+    return dirname(realpathSync(resolve(targetPath)));
+  } catch {
+    return null;
+  }
+}
+
+function collectPackagedTelemetryDirs(moduleDir: string): string[] {
+  const dirs: string[] = [];
+  const anchors = [moduleDir];
+  const invoked = process.argv[1];
+  if (invoked) {
+    const resolved = safeRealpathDir(invoked);
+    if (resolved !== null) anchors.push(resolved);
+  }
+  const moduleReal = safeRealpathDir(fileURLToPath(import.meta.url));
+  if (moduleReal !== null) anchors.push(moduleReal);
+  for (const anchor of anchors) {
+    dirs.push(resolve(anchor, "..", PACKAGE_TELEMETRY_REL_PATH));
+    dirs.push(resolve(anchor, PACKAGE_TELEMETRY_REL_PATH));
+  }
+  return dirs;
+}
+
 function resolveRuntimeAssetDirs(): readonly string[] {
   if (cachedDirs !== null && cachedDirs.every((dir) => isDirectory(dir))) {
     return cachedDirs;
   }
   const moduleDir = dirname(fileURLToPath(import.meta.url));
   const raw = [
+    ...collectPackagedTelemetryDirs(moduleDir),
     ...collectCandidateDirs(moduleDir, PRIMARY_REL_PATH),
     resolve(moduleDir, "runtime"),
     ...collectCandidateDirs(moduleDir, FALLBACK_REL_PATH),

@@ -11,8 +11,10 @@ import {
   build as buildDashboard,
   check as checkDashboard,
   install as installDashboard,
+  isCheckoutDir,
   manualStartCommand,
   prepareBuild,
+  resolveDashboardRuntime,
 } from "./dashboard-service";
 import { defaultProbes, httpGet, report as doctorReport } from "./doctor";
 import { configure, profileKeys } from "./harness-config";
@@ -131,37 +133,59 @@ export async function dashboardStep(
   if (!options.dashboard) {
     return { skipped: "--no-dashboard" };
   }
+  const dirOptions = {
+    home: options.home ?? options.scheduler.home,
+    env: options.env,
+  };
   const { signoz } = config;
   if (
     signoz.clickhousePasswordCommand !== null ||
     signoz.clickhousePasswordEnv !== null
   ) {
-    const [directory, bun] = prepareBuild(config, options.repo, options.bun);
-    const cmd = manualStartCommand(config, directory, options.configPath);
+    const [directory] = prepareBuild(
+      config,
+      options.repo,
+      options.bun,
+      dirOptions,
+    );
+    const [runtime, entry, needsBuild] = resolveDashboardRuntime(
+      directory,
+      options.bun,
+    );
+    const cmd = manualStartCommand(
+      config,
+      directory,
+      options.configPath,
+      entry,
+    );
     const skipped = `a ClickHouse password: run the dashboard by hand (\`${cmd}\`)`;
     if (options.dryRun) {
-      return {
-        planned: `dashboard build (${directory})`,
-        skipped,
-        command: cmd,
-      };
+      const planned = needsBuild
+        ? `dashboard build (${directory})`
+        : `dashboard pre-built (${directory})`;
+      return { planned, skipped, command: cmd };
     }
-    buildDashboard(directory, bun, options.bun);
-    return { built: true, directory, skipped, command: cmd };
+    if (needsBuild) buildDashboard(directory, runtime, options.bun);
+    return { built: needsBuild, directory, skipped, command: cmd };
   }
   const [, directory] = checkDashboard(
     config,
     options.repo,
     options.scheduler,
     options.bun,
+    dirOptions,
   );
   if (options.dryRun) {
-    return { planned: `dashboard install --repo ${dirname(directory)}` };
+    const planned = isCheckoutDir(directory)
+      ? `dashboard install --repo ${dirname(directory)}`
+      : `dashboard install (${directory})`;
+    return { planned };
   }
   return (await installDashboard(config, options.repo, {
     configPath: options.configPath,
     host: options.scheduler,
     program: options.bun,
+    env: options.env,
     httpGet: (url) => httpGet(url, options.machine.network),
   })) as unknown as Record<string, unknown>;
 }

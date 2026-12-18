@@ -5,21 +5,29 @@
 
 import { spawnSync } from "node:child_process";
 import { get as httpGetRequest } from "node:http";
-import { dirname, join, resolve } from "node:path";
-import { defaultConfigPath, type AppConfig } from "../core/config";
+import { dirname, join } from "node:path";
+import type { BunProgram } from "./dashboard-service-paths";
 import type { SchedulerCommandResult } from "./schedule-host";
 import {
   launchAgentsDir,
   logFile as scheduleLogFile,
   systemdUnitsDir,
 } from "./schedule-units";
-import {
-  expandHomePath,
-  isRegularFile,
-  safeRealpath,
-  shlexQuote,
-  whichBinary,
-} from "./telemetry-install-types";
+import { whichBinary } from "./telemetry-install-types";
+
+export {
+  dashboardDirectory,
+  installedDashboardCandidates,
+  installedDashboardDir,
+  isCheckoutDir,
+  isPrebuiltDir,
+  manualStartCommand,
+  resolveDashboardRuntime,
+  type BinaryLocator,
+  type BunProgram,
+  type BunRunner,
+  type DashboardDirectoryOptions,
+} from "./dashboard-service-paths";
 
 export const LABEL = "dev.agent-introspection.dashboard";
 export const UNIT = "agent-introspection-dashboard";
@@ -32,16 +40,6 @@ export const INSTALL_READY_POLL_SECONDS = 0.25;
 
 export type HttpResponse = readonly [number, Uint8Array | Buffer | string];
 export type HttpGet = (url: string) => Promise<HttpResponse> | HttpResponse;
-export type BinaryLocator = (name: string) => string | null;
-export type BunRunner = (
-  command: readonly string[],
-  cwd: string,
-) => SchedulerCommandResult;
-
-export interface BunProgram {
-  readonly locate: BinaryLocator;
-  readonly run: BunRunner;
-}
 
 export type ReadinessState =
   "ready" | "unreachable" | "backend_error" | "non_dashboard";
@@ -89,42 +87,6 @@ export const SYSTEM_BUN: BunProgram = {
   locate: (name: string) => whichBinary(name),
   run: runBunSync,
 };
-
-export function dashboardDirectory(repo: string): string {
-  const directory = join(resolve(expandHomePath(repo)), "dashboard");
-  if (
-    !isRegularFile(join(directory, "package.json")) ||
-    !isRegularFile(join(directory, "server.ts"))
-  ) {
-    throw new Error(
-      `${repo} is not an agent-introspection checkout (no dashboard/package.json ` +
-        "and server.ts): pass --repo <checkout>",
-    );
-  }
-  return directory;
-}
-
-/**
- * Return `[executable, entryArg, needsBuild]` for the dashboard service.
- * Uses `bun` + source build when Bun is on PATH; falls back to `node` + pre-built `dist/server.mjs`.
- */
-export function resolveDashboardRuntime(
-  directory: string,
-  program: BunProgram,
-): readonly [string, string, boolean] {
-  const bun = program.locate("bun");
-  if (bun !== null) return [bun, "server.ts", true];
-  const prebuilt = join(directory, "dist", "server.mjs");
-  const indexHtml = join(directory, "dist", "index.html");
-  const node = program.locate("node");
-  if (isRegularFile(prebuilt) && isRegularFile(indexHtml) && node !== null) {
-    return [node, "dist/server.mjs", false];
-  }
-  throw new Error(
-    "bun not found on PATH and no pre-built dashboard/dist/server.mjs + node available: " +
-      "install Node.js >=18 with a pre-built dashboard bundle or install Bun (https://bun.sh)",
-  );
-}
 
 /** Direct loopback HTTP GET bypassing proxies with bounded body read and timeout. */
 export function localHttpGet(url: string): Promise<readonly [number, Buffer]> {
@@ -289,23 +251,4 @@ export async function waitHttpReady(
     readiness = await checkHttpReadiness(port, httpGet);
   }
   return readiness;
-}
-
-export function manualStartCommand(
-  config: AppConfig,
-  directory: string,
-  configPath?: string | null,
-): string {
-  const envParts: string[] = [];
-  if (configPath != null) {
-    const resolved = safeRealpath(expandHomePath(configPath));
-    if (resolved !== safeRealpath(defaultConfigPath())) {
-      envParts.push(`AGENT_INTROSPECTION_CONFIG=${shlexQuote(resolved)}`);
-    }
-  }
-  envParts.push(
-    `INTROSPECTION_CLICKHOUSE_USER=${shlexQuote(config.signoz.clickhouseUser)}`,
-  );
-  envParts.push("INTROSPECTION_CLICKHOUSE_PASSWORD=<password>");
-  return `${envParts.join(" ")} bun run --cwd ${shlexQuote(directory)} start`;
 }

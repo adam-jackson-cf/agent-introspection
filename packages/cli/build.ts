@@ -34,6 +34,7 @@ export interface BuildCliOptions {
   readonly repoRoot?: string | undefined;
   readonly outDir?: string | undefined;
   readonly checkOnly?: boolean | undefined;
+  readonly embedTelemetryBundles?: boolean | undefined;
 }
 
 export interface BuildCliResult {
@@ -154,7 +155,9 @@ export async function buildCliBundle(
   const outFile = join(outDir, BUNDLE_FILENAME);
   const shaFile = join(outDir, BUNDLE_SHA_FILENAME);
 
-  const assets = collectEmbeddedAssets(repoRoot);
+  const assets = collectEmbeddedAssets(repoRoot, {
+    embedTelemetryBundles: options.embedTelemetryBundles,
+  });
   const assetsJson = JSON.stringify(assets);
   const content = await bundleSource(repoRoot, assetsJson);
   const verification = verifyNode18Bundle(content);
@@ -187,7 +190,14 @@ export async function buildCliBundle(
 
 if (import.meta.main) {
   const checkOnly = process.argv.includes("--check");
-  const result = await buildCliBundle({ checkOnly });
+  const embedTelemetryBundles = !process.argv.includes("--no-embed-telemetry");
+  const outIdx = process.argv.indexOf("--out-dir");
+  const outDir = outIdx >= 0 ? process.argv[outIdx + 1] : undefined;
+  const result = await buildCliBundle({
+    checkOnly,
+    embedTelemetryBundles,
+    outDir,
+  });
   const kb = (result.bytes / 1024).toFixed(1);
   const mode = checkOnly ? "verified" : "built";
   console.log(
