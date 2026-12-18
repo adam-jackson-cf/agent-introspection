@@ -68,20 +68,6 @@ export const DRIFT_PROBE_FIXTURES: readonly Record<string, unknown>[] = [
   },
 ];
 
-export const PY_DRIFT_SCRIPT = `
-import datetime as dt, json, sys
-from agent_introspection.diagnosis import theme_drift as td
-d = json.load(sys.stdin)
-obs = dt.date.fromisoformat(d["obs"])
-out = {
-  "cal": td._compute_bucket_drift_status(d["tasks"], windows_meta={"window_mode": "calendar", "recent_days": 14, "prior_days": 30}, observation_date=obs, probe_rows=d["probes"]),
-  "act": td._compute_bucket_drift_status(d["tasks"], windows_meta={"window_mode": "active_days", "recent_days": 10, "prior_days": 20}, observation_date=obs, probe_rows=d["probes"]),
-  "reg": td._resolve_drift_overall_status([], td._summarize_bucket_probes(d["tasks"], d["probes"])),
-  "timeout": td._resolve_drift_overall_status([], td._summarize_bucket_probes(d["tasks"], [{**d["probes"][0], "completed_runs": 0}])),
-}
-print(json.dumps(out))
-`;
-
 export function buildExtractFixture(): Record<string, unknown> {
   return {
     project_bucket: "repo:app",
@@ -245,21 +231,3 @@ export function buildExtractFixture(): Record<string, unknown> {
     caveats: [{ code: "c1", severity: "info", message: "ok" }],
   };
 }
-
-export const PY_EXTRACTS_SCRIPT = `
-import datetime as dt, json, sys
-from agent_introspection.diagnosis import theme_extracts as te
-ex = json.load(sys.stdin)
-idx, all_ex = te._index_extract_inputs(ex, {"repo:app": ex})
-print(json.dumps({
-    "none": list(te._extract_fields_for_bucket(None)),
-    "full": list(te._extract_fields_for_bucket(ex, observation_date=None)),
-    "cut": list(te._extract_fields_for_bucket(ex, observation_date=dt.date(2026, 10, 12))),
-    "hooks_app": te._collect_hook_events(all_ex, "repo:app", observation_date=dt.date(2026, 10, 12)),
-    "hooks_other": te._collect_hook_events(all_ex, "repo:other", observation_date=dt.date(2026, 10, 12)),
-    "bridge_buckets": sorted(te._extract_bridge_buckets(ex)),
-    "indexed_keys": sorted(idx.keys()),
-    "all_count": len(all_ex),
-    "git_only": te._fault_telemetry_available({"fault_linkage": {"summary": {"fault_evidence": "git_only"}}}),
-}))
-`;

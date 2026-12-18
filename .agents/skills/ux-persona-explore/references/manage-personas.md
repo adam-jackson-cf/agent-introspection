@@ -30,7 +30,7 @@ Create, update, import, list, and validate UX personas in `.ux-explore/personas.
   single-persona edit leave `<personas_file>` unchanged, report no changes made, and end; for an import, skip colliding IDs, save only non-colliding new
   entries and validate, or leave `<personas_file>` unchanged and end if none remain.
 - Validate `<personas_file>` from `<project_root>` after saving (expected exit code `0`):
-  `python3 -B <skill_dir>/scripts/ux_explore.py validate-personas --root .ux-explore`. On non-zero exit, fix the reported schema violations, re-save, and
+  `bun <skill_dir>/scripts/ux_explore.ts validate-personas --root .ux-explore`. On non-zero exit, fix the reported schema violations, re-save, and
   rerun until exit code `0`.
 - Done when: `<personas_file>` is saved and valid (`validate-personas` exited `0`) or an existing/empty list was reported without writing, and the reply
   lists all `<persona_id>` values plus any added, updated, defaulted, or inferred fields.

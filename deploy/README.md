@@ -4,7 +4,7 @@ Run the Agent Introspection analytics host (`gateway`, `dashboard`, and `facts-i
 
 ## 1. Analytics Host (Docker or Podman Compose)
 
-Ensure the pre-built bundles exist if deploying from a source checkout (`bun telemetry/build.ts && bun run --cwd dashboard build`), then configure your SigNoz collector and ClickHouse endpoints (local or enterprise):
+Ensure the pre-built bundles exist if deploying from a source checkout (`bun telemetry/build.ts && bun packages/cli/build.ts && bun run --cwd dashboard build`), then configure your SigNoz collector and ClickHouse endpoints (local or enterprise):
 
 ```bash
 export OTLP_UPSTREAM="http://host.docker.internal:4318"
@@ -26,12 +26,12 @@ podman compose -f deploy/compose.yaml up -d
 
 - **Telemetry Gateway (`127.0.0.1:4320`)**: zero-dependency Node.js service (`telemetry/dist/gateway.mjs`) authenticating client relays and emitting canonical OTLP to SigNoz. Put behind TLS/reverse proxy or Tailscale Serve before exposing to laptops.
 - **Web Dashboard (`127.0.0.1:4173`)**: pre-built Node.js server (`dashboard/dist/server.mjs`) serving the 10-view UI directly from ClickHouse with no Bun runtime required.
-- **`facts-init`**: one-shot Python 3.12 stdlib container that installs ClickHouse `introspection.*` tables, views, 1-minute/hourly loaders, snapshot refreshers, and daily rollup refreshers, then exits.
+- **`facts-init`**: one-shot zero-dependency Node.js ≥18 container (`dist/agent-introspection.mjs`) that installs ClickHouse `introspection.*` tables, views, 1-minute/hourly loaders, snapshot refreshers, and daily rollup refreshers, then exits.
 - **Optional Jev prompt labeling**: off by default; to enable, pass `--prompt-export` on producer relays and run `agent-introspection facts sync` (or `facts classify`) on an analytics host with `[labels] typesafe_key_command` configured (calls `https://api.typesafe.ai/v1/systemone` with egress-redacted prompts and writes labels only).
 
 ### Standalone Telemetry Gateway VM (Node.js ≥18 Only)
 
-To run `gateway.mjs` natively as a macOS LaunchAgent or Linux systemd user service without containers or Python, copy `telemetry/dist/gateway.mjs` (verify against `gateway.mjs.sha256`) and run:
+To run `gateway.mjs` natively as a macOS LaunchAgent or Linux systemd user service without containers, copy `telemetry/dist/gateway.mjs` (verify against `gateway.mjs.sha256`) and run:
 
 ```bash
 INTROSPECTION_GATEWAY_AUTH_TOKENS="<token>" \

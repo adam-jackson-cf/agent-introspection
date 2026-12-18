@@ -1,7 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import type { SqlRunner } from "../core/clickhouse";
 import {
@@ -51,8 +50,6 @@ import {
   runProbes,
   sanitizedEnv,
 } from "./probes";
-
-const REPO_ROOT = resolve(import.meta.dir, "../..");
 
 describe("classify rubric and thresholds", () => {
   it("computes exact Python oracle QUESTION_VERSION and loads thresholds", () => {
@@ -200,14 +197,23 @@ describe("classify labeling, gating, and mocked transport", () => {
   });
 });
 
-describe("probes oracle parity and workspace grading", () => {
-  it("matches Python `agent-introspection probe list` JSON output 100%", () => {
-    const pyOut = execFileSync(
-      join(REPO_ROOT, ".venv/bin/agent-introspection"),
-      ["probe", "list"],
-      { cwd: REPO_ROOT, encoding: "utf8" },
-    );
-    expect(listProbes()).toEqual(JSON.parse(pyOut));
+describe("probes suite metadata and workspace grading", () => {
+  it("lists all 5 probes with deterministic metadata and rejects unknown IDs", () => {
+    const listed = listProbes();
+    expect(listed.suite_version).toBe("probe-suite/1");
+    expect(listed.count).toBe(5);
+    expect(listed.probes.map((p) => p.probe_id)).toEqual([
+      "proactive_sibling_bug",
+      "read_before_edit_convention",
+      "anti_ghost_completion",
+      "long_context_rule_retention",
+      "thinking_depth_anchor",
+    ]);
+    for (const entry of listed.probes) {
+      expect(entry.title.length).toBeGreaterThan(0);
+      expect(entry.dimension.length).toBeGreaterThan(0);
+      expect(entry.suite_version).toBe(SUITE_VERSION);
+    }
     expect(SUITE_VERSION).toBe("probe-suite/1");
     expect(() => getProbe("nonexistent")).toThrow("unknown probe");
   });

@@ -19,14 +19,7 @@ import { installRelaySelf, uninstallRelaySelf } from "./install";
 import { parseRelayInstallArgs } from "./install-args";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
-const RELAY_DIST = join(
-  REPO_ROOT,
-  "src",
-  "agent_introspection",
-  "host",
-  "runtime",
-  "relay.mjs",
-);
+const RELAY_DIST = join(REPO_ROOT, "telemetry", "dist", "relay.mjs");
 
 function makeTempHome(): string {
   return mkdtempSync(join(tmpdir(), "relay-install-test-"));
@@ -121,14 +114,7 @@ function assertHarnessesWired(home: string): void {
 
 describe("relay.mjs self-installer", () => {
   it("embedded OMP assets match packaged host runtime files byte-for-byte", () => {
-    const ompDir = join(
-      REPO_ROOT,
-      "src",
-      "agent_introspection",
-      "host",
-      "runtime",
-      "omp",
-    );
+    const ompDir = join(REPO_ROOT, "packages", "host", "runtime", "omp");
     expect(OMP_ACTIVITY_TS).toBe(
       readFileSync(join(ompDir, "activity.ts"), "utf8"),
     );

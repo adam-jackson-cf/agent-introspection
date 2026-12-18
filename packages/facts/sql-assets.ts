@@ -1,7 +1,7 @@
 /**
  * SQL template asset loader with optional in-memory overrides.
  *
- * Resolves `src/agent_introspection/facts/sql/*.sql` relative to this module
+ * Resolves `packages/facts/sql/*.sql` relative to this module
  * (with repository-root and cwd fallbacks) and supports pre-registered inline
  * assets so standalone CLI bundles can embed SQL templates without filesystem I/O.
  */
@@ -10,7 +10,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const SQL_REL_PATH = join("src", "agent_introspection", "facts", "sql");
+const SQL_REL_PATH = join("packages", "facts", "sql");
 
 let assetOverrides: Map<string, string> | null = null;
 let cachedDir: string | null = null;
@@ -43,9 +43,9 @@ export function resolveSqlAssetDir(): string {
   }
   const moduleDir = dirname(fileURLToPath(import.meta.url));
   const candidates = [
+    resolve(moduleDir, "sql"),
     resolve(moduleDir, "..", "..", SQL_REL_PATH),
     resolve(moduleDir, "..", SQL_REL_PATH),
-    resolve(moduleDir, "sql"),
   ];
   for (const candidate of candidates) {
     if (isDirectory(candidate)) {

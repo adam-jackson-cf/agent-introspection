@@ -1,5 +1,4 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -22,9 +21,6 @@ import {
 import { addFactsParser, factsCommand, type ScheduleOps } from "./facts";
 import { addProbeParser, probeCommand } from "./probe";
 
-const REPO_ROOT = resolve(import.meta.dir, "..", "..");
-const PY_CLI = join(REPO_ROOT, ".venv", "bin", "agent-introspection");
-
 function parseCli(argv: readonly string[]): ParsedArgs {
   const root = createParser("agent-introspection");
   root.addOption("--config", { defaultValue: null });
@@ -38,8 +34,6 @@ function parseCli(argv: readonly string[]): ParsedArgs {
 const cli = (cmd: string): ParsedArgs => parseCli(cmd.split(" "));
 const dash = (cmd: string, ctx: DashboardContext) =>
   dashboardCommand(cli(cmd), ctx);
-const runPy = (argv: readonly string[]) =>
-  spawnSync(PY_CLI, [...argv], { cwd: REPO_ROOT, encoding: "utf8" });
 
 function seedTrace(dir: string): string {
   const file = join(dir, "sess-1.jsonl");
@@ -99,13 +93,15 @@ describe("args parser", () => {
 });
 
 describe("probe CLI", () => {
-  test("probe list matches Python oracle JSON and run/history execute", async () => {
-    const pyOut = runPy(["probe", "list"]);
-    expect(pyOut.status).toBe(0);
-    expect(await probeCommand(cli("probe list"))).toEqual(
-      JSON.parse(pyOut.stdout),
+  test("probe list returns deterministic suite metadata and run/history execute", async () => {
+    const listed = await probeCommand(cli("probe list"));
+    expect(listed).toMatchObject({ suite_version: "probe-suite/1", count: 5 });
+    const probes = listed["probes"] as Array<{ probe_id: string }>;
+    expect(probes.map((e) => e.probe_id)).toEqual(
+      "proactive_sibling_bug|read_before_edit_convention|anti_ghost_completion|long_context_rule_retention|thinking_depth_anchor".split(
+        "|",
+      ),
     );
-
     const p = "probe run --harness claude-code --probe proactive_sibling_bug";
     expect(await probeCommand(cli(`${p} --dry-run`))).toMatchObject({
       dry_run: true,
@@ -127,7 +123,7 @@ describe("probe CLI", () => {
 });
 
 describe("facts CLI", () => {
-  test("facts import --discover and invalid --source match Python oracle", async () => {
+  test("facts import --discover discovers explicit trace files and rejects invalid --source", async () => {
     const temp = mkdtempSync(join(tmpdir(), "ai-facts-cli-"));
     try {
       const trace = seedTrace(temp);
@@ -135,17 +131,18 @@ describe("facts CLI", () => {
         `facts import --discover --no-defaults --days 0 --source claude-code=${trace}`.split(
           " ",
         );
-      const pyOut = runPy(argv);
-      expect(pyOut.status).toBe(0);
-      expect(await factsCommand(parseCli(argv))).toEqual(
-        JSON.parse(pyOut.stdout),
+      const discovered = await factsCommand(parseCli(argv));
+      expect(discovered).toMatchObject({
+        mode: "discover",
+        totals: { eligible_files: 1, files: 1 },
+      });
+      const h0 = (discovered["harnesses"] as Array<Record<string, unknown>>)[0];
+      const roots = h0?.["roots"] as Array<{ path: string }> | undefined;
+      expect(roots?.[0]?.path).toBe(trace);
+      const bad = parseCli(
+        "facts import --dry-run --source missing".split(" "),
       );
-
-      const bad = "facts import --dry-run --source missing-equals".split(" ");
-      expect(runPy(bad).status).toBe(50);
-      await expect(factsCommand(parseCli(bad))).rejects.toThrow(
-        CliValidationError,
-      );
+      await expect(factsCommand(bad)).rejects.toThrow(CliValidationError);
     } finally {
       rmSync(temp, { recursive: true, force: true });
     }
@@ -166,16 +163,16 @@ describe("facts CLI", () => {
       };
       const cfgCli = (s: string) =>
         parseCli(["--config", cfg, ...s.split(" ")]);
-      const inst = await factsCommand(cfgCli("facts schedule install"), {
-        scheduleOps,
+      const sOpt = { scheduleOps };
+      expect(
+        await factsCommand(cfgCli("facts schedule install"), sOpt),
+      ).toEqual({ installed: true, config_path: resolve(cfg) });
+      expect(await factsCommand(cli("facts schedule status"), sOpt)).toEqual({
+        installed: false,
       });
-      expect(inst).toEqual({ installed: true, config_path: resolve(cfg) });
-      expect(
-        await factsCommand(cli("facts schedule status"), { scheduleOps }),
-      ).toEqual({ installed: false });
-      expect(
-        await factsCommand(cli("facts schedule remove"), { scheduleOps }),
-      ).toEqual({ removed: true });
+      expect(await factsCommand(cli("facts schedule remove"), sOpt)).toEqual({
+        removed: true,
+      });
 
       const queries: string[] = [];
       const errRow =
@@ -184,23 +181,27 @@ describe("facts CLI", () => {
         queries.push(sql);
         return sql.includes("tool_calls_snapshot") ? errRow : "";
       };
-      const ref = await factsCommand(
-        cfgCli("facts refresh refresh_tool_calls_recent"),
-        { sqlRunner },
-      );
-      expect(ref).toEqual({ refreshed: "refresh_tool_calls_recent" });
+      const rOpt = { sqlRunner };
+      expect(
+        await factsCommand(
+          cfgCli("facts refresh refresh_tool_calls_recent"),
+          rOpt,
+        ),
+      ).toEqual({ refreshed: "refresh_tool_calls_recent" });
       await expect(
-        factsCommand(cfgCli("facts refresh nope"), { sqlRunner }),
+        factsCommand(cfgCli("facts refresh nope"), rOpt),
       ).rejects.toThrow(CliValidationError);
-      const synced = await factsCommand(cfgCli("facts sync"), { sqlRunner });
-      expect(synced["labels"]).toMatchObject({ status: "off" });
+      expect(
+        (await factsCommand(cfgCli("facts sync"), rOpt))["labels"],
+      ).toMatchObject({ status: "off" });
       expect(queries).toContain(
         "SYSTEM REFRESH VIEW introspection.load_hook_events",
       );
-      const cl = await factsCommand(cfgCli("facts cluster-errors --days 7"), {
-        sqlRunner,
-      });
-      expect(cl["total_events"]).toBe(4);
+      expect(
+        (await factsCommand(cfgCli("facts cluster-errors --days 7"), rOpt))[
+          "total_events"
+        ],
+      ).toBe(4);
     } finally {
       rmSync(temp, { recursive: true, force: true });
     }
@@ -264,7 +265,6 @@ describe("dashboard query CLI against local mock node:http server", () => {
     expect(vs["harnesses"]).toEqual(["claude-code"]);
     const fac = await dash("dashboard facets", ctx);
     expect(fac["bucket_classes"]).toEqual(["code_repo"]);
-
     const vCmd =
       "dashboard view friction --start 2026-11-01T00:00:00Z --end 2026-11-08T00:00:00Z --harness claude-code --bucket demo --bucket-class code_repo --window-mode active_days --include-unattributed --hygiene interactive --refresh --rows 2";
     expect((await dash(vCmd, ctx))["truncated"]).toEqual({ rates: 5 });
@@ -274,12 +274,10 @@ describe("dashboard query CLI against local mock node:http server", () => {
       hygiene: "interactive",
       refresh: "1",
     });
-
     const ov = await dash("dashboard overview --days 7", ctx);
     const [f, w] = ov["views"] as Array<Record<string, unknown>>;
     expect(f?.["route_missing"]).toEqual(["f.i (claude-code)"]);
     expect(String(w?.["failed"])).toContain("CH down");
-
     const sess = await dash("dashboard session claude-code s1 --rows 2", ctx);
     expect(sess["truncated"]).toEqual({ events: 4 });
     const calls = await dash(
@@ -300,7 +298,6 @@ describe("dashboard query CLI against local mock node:http server", () => {
       event_family: "policy_block",
       exposure_tier: "compromise",
     });
-
     const badHost = { env: { [URL_VARIABLE]: "http://localhost:4173" } };
     const deadPort = { env: { [URL_VARIABLE]: "http://127.0.0.1:1" } };
     await expect(dash("dashboard view nope", ctx)).rejects.toThrow(
@@ -312,7 +309,6 @@ describe("dashboard query CLI against local mock node:http server", () => {
     await expect(dash("dashboard views", deadPort)).rejects.toThrow(
       DashboardUnavailableError,
     );
-
     const serviceOps = {
       install: (_cfg: unknown, repo: string) => ({ action: "install", repo }),
       status: () => ({ action: "status" }),

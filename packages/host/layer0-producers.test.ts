@@ -8,7 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import {
   ConfigurationError,
   FactsError,
@@ -24,30 +24,42 @@ import {
   SAMPLE_SERVICES,
   makeFakePreflightRunner,
   makeFakeProducerRunner,
-  runPythonCliJson,
 } from "./producers-test-fakes";
 import * as profiles from "./profiles";
 import * as summary from "./report-summary";
 import * as signoz from "./signoz";
 
-const ROOT = resolve(import.meta.dir, "../..");
-
-function assertCliParity(tsVal: unknown, args: readonly string[]): void {
-  const py = runPythonCliJson(ROOT, args);
-  expect(JSON.parse(sanitizeJson(tsVal)[0])).toEqual(py);
-}
-
 describe("profiles parity & contracts", () => {
-  it("matches Python CLI JSON 100% for harness list and impact", () => {
+  it("lists all bundled profiles and computes impact cleanly under egress sanitization", () => {
     const en = loadConfig().harnessesEnabled;
-    assertCliParity(profiles.listProfiles(en), ["harness", "list"]);
-    assertCliParity(profiles.listProfiles(en, { versions: false }), [
-      "harness",
-      "list",
-      "--no-version",
+    const listed = JSON.parse(sanitizeJson(profiles.listProfiles(en))[0]) as {
+      enabled: string[];
+      harnesses: Array<{ key: string; installed_version?: unknown }>;
+    };
+    expect(listed.harnesses.map((h) => h.key)).toEqual([
+      "agy",
+      "claude-code",
+      "codex",
+      "omp",
+      "opencode",
     ]);
+    const noVer = JSON.parse(
+      sanitizeJson(profiles.listProfiles(en, { versions: false }))[0],
+    ) as { harnesses: Array<{ key: string; installed_version: unknown }> };
+    expect(noVer.harnesses.every((h) => h.installed_version === null)).toBe(
+      true,
+    );
     for (const k of ["claude-code", "codex", "omp", "agy", "opencode"]) {
-      assertCliParity(profiles.impact(k, en), ["harness", "impact", k]);
+      const imp = JSON.parse(sanitizeJson(profiles.impact(k, en))[0]) as {
+        candidate: string;
+        status: string;
+        visible_now: unknown[];
+        hidden: unknown[];
+      };
+      expect(imp.candidate).toBe(k);
+      expect(imp.status).toBe(k === "opencode" ? "candidate" : "registered");
+      expect(imp.visible_now.length).toBeGreaterThan(0);
+      expect(Array.isArray(imp.hidden)).toBe(true);
     }
   });
 

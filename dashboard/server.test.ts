@@ -179,14 +179,16 @@ describe("partial views", () => {
 });
 
 describe("snapshot horizon", () => {
-  test("live queries read the fact views and the horizon matches facts.py", async () => {
+  test("live queries read the fact views and the horizon matches packages/facts/schema-constants.ts", async () => {
     expect(
       live({ q: "SELECT 1 FROM introspection.tool_calls_snapshot AS c" }),
     ).toEqual({ q: "SELECT 1 FROM introspection.tool_calls AS c" });
     const factsSchema = await Bun.file(
-      `${import.meta.dir}/../src/agent_introspection/facts/schema.py`,
+      `${import.meta.dir}/../packages/facts/schema-constants.ts`,
     ).text();
-    expect(factsSchema).toContain(`SNAPSHOT_DAYS = ${SNAPSHOT_DAYS}\n`);
+    expect(factsSchema).toContain(
+      `export const SNAPSHOT_DAYS = ${SNAPSHOT_DAYS};`,
+    );
   });
 
   test("a 90-day window computed just before the request still reads the snapshots", async () => {

@@ -20,7 +20,7 @@ need_root() {
 }
 
 free_port() {
-  python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
+  node -e 'const net = require("node:net"); const s = net.createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });'
 }
 
 write_fake() {
@@ -34,125 +34,264 @@ EOF
 
 make_fakes() {
   mkdir -p "$ROOT/fakebin"
-  cat >"$ROOT/fakebin/launchd.py" <<'LAUNCHD'
-import os, plistlib, signal, subprocess, sys
-from pathlib import Path
+  cat >"$ROOT/fakebin/launchd.mjs" <<'LAUNCHD'
+import { spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
-jobs = Path(os.environ["SANDBOX_ROOT"]) / "state/launchd"
-jobs.mkdir(parents=True, exist_ok=True)
-args = sys.argv[1:]
+const jobs = join(process.env.SANDBOX_ROOT, "state/launchd");
+mkdirSync(jobs, { recursive: true });
+const args = process.argv.slice(2);
 
+function unescapeXml(text) {
+  return text
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&amp;", "&");
+}
 
-def stop(label: str) -> None:
-    marker = jobs / label
-    if marker.exists():
-        pid = int(marker.read_text() or 0)
-        if pid:
-            try:
-                os.killpg(pid, signal.SIGTERM)
-            except OSError:
-                pass
-        marker.unlink()
+function parsePlist(xml) {
+  const tokens = xml.match(/<\/?(?:dict|array|key|string|integer|true|false)\s*\/?>|[^<]+/g) || [];
+  let idx = tokens.findIndex((t) => /^<dict\s*\/?>$/.test(t));
+  function readValue() {
+    while (idx < tokens.length && /^\s*$/.test(tokens[idx])) idx += 1;
+    const tok = tokens[idx++];
+    if (!tok || tok === "<dict/>") return {};
+    if (tok === "<array/>") return [];
+    if (tok === "<true/>") return true;
+    if (tok === "<false/>") return false;
+    if (tok === "<string>" || tok === "<integer>") {
+      const close = tok === "<string>" ? "</string>" : "</integer>";
+      let body = "";
+      while (idx < tokens.length && tokens[idx] !== close) body += tokens[idx++];
+      idx += 1;
+      const text = unescapeXml(body);
+      return tok === "<integer>" ? Number.parseInt(text, 10) : text;
+    }
+    if (tok === "<array>") {
+      const arr = [];
+      while (idx < tokens.length) {
+        while (idx < tokens.length && /^\s*$/.test(tokens[idx])) idx += 1;
+        if (tokens[idx] === "</array>") {
+          idx += 1;
+          break;
+        }
+        arr.push(readValue());
+      }
+      return arr;
+    }
+    if (tok === "<dict>") {
+      const obj = {};
+      while (idx < tokens.length) {
+        while (idx < tokens.length && /^\s*$/.test(tokens[idx])) idx += 1;
+        if (tokens[idx] === "</dict>") {
+          idx += 1;
+          break;
+        }
+        if (tokens[idx] === "<key>") {
+          idx += 1;
+          let key = "";
+          while (idx < tokens.length && tokens[idx] !== "</key>") key += tokens[idx++];
+          idx += 1;
+          obj[unescapeXml(key)] = readValue();
+        } else {
+          idx += 1;
+        }
+      }
+      return obj;
+    }
+    return null;
+  }
+  return idx >= 0 ? readValue() : {};
+}
 
+function stop(label) {
+  const marker = join(jobs, label);
+  if (!existsSync(marker)) return;
+  const pid = Number.parseInt(readFileSync(marker, "utf8").trim() || "0", 10);
+  if (pid > 0) {
+    try {
+      process.kill(-pid, "SIGTERM");
+    } catch {
+      // Process group already stopped.
+    }
+  }
+  rmSync(marker, { force: true });
+}
 
-if args[:1] in (["list"], ["print"]):
-    label = args[-1].rsplit("/", 1)[-1]
-    sys.exit(0 if (jobs / label).exists() else 113)
-if args[:1] == ["bootout"]:
-    stop(args[1].rsplit("/", 1)[-1])
-if args[:1] == ["bootstrap"]:
-    job = plistlib.loads(Path(args[2]).read_bytes())
-    stop(job["Label"])
-    pid = 0
-    if job.get("KeepAlive"):
-        log = open(job.get("StandardOutPath", os.devnull), "ab")
-        env = {"HOME": os.environ["HOME"], **job.get("EnvironmentVariables", {})}
-        pid = subprocess.Popen(
-            job["ProgramArguments"], cwd=job.get("WorkingDirectory"), env=env,
-            stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
-        ).pid
-    (jobs / job["Label"]).write_text(str(pid))
-sys.exit(0)
+if (args[0] === "list" || args[0] === "print") {
+  const label = (args[args.length - 1] || "").split("/").pop();
+  process.exit(existsSync(join(jobs, label)) ? 0 : 113);
+}
+if (args[0] === "bootout") {
+  stop((args[1] || "").split("/").pop());
+}
+if (args[0] === "bootstrap") {
+  const job = parsePlist(readFileSync(args[2], "utf8"));
+  stop(job.Label);
+  let pid = 0;
+  if (job.KeepAlive) {
+    const logFd = openSync(job.StandardOutPath || "/dev/null", "a");
+    const env = { HOME: process.env.HOME, ...(job.EnvironmentVariables || {}) };
+    const [cmd, ...cmdArgs] = job.ProgramArguments || [];
+    const child = spawn(cmd, cmdArgs, {
+      cwd: job.WorkingDirectory,
+      env,
+      stdio: ["ignore", logFd, logFd],
+      detached: true,
+    });
+    child.unref();
+    closeSync(logFd);
+    pid = child.pid || 0;
+  }
+  writeFileSync(join(jobs, job.Label), String(pid), "utf8");
+}
+process.exit(0);
 LAUNCHD
-  cat >"$ROOT/fakebin/systemd.py" <<'SYSTEMD'
-import os, shlex, signal, subprocess, sys
-from pathlib import Path
+  cat >"$ROOT/fakebin/systemd.mjs" <<'SYSTEMD'
+import { spawn } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
-home = Path(os.environ["HOME"])
-units = home / ".config/systemd/user"
-state = Path(os.environ["SANDBOX_ROOT"]) / "state/systemd"
-state.mkdir(parents=True, exist_ok=True)
-args = [arg for arg in sys.argv[1:] if arg != "--user"]
-verb, names = (args[0] if args else ""), [a for a in args[1:] if not a.startswith("--")]
-now = "--now" in args
+const home = process.env.HOME;
+const units = join(home, ".config/systemd/user");
+const state = join(process.env.SANDBOX_ROOT, "state/systemd");
+mkdirSync(state, { recursive: true });
+const args = process.argv.slice(2).filter((arg) => arg !== "--user");
+const verb = args[0] || "";
+const names = args.slice(1).filter((arg) => !arg.startsWith("--"));
+const now = args.includes("--now");
 
+function unquote(value) {
+  let out = value;
+  if (out.length >= 2 && out[0] === '"' && out[out.length - 1] === '"') {
+    out = out.slice(1, -1).replaceAll('\\"', '"').replaceAll("\\\\", "\\");
+  }
+  return out.replaceAll("%%", "%");
+}
 
-def unquote(value: str) -> str:
-    if len(value) >= 2 and value[0] == value[-1] == '"':
-        value = value[1:-1].replace('\\"', '"').replace("\\\\", "\\")
-    return value.replace("%%", "%")
+function shlexSplit(text) {
+  const out = [];
+  let cur = "";
+  let quote = "";
+  let inToken = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\" && quote === '"' && i + 1 < text.length) {
+        cur += text[++i];
+      } else if (ch === quote) {
+        quote = "";
+      } else {
+        cur += ch;
+      }
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      inToken = true;
+    } else if (ch === "\\" && i + 1 < text.length) {
+      cur += text[++i];
+      inToken = true;
+    } else if (/\s/.test(ch)) {
+      if (inToken) {
+        out.push(cur);
+        cur = "";
+        inToken = false;
+      }
+    } else {
+      cur += ch;
+      inToken = true;
+    }
+  }
+  if (inToken) out.push(cur);
+  return out;
+}
 
+function unit(name) {
+  const keys = {};
+  for (const line of readFileSync(join(units, name), "utf8").split(/\r?\n/)) {
+    if (line.includes("=") && !line.startsWith("[") && !line.startsWith("#")) {
+      const idx = line.indexOf("=");
+      const key = line.slice(0, idx);
+      const value = line.slice(idx + 1);
+      (keys[key] ||= []).push(value);
+    }
+  }
+  return keys;
+}
 
-def unit(name: str) -> dict[str, list[str]]:
-    keys: dict[str, list[str]] = {}
-    for line in (units / name).read_text().splitlines():
-        if "=" in line and not line.startswith(("[", "#")):
-            key, value = line.split("=", 1)
-            keys.setdefault(key, []).append(value)
-    return keys
+function stop(name) {
+  const marker = join(state, `${name}.active`);
+  if (!existsSync(marker)) return;
+  const pid = Number.parseInt(readFileSync(marker, "utf8").trim() || "0", 10);
+  if (pid > 0) {
+    try {
+      process.kill(-pid, "SIGTERM");
+    } catch {
+      // Process group already stopped.
+    }
+  }
+  rmSync(marker, { force: true });
+}
 
+function start(name) {
+  stop(name);
+  let pid = 0;
+  if (name.endsWith(".service")) {
+    const keys = unit(name);
+    const env = { HOME: home };
+    for (const item of keys.Environment || []) {
+      const decoded = unquote(item);
+      const idx = decoded.indexOf("=");
+      if (idx >= 0) env[decoded.slice(0, idx)] = decoded.slice(idx + 1);
+    }
+    const command = shlexSplit(keys.ExecStart[0]).map((word) =>
+      word.replaceAll("$$", "$").replaceAll("%%", "%"),
+    );
+    const logFd = openSync(join(state, `${name}.log`), "a");
+    const [cmd, ...cmdArgs] = command;
+    const child = spawn(cmd, cmdArgs, {
+      cwd: keys.WorkingDirectory[0].replaceAll("%%", "%"),
+      env,
+      stdio: ["ignore", logFd, logFd],
+      detached: true,
+    });
+    child.unref();
+    closeSync(logFd);
+    pid = child.pid || 0;
+  }
+  writeFileSync(join(state, `${name}.active`), String(pid), "utf8");
+}
 
-def stop(name: str) -> None:
-    marker = state / f"{name}.active"
-    if marker.exists():
-        pid = int(marker.read_text() or 0)
-        if pid:
-            try:
-                os.killpg(pid, signal.SIGTERM)
-            except OSError:
-                pass
-        marker.unlink()
-
-
-def start(name: str) -> None:
-    stop(name)
-    pid = 0
-    if name.endswith(".service"):
-        keys = unit(name)
-        env = {"HOME": str(home)}
-        for item in keys.get("Environment", []):
-            key, value = unquote(item).split("=", 1)
-            env[key] = value
-        command = [word.replace("$$", "$").replace("%%", "%") for word in shlex.split(keys["ExecStart"][0])]
-        log = open(state / f"{name}.log", "ab")
-        pid = subprocess.Popen(
-            command, cwd=keys["WorkingDirectory"][0].replace("%%", "%"), env=env,
-            stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
-        ).pid
-    (state / f"{name}.active").write_text(str(pid))
-
-
-for name in names:
-    if verb in ("start", "restart") or (verb == "enable" and now):
-        start(name)
-    if verb in ("stop",) or (verb == "disable" and now):
-        stop(name)
-    if verb == "enable":
-        (state / f"{name}.enabled").touch()
-    if verb == "disable":
-        (state / f"{name}.enabled").unlink(missing_ok=True)
-    if verb == "is-active":
-        active = (state / f"{name}.active").exists()
-        print("active" if active else "inactive")
-        sys.exit(0 if active else 3)
-    if verb == "is-enabled":
-        enabled = (state / f"{name}.enabled").exists()
-        print("enabled" if enabled else "disabled")
-        sys.exit(0 if enabled else 1)
-sys.exit(0)
+for (const name of names) {
+  if (verb === "start" || verb === "restart" || (verb === "enable" && now)) {
+    start(name);
+  }
+  if (verb === "stop" || (verb === "disable" && now)) {
+    stop(name);
+  }
+  if (verb === "enable") {
+    writeFileSync(join(state, `${name}.enabled`), "", "utf8");
+  }
+  if (verb === "disable") {
+    rmSync(join(state, `${name}.enabled`), { force: true });
+  }
+  if (verb === "is-active") {
+    const active = existsSync(join(state, `${name}.active`));
+    console.log(active ? "active" : "inactive");
+    process.exit(active ? 0 : 3);
+  }
+  if (verb === "is-enabled") {
+    const enabled = existsSync(join(state, `${name}.enabled`));
+    console.log(enabled ? "enabled" : "disabled");
+    process.exit(enabled ? 0 : 1);
+  }
+}
+process.exit(0);
 SYSTEMD
-  write_fake launchctl "exec python3 -I \"$ROOT/fakebin/launchd.py\" \"\$@\""
-  write_fake systemctl "exec python3 -I \"$ROOT/fakebin/systemd.py\" \"\$@\""
+  write_fake launchctl "exec node \"$ROOT/fakebin/launchd.mjs\" \"\$@\""
+  write_fake systemctl "exec node \"$ROOT/fakebin/systemd.mjs\" \"\$@\""
   write_fake docker 'echo "docker is disabled in the sandbox" >&2; exit 1'
   write_fake claude "case \"\$1\" in --version) echo \"2.1.285 (Claude Code)\"; exit 0 ;; esac
 echo \"claude is a stand-in in the sandbox\" >&2; exit 1"
@@ -169,19 +308,17 @@ exit 0"
 
 link_tools() {
   mkdir -p "$ROOT/tools"
-  for name in uv uvx bun node python3 python3.12 git curl; do
+  for name in bun node git curl; do
     found=$(command -v "$name" 2>/dev/null) || continue
     ln -sf "$found" "$ROOT/tools/$name"
   done
-  [ -e "$ROOT/tools/uv" ] && [ -e "$ROOT/tools/bun" ] || die "uv and bun must be installed"
+  [ -e "$ROOT/tools/bun" ] && [ -e "$ROOT/tools/node" ] || die "bun and node must be installed"
 }
 
 write_runner() {
-  local uv_cache bun_cache caches=""
-  uv_cache=$(uv cache dir 2>/dev/null || true)
+  local bun_cache caches=""
   bun_cache=$(cd "$REPO/dashboard" && bun pm cache 2>/dev/null | tail -1 || true)
-  if [ -n "$uv_cache" ]; then caches="UV_CACHE_DIR=\"$uv_cache\" "; fi
-  if [ -n "$bun_cache" ]; then caches="${caches}BUN_INSTALL_CACHE_DIR=\"$bun_cache\" "; fi
+  if [ -n "$bun_cache" ]; then caches="BUN_INSTALL_CACHE_DIR=\"$bun_cache\" "; fi
   cat >"$ROOT/state/bashenv" <<'BASHENV'
 source() {
   case "${1-}" in */shell-snapshots/*) return 0 ;; esac
@@ -234,7 +371,10 @@ start_clickhouse() {
   port=${address##*:}
   if [ -n "$DOCKER_SSH" ]; then
     local remote=$port
-    port=$(free_port)
+    port=$(
+      set -e
+      free_port
+    )
     tunnel clickhouse "127.0.0.1:$port:127.0.0.1:$remote"
   fi
   CLICKHOUSE_URL="http://127.0.0.1:$port"
@@ -245,10 +385,11 @@ start_clickhouse() {
   curl -fsS "$CLICKHOUSE_URL/ping" >/dev/null || die "ClickHouse did not start; see: docker logs $name"
   docker exec -i "$name" clickhouse-client --multiquery <"$HERE/signoz-stub.sql"
   echo "$CLICKHOUSE_URL" >"$ROOT/state/clickhouse_url"
-  OTLP_PORT=$(free_port)
-  local python
-  python=$(uv python find 3.12 2>/dev/null || command -v python3)
-  nohup "$python" -I "$HERE/otlp_stub.py" "$OTLP_PORT" "$CLICKHOUSE_URL" "$ROOT/state" \
+  OTLP_PORT=$(
+    set -e
+    free_port
+  )
+  nohup bun "$HERE/otlp_stub.ts" "$OTLP_PORT" "$CLICKHOUSE_URL" "$ROOT/state" \
     >"$ROOT/state/collector.log" 2>&1 &
   echo $! >"$ROOT/state/collector.pid"
   echo "http://127.0.0.1:$OTLP_PORT" >"$ROOT/state/otlp_endpoint"
@@ -300,7 +441,10 @@ cmd_create() {
 }
 
 cmd_run() {
-  ROOT=$(need_root "${1-}")
+  ROOT=$(
+    set -e
+    need_root "${1-}"
+  )
   shift
   cd "$ROOT/repo" && "$ROOT/run" "$@"
 }
@@ -336,13 +480,21 @@ check() {
   fi
 }
 
-json_field() {
-  python3 -I -c 'import json, sys; d = json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$1" "$2"
+json_check() {
+  node -e '
+    const fs = require("node:fs");
+    const d = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+    const fn = new Function("d", "return Boolean(" + process.argv[2] + ");");
+    process.exit(fn(d) ? 0 : 1);
+  ' "$1" "$2"
 }
 
 fresh_hook_recorded() {
   local count
-  count="$(clickhouse_count "introspection.hook_events WHERE session_id = 'fresh-1'")"
+  count="$(
+    set -e
+    clickhouse_count "introspection.hook_events WHERE session_id = 'fresh-1'"
+  )"
   test "$count" -ge 1
 }
 
@@ -358,7 +510,10 @@ dashboard_port() {
 
 wait_for_dashboard() {
   local port
-  port="$(dashboard_port)"
+  port="$(
+    set -e
+    dashboard_port
+  )"
   for _ in $(seq 30); do
     curl -fsS -m 2 "http://127.0.0.1:$port/" >/dev/null 2>&1 && return 0
     sleep 1
@@ -368,7 +523,10 @@ wait_for_dashboard() {
 
 dashboard_views_clean() {
   local view window since now port status=0
-  port="$(dashboard_port)"
+  port="$(
+    set -e
+    dashboard_port
+  )"
   since="$(date -u -v-7d +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)"
   now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   window="start=$since&end=$now"
@@ -378,13 +536,14 @@ dashboard_views_clean() {
       status=1
       continue
     fi
-    if ! python3 -I -c '
-import json, sys
-errors = json.load(open(sys.argv[2])).get("errors")
-if errors:
-    print(f"view {sys.argv[1]} has errors: {json.dumps(errors, sort_keys=True)}", file=sys.stderr)
-    sys.exit(1)
-' "$view" "$ROOT/state/verify/view-$view.json"; then
+    if ! node -e '
+      const fs = require("node:fs");
+      const errors = JSON.parse(fs.readFileSync(process.argv[2], "utf8")).errors;
+      if (errors && (Array.isArray(errors) ? errors.length > 0 : Object.keys(errors).length > 0)) {
+        console.error("view " + process.argv[1] + " has errors: " + JSON.stringify(errors));
+        process.exit(1);
+      }
+    ' "$view" "$ROOT/state/verify/view-$view.json"; then
       status=1
     fi
   done
@@ -392,18 +551,25 @@ if errors:
 }
 
 cmd_verify() {
-  ROOT=$(need_root "${1-}")
+  ROOT=$(
+    set -e
+    need_root "${1-}"
+  )
   [ -f "$ROOT/state/clickhouse_url" ] || die "verify needs the sandbox ClickHouse (created without --no-clickhouse)"
   local ch otlp home=$ROOT/home logs=$ROOT/state/verify
   ch=$(cat "$ROOT/state/clickhouse_url")
   otlp=$(cat "$ROOT/state/otlp_endpoint")
   rm -rf "$logs" && mkdir -p "$logs"
   local port
-  port="$(free_port)"
+  port="$(
+    set -e
+    free_port
+  )"
   echo "$port" >"$ROOT/state/dashboard_port"
   local options="--clickhouse-url $ch --otlp-endpoint $otlp --backfill-days 1 --dashboard-port $port"
   echo "verify: $ROOT"
-  step install-cli 0 'uv tool install --force --reinstall .'
+  # shellcheck disable=SC2016
+  step install-cli 0 'bun packages/cli/build.ts && mkdir -p "$HOME/.local/bin" && ln -sf "$PWD/dist/agent-introspection.mjs" "$HOME/.local/bin/agent-introspection"'
   step cli-help 0 'agent-introspection --help'
   step signoz-detect any 'agent-introspection signoz detect'
   step setup-dry-run 0 "agent-introspection setup --dry-run $options"
@@ -412,7 +578,7 @@ cmd_verify() {
   step setup 0 "agent-introspection setup $options"
   local setup_log
   setup_log=$logs/$(printf '%02d' "$STEP")-setup.log
-  check "setup: every step ran" json_field "$setup_log" 'd.get("stopped_at") is None or sys.exit(1)'
+  check "setup: every step ran" json_check "$setup_log" 'd.stopped_at == null'
   check "config written" test -f "$home/.config/agent-introspection/config.toml"
   check "claude-code hooks registered" grep -q relay.mjs "$home/.claude/settings.json"
   check "codex export configured" grep -q otel "$home/.codex/config.toml"
@@ -438,7 +604,7 @@ cmd_verify() {
   step doctor any 'agent-introspection doctor'
   local doctor_log
   doctor_log=$logs/$(printf '%02d' "$STEP")-doctor.log
-  check "doctor: no failing check" json_field "$doctor_log" 'd["summary"].get("fail", 0) == 0 or sys.exit(1)'
+  check "doctor: no failing check" json_check "$doctor_log" '(d.summary?.fail ?? 0) === 0'
   step setup-rerun 0 "agent-introspection setup $options"
   step remove-hooks 0 'agent-introspection harness remove-hooks claude-code'
   check "hooks removed, export kept" sh -c "! grep -q relay.mjs '$home/.claude/settings.json' && grep -q OTEL '$home/.claude/settings.json'"
@@ -450,19 +616,25 @@ cmd_verify() {
   else
     echo "verify: $FAILED failed; logs in $logs"
     if [ -f "$doctor_log" ]; then
-      python3 -I - "$doctor_log" <<'SUMMARY' || true
-import json, sys
-for c in json.load(open(sys.argv[1]))["checks"]:
-    if c["status"] in ("fail", "warn"):
-        print(f"  doctor {c['status']}: {c['name']} ({c.get('harness', '')}): {c.get('detail', '')}")
-SUMMARY
+      node -e '
+        const fs = require("node:fs");
+        const doc = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+        for (const c of doc.checks || []) {
+          if (c.status === "fail" || c.status === "warn") {
+            console.log("  doctor " + c.status + ": " + c.name + " (" + (c.harness || "") + "): " + (c.detail || ""));
+          }
+        }
+      ' "$doctor_log" || true
     fi
     return 1
   fi
 }
 
 cmd_agent() {
-  ROOT=$(need_root "${1-}")
+  ROOT=$(
+    set -e
+    need_root "${1-}"
+  )
   shift
   local model=sonnet budget=5 allow_local=false
   while [ "$#" -gt 0 ]; do
@@ -511,31 +683,40 @@ cmd_agent() {
       --disallowedTools Edit Write NotebookEdit WebFetch WebSearch Agent \
       --output-format stream-json --verbose >"$transcript"
   ) || echo "agent: the session exited non-zero" >&2
-  python3 -I -c '
-import json, sys
-result = None
-for line in open(sys.argv[1]):
-    try:
-        event = json.loads(line)
-    except ValueError:
-        continue
-    # The first result is the report; later ones answer background-task notices.
-    if event.get("type") == "result" and result is None:
-        result = event
-print(result.get("result", "") if result else "no result event; see the transcript")
-' "$transcript" | tee "$ROOT/state/agent-report.md"
+  node -e '
+    const fs = require("node:fs");
+    let result = null;
+    for (const line of fs.readFileSync(process.argv[1], "utf8").split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      // The first result is the report; later ones answer background-task notices.
+      if (event.type === "result" && result === null) {
+        result = event;
+      }
+    }
+    console.log(result ? (result.result || "") : "no result event; see the transcript");
+  ' "$transcript" | tee "$ROOT/state/agent-report.md"
 }
 
 signal_sandbox_process() {
-  local pid="$1" pattern="$2"
+  local pid="$1" pattern="$2" cmdline
   shift 2
-  if [ "${pid:-0}" -gt 0 ] && ps -p "$pid" -o command= 2>/dev/null | grep -qF -- "$pattern"; then
+  cmdline="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+  if [ "${pid:-0}" -gt 0 ] && grep -qF -- "$pattern" <<<"$cmdline"; then
     kill "$@" 2>/dev/null || true
   fi
 }
 
 cmd_destroy() {
-  ROOT=$(need_root "${1-}")
+  ROOT=$(
+    set -e
+    need_root "${1-}"
+  )
   local recorded
   recorded="$(cat "$ROOT/state/root" 2>/dev/null)" || recorded=""
   [ "$recorded" = "$ROOT" ] || die "refusing to delete $ROOT: not created as this sandbox"
@@ -546,7 +727,7 @@ cmd_destroy() {
   done
   if [ -f "$ROOT/state/collector.pid" ]; then
     pid=$(cat "$ROOT/state/collector.pid")
-    signal_sandbox_process "$pid" otlp_stub.py "$pid"
+    signal_sandbox_process "$pid" otlp_stub.ts "$pid"
   fi
   if [ -f "$ROOT/state/docker_host" ]; then
     export DOCKER_HOST
@@ -595,7 +776,7 @@ bounded() {
 
 lever_doctor() {
   local tool
-  for tool in uv bun git curl python3 docker; do
+  for tool in bun node git curl docker; do
     command -v "$tool" >/dev/null 2>&1 || {
       echo "$tool is not installed"
       return 0
@@ -658,7 +839,10 @@ cmd_lever() {
     || die "usage: control.sh lever --data-dir DIR --evidence-dir DIR [--docker-ssh USER@HOST]"
   mkdir -p "$LEVER_EVIDENCE"
   LEVER_EVIDENCE=$(cd "$LEVER_EVIDENCE" && pwd)
-  reason=$(lever_doctor)
+  reason=$(
+    set -e
+    lever_doctor
+  )
   if [ -n "$reason" ]; then
     printf '%s: %s\n' "$LEVER_DOCTOR_MARKER" "$reason" | tee "$LEVER_EVIDENCE/doctor.txt" >&2
     exit 3

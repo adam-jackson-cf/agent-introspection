@@ -71,34 +71,25 @@ interface ConfigTomlFixture {
 describe("parseToml", () => {
   test("parses every TOML file in the repository", () => {
     const repoTomls = [
-      "src/agent_introspection/facts/sql/signal_support.toml",
-      "src/agent_introspection/host/harness_profiles/agy.toml",
-      "src/agent_introspection/host/harness_profiles/claude-code.toml",
-      "src/agent_introspection/host/harness_profiles/codex.toml",
-      "src/agent_introspection/host/harness_profiles/omp.toml",
-      "src/agent_introspection/host/harness_profiles/opencode.toml",
+      "packages/facts/sql/signal_support.toml",
+      "packages/host/harness_profiles/agy.toml",
+      "packages/host/harness_profiles/claude-code.toml",
+      "packages/host/harness_profiles/codex.toml",
+      "packages/host/harness_profiles/omp.toml",
+      "packages/host/harness_profiles/opencode.toml",
       "config.example.toml",
-      "pyproject.toml",
     ];
-    for (const rel of repoTomls) {
-      const parsed = parseToml(readFileSync(join(REPO_ROOT, rel), "utf8"));
-      expect(Object.keys(parsed).length).toBeGreaterThan(0);
-    }
-    const signalSupport = parseToml(
-      readFileSync(
-        join(
-          REPO_ROOT,
-          "src/agent_introspection/facts/sql/signal_support.toml",
-        ),
-        "utf8",
-      ),
+    const parsed = repoTomls.map((rel) =>
+      parseToml(readFileSync(join(REPO_ROOT, rel), "utf8")),
     );
+    for (const doc of parsed)
+      expect(Object.keys(doc).length).toBeGreaterThan(0);
+    const signalSupport = parsed[0]!;
     const caps = signalSupport["capability"] as Array<Record<string, unknown>>;
     expect(caps.length).toBe(14);
     expect(caps[0]?.["id"]).toBe("export");
-    const firstHints = caps[0]?.["hints"] as
-      Record<string, unknown> | undefined;
-    expect(firstHints?.["attribute_keys"]).toEqual([
+    const firstHints = caps[0]?.["hints"] as Record<string, unknown>;
+    expect(firstHints["attribute_keys"]).toEqual([
       "^service\\.name$",
       "^service\\.version$",
       "^telemetry\\.sdk\\.",

@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -13,14 +12,6 @@ const REPO_ROOT = resolve(import.meta.dir, "../..");
 
 function readJson<T>(relPath: string): T {
   return JSON.parse(readFileSync(join(REPO_ROOT, relPath), "utf8")) as T;
-}
-
-function runPythonJson<T>(script: string): T {
-  const out = execFileSync("uv", ["run", "python", "-c", script], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-  });
-  return JSON.parse(out) as T;
 }
 
 interface BucketsFixture {
@@ -41,15 +32,6 @@ interface ErrorClusteringFixture {
   normalize_signature: { raw: string; normalized: string }[];
   records: ec.ErrorRecord[];
   summary: ec.ErrorClusterSummary;
-}
-
-interface PyRegistrySnapshot extends regMod.Registry {
-  registry_harnesses: string[];
-  canonical_sql: string;
-  aliases_with_codex: string[];
-  enabled_codex: string[];
-  hidden_all: regMod.RegistryRow[];
-  route_checks: string[];
 }
 
 describe("project-buckets parity", () => {
@@ -112,63 +94,50 @@ describe("project-buckets parity", () => {
     expect(pb.normalizeRepoKeyFallback("repo")).toBeNull();
   });
 
-  it("matches Python project_buckets_sql.sql_parts() byte-for-byte", () => {
-    const pyParts = runPythonJson<Record<string, string>>(
-      "import json; from agent_introspection.facts import project_buckets_sql; print(json.dumps(project_buckets_sql.sql_parts()))",
-    );
+  it("renders deterministic ClickHouse project_buckets SQL parts", () => {
     const tsParts = pb.sqlParts();
-    expect(Object.keys(tsParts)).toEqual(Object.keys(pyParts));
-    for (const [key, pySql] of Object.entries(pyParts)) {
-      expect(tsParts[key]).toBe(pySql);
+    expect(Object.keys(tsParts).length).toBeGreaterThan(0);
+    for (const sql of Object.values(tsParts)) {
+      expect(sql.length).toBeGreaterThan(0);
+      expect(sql).not.toMatch(/\{[a-z_]+\}/);
     }
+    expect(JSON.stringify(tsParts)).toContain("code_repo");
+    expect(JSON.stringify(tsParts)).toContain("unattributed");
+    expect(pb.sqlParts()).toEqual(tsParts);
   });
 });
 
 describe("registry and capabilities parity", () => {
-  it("matches Python load_registry() and SQL helpers against signal_support.toml", () => {
-    const pyData = runPythonJson<PyRegistrySnapshot>(
-      [
-        "import json",
-        "from agent_introspection.facts import registry as r",
-        "reg = r.load_registry()",
-        "print(json.dumps({",
-        "  'signals': reg.signals, 'routes': reg.routes, 'support': reg.support,",
-        "  'strays': reg.strays, 'excluded': reg.excluded, 'harnesses': reg.harnesses,",
-        "  'views': reg.views, 'requires': {k: list(v) for k, v in reg.requires.items()},",
-        "  'producers': reg.producers, 'registry_harnesses': list(r.registry_harnesses()),",
-        "  'canonical_sql': r.canonical_service_sql('service_name'),",
-        "  'aliases_with_codex': list(r.service_names_with_aliases(['codex-app-server', 'claude-code'])),",
-        "  'enabled_codex': list(r.enabled_harnesses(reg, ['codex', 'claude-code'])),",
-        "  'hidden_all': r.hidden_signals(reg, r.enabled_harnesses(reg, None)),",
-        "  'route_checks': r.route_check_statements(reg),",
-        "}))",
-      ].join("\n"),
-    );
-
+  it("loads signal_support.toml registry, aliases, groups, and SQL helpers", () => {
     const reg = regMod.loadRegistry();
-    expect({ ...reg }).toEqual({
-      signals: pyData.signals,
-      routes: pyData.routes,
-      support: pyData.support,
-      strays: pyData.strays,
-      excluded: pyData.excluded,
-      harnesses: pyData.harnesses,
-      views: pyData.views,
-      requires: pyData.requires,
-      producers: pyData.producers,
-    });
-    expect(regMod.registryHarnesses()).toEqual(pyData.registry_harnesses);
+    expect(reg.signals.length).toBe(91);
+    expect(Object.keys(reg.views).length).toBeGreaterThan(0);
+    expect(reg.routes.length).toBeGreaterThan(0);
+    expect(reg.support.length).toBeGreaterThan(0);
+    expect(Object.keys(reg.harnesses).length).toBeGreaterThanOrEqual(6);
+    expect(regMod.registryHarnesses()).toEqual(
+      expect.arrayContaining([
+        "claude-code",
+        "codex-app-server",
+        "oh-my-pi",
+        "antigravity-cli",
+      ]),
+    );
     expect(regMod.SERVICE_ALIASES["Codex Desktop"]).toBe("codex-app-server");
     expect(regMod.canonicalServiceName("Codex Desktop")).toBe(
       "codex-app-server",
     );
     expect(regMod.canonicalServiceName("claude-code")).toBe("claude-code");
-    expect(regMod.canonicalServiceSql("service_name")).toBe(
-      pyData.canonical_sql,
-    );
-    expect(
-      regMod.serviceNamesWithAliases(["codex-app-server", "claude-code"]),
-    ).toEqual(pyData.aliases_with_codex);
+    const canonSql = regMod.canonicalServiceSql("service_name");
+    expect(canonSql).toContain("Codex Desktop");
+    expect(canonSql).toContain("codex-app-server");
+    const withAliases = regMod.serviceNamesWithAliases([
+      "codex-app-server",
+      "claude-code",
+    ]);
+    expect(withAliases).toContain("Codex Desktop");
+    expect(withAliases).toContain("codex-app-server");
+    expect(withAliases).toContain("claude-code");
     expect(regMod.harnessGroupMembers("codex")).toEqual([
       "codex-app-server",
       "codex_cli_rs",
@@ -179,43 +148,30 @@ describe("registry and capabilities parity", () => {
       "introspection.harnesses",
     );
     expect(regMod.enabledHarnesses(reg, ["codex", "claude-code"])).toEqual(
-      pyData.enabled_codex,
+      expect.arrayContaining([
+        "claude-code",
+        "codex-app-server",
+        "codex_cli_rs",
+        "codex_exec",
+      ]),
     );
     expect(() => regMod.enabledHarnesses(reg, ["unknown-harness"])).toThrow(
       "unknown harness",
     );
     const allEnabled = regMod.enabledHarnesses(reg, null);
-    expect(regMod.hiddenSignals(reg, allEnabled)).toEqual(pyData.hidden_all);
-    expect(regMod.routeCheckStatements(reg)).toEqual(pyData.route_checks);
+    expect(Array.isArray(regMod.hiddenSignals(reg, allEnabled))).toBe(true);
+    expect(regMod.routeCheckStatements(reg).length).toBeGreaterThan(0);
     expect(regMod.harnessRows(reg, ["claude-code"]).length).toBe(
       Object.keys(reg.harnesses).length,
     );
     expect(regMod.registryStatements(reg, allEnabled).length).toBe(6);
   });
 
-  it("matches Python load_capabilities() and capability projection", () => {
-    const pyCaps = runPythonJson<
-      {
-        id: string;
-        title: string;
-        need: string;
-        check: string;
-        hints: cap.CapabilityHints;
-      }[]
-    >(
-      "import json; from agent_introspection.facts import capabilities as c; print(json.dumps([{'id': x.id, 'title': x.title, 'need': x.need, 'check': x.check, 'hints': {k: list(v) for k, v in x.hints.items()}} for x in c.load_capabilities()]))",
-    );
+  it("loads capabilities from signal_support.toml and projects harness impact", () => {
     const caps = cap.loadCapabilities();
     expect(caps.length).toBe(cap.CAPABILITY_IDS.length);
-    expect(
-      caps.map(({ id, title, need, check, hints }) => ({
-        id,
-        title,
-        need,
-        check,
-        hints,
-      })),
-    ).toEqual(pyCaps);
+    expect(caps.map((c) => c.id)).toEqual([...cap.CAPABILITY_IDS]);
+    expect(caps[0]!.id).toBe("export");
     expect(caps[0]!.matches("attribute_keys", "service.name")).toBe(true);
     expect(caps[0]!.matches("span_names", "service.name")).toBe(false);
 
@@ -261,7 +217,7 @@ describe("error-clustering parity", () => {
     expect(ec.summarizeErrorClusters(fixture.records)).toEqual(fixture.summary);
   });
 
-  it("matches Python 64-hash MinHash values and fuzzy clustering bit-for-bit", () => {
+  it("computes deterministic 64-hash MinHash signatures and merges fuzzy clusters", () => {
     const features = ["w:connection", "w:refused", "c:con", "c:ref"];
     const fuzzyRecords: ec.ErrorRecord[] = [
       {
@@ -291,25 +247,23 @@ describe("error-clustering parity", () => {
         project_bucket: "raidar",
       },
     ];
-    const pyRes = runPythonJson<{
-      minhash: string[];
-      summary: ec.ErrorClusterSummary;
-    }>(
-      [
-        "import json",
-        "from agent_introspection.facts import error_clustering as ec",
-        `mh = ec._minhash_signature(${JSON.stringify(features)}, {})`,
-        `recs = [ec.ErrorRecord(**r) for r in ${JSON.stringify(fuzzyRecords)}]`,
-        "print(json.dumps({'minhash': [str(v) for v in mh], 'summary': ec.summarize_error_clusters(recs, similarity_threshold=0.45)}))",
-      ].join("\n"),
-    );
+    const sig1 = minhashSignature(features, new Map()).map((v) => v.toString());
+    const sig2 = minhashSignature(features, new Map()).map((v) => v.toString());
+    expect(sig1).toHaveLength(64);
+    expect(sig1).toEqual(sig2);
 
-    const tsMinhash = minhashSignature(features, new Map()).map((v) =>
-      v.toString(),
-    );
-    expect(tsMinhash).toEqual(pyRes.minhash);
-    expect(
-      ec.summarizeErrorClusters(fuzzyRecords, { similarityThreshold: 0.45 }),
-    ).toEqual(pyRes.summary);
+    const summary = ec.summarizeErrorClusters(fuzzyRecords, {
+      similarityThreshold: 0.45,
+    });
+    expect(summary.total_events).toBe(10);
+    expect(summary.clustered_events).toBe(9);
+    expect(summary.singleton_events).toBe(1);
+    expect(summary.clusters).toHaveLength(2);
+    expect(summary.clusters[0]?.total_count).toBe(7);
+    expect(summary.clusters[0]?.unique_signatures).toBe(2);
+    expect(summary.clusters[0]?.harnesses).toEqual([
+      "claude-code",
+      "codex-app-server",
+    ]);
   });
 });

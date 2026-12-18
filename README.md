@@ -28,15 +28,19 @@ Coding Agents (Claude Code, Codex, Oh-My-Pi, Antigravity CLI)
 
 ## Quick Start (Single Machine)
 
-**Prerequisites:** macOS or Linux, Python 3.12+, [`uv`](https://docs.astral.sh/uv/), and Node.js ≥18 (plus Docker or Podman Compose if installing SigNoz locally).
+**Prerequisites:** macOS or Linux, Node.js ≥18, and [Bun](https://bun.sh) to build from source (plus Docker or Podman Compose if installing SigNoz locally).
 
-1. **Install the CLI:**
+1. **Build & install the CLI:**
 
    ```bash
    git clone https://github.com/adam-jackson-cf/agent-introspection.git
    cd agent-introspection
-   uv tool install --force --reinstall .
+   bun telemetry/build.ts && bun packages/cli/build.ts
+   # Optional: symlink onto PATH so `agent-introspection` runs directly (Node.js ≥18 zero-dep bundle)
+   mkdir -p ~/.local/bin && ln -sf "$PWD/dist/agent-introspection.mjs" ~/.local/bin/agent-introspection
    ```
+
+   Or invoke directly without symlinking via `node dist/agent-introspection.mjs`.
 
 2. **Run setup** — ask Claude Code or Codex in the repo:
 
@@ -80,7 +84,7 @@ All 13 themes: verification, rules & instructions, tooling & MCP, models & agent
 <details>
 <summary>Team / Enterprise Deployment (central host + developer laptops)</summary>
 
-Run one central host and enroll laptops with only Node.js ≥18 (no Python, Bun, or npm needed on laptops). Full options in [`deploy/README.md`](deploy/README.md).
+Run one central host and enroll laptops with only Node.js ≥18 (no Bun or npm needed on laptops). Full options in [`deploy/README.md`](deploy/README.md).
 
 1. **Central analytics host** (Docker or Podman Compose):
 

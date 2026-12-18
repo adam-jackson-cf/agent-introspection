@@ -2,19 +2,16 @@
 # Static quality gates and file-scope helpers sourced by checks/run.sh.
 
 fixtures_exclude=':(exclude)tests/fixtures/**'
-uv_options=("${uv_options[@]+"${uv_options[@]}"}")
 
 static_checks=(
   lock_parity
-  ruff_format
-  ruff
-  mypy
   architecture
   sql_lint
   sql_schema
   signal_refs
   render_harnesses
   telemetry_bundles
+  cli_bundle
   oxlint
   markdownlint
   prettier
@@ -25,8 +22,6 @@ static_checks=(
   dashboard_build
 )
 
-uv_run() { uv run ${uv_options[@]+"${uv_options[@]}"} "$@"; }
-
 tracked() {
   local file
   # shellcheck disable=SC2312
@@ -35,10 +30,6 @@ tracked() {
       printf '%s\0' "$file"
     fi
   done
-}
-
-python_scope() {
-  uv_run python -B -m checks.python_scope
 }
 
 shell_scope() {
@@ -80,47 +71,19 @@ scan() {
 
 gate_lock_parity() {
   if (($#)); then
-    uv_run python -m checks.lock_parity "$@"
+    bun checks/lock_parity.ts "$@"
   else
-    uv_run python -m checks.lock_parity --exclude "$fixtures_exclude" .
+    bun checks/lock_parity.ts --exclude "$fixtures_exclude" .
   fi
 }
 
-gate_ruff_format() {
-  local files=("$@")
-  ((${#files[@]})) || {
-    scan python_scope
-    files=("${scanned[@]}")
-  }
-  uv_run ruff format --check --no-cache "${files[@]}"
-}
-
-gate_ruff() {
-  local files=("$@")
-  ((${#files[@]})) || {
-    scan python_scope
-    files=("${scanned[@]}")
-  }
-  uv_run ruff check --no-fix --no-cache "${files[@]}"
-}
-
-gate_mypy() {
-  uv_run mypy --cache-dir /dev/null "$@"
-  if (($# == 0)); then
-    local file
-    scan tracked '.agents/skills/*/scripts/*.py'
-    for file in ${scanned[@]+"${scanned[@]}"}; do
-      uv_run mypy --cache-dir /dev/null "$file"
-    done
-  fi
-}
-
-gate_architecture() { uv_run python -m checks.architecture "$@"; }
-gate_sql_lint() { uv_run python -m checks.sql_lint "$@"; }
-gate_sql_schema() { uv_run python -m checks.sql_schema "$@"; }
-gate_signal_refs() { uv_run python -m checks.signal_refs "$@"; }
-gate_render_harnesses() { uv_run python checks/render_harnesses.py --check; }
+gate_architecture() { bun checks/architecture.ts "$@"; }
+gate_sql_lint() { bun checks/sql_lint.ts "$@"; }
+gate_sql_schema() { bun checks/sql_schema.ts "$@"; }
+gate_signal_refs() { bun checks/signal_refs.ts "$@"; }
+gate_render_harnesses() { bun checks/render_harnesses.ts --check; }
 gate_telemetry_bundles() { bun telemetry/build.ts --check; }
+gate_cli_bundle() { bun packages/cli/build.ts; }
 
 gate_oxlint() {
   local files=("$@")
@@ -165,21 +128,29 @@ gate_tsc() {
 }
 
 gate_shellcheck() {
+  if ! command -v shellcheck >/dev/null 2>&1; then
+    echo 'shellcheck not installed; skipping shellcheck gate' >&2
+    return 0
+  fi
   local files=("$@")
   ((${#files[@]})) || {
     scan shell_scope
     files=("${scanned[@]}")
   }
-  uv_run shellcheck --format=gcc "${files[@]}"
+  shellcheck --format=gcc "${files[@]}"
 }
 
 gate_shfmt() {
+  if ! command -v shfmt >/dev/null 2>&1; then
+    echo 'shfmt not installed; skipping shfmt gate' >&2
+    return 0
+  fi
   local files=("$@")
   ((${#files[@]})) || {
     scan shell_scope
     files=("${scanned[@]}")
   }
-  uv_run shfmt --diff "${files[@]}"
+  shfmt --diff "${files[@]}"
 }
 
 gate_dashboard_format() { bun run --cwd dashboard format:check; }

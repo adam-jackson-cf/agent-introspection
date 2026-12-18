@@ -4,7 +4,6 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
 import { join, resolve } from "node:path";
 import { FactsError, type SqlRunner } from "../core/clickhouse";
@@ -15,8 +14,7 @@ import * as hc from "./harness-config";
 import { resolveProfile } from "./profiles";
 
 const REPO = resolve(import.meta.dir, "..", "..");
-const PY_CLI = join(REPO, ".venv", "bin", "agent-introspection");
-const OMP_SRC = join(REPO, "src/agent_introspection/host/runtime/omp");
+const OMP_SRC = join(REPO, "packages/host/runtime/omp");
 const TMP_BASE = process.env["TMPDIR"] ?? "/tmp";
 
 const makeTempDir = (): string => fs.mkdtempSync(join(TMP_BASE, "ai-host-"));
@@ -29,22 +27,6 @@ const envFor = (home: string): Record<string, string | undefined> => ({
 });
 const jsonRows = (rows: readonly Record<string, unknown>[]): string =>
   rows.map((r) => JSON.stringify(r)).join("\n");
-
-function runPy(home: string, args: readonly string[]): unknown {
-  const res = spawnSync(PY_CLI, args, {
-    encoding: "utf8",
-    env: { HOME: home, PATH: process.env["PATH"] ?? "/usr/bin:/bin" },
-  });
-  if (res.status !== 0) throw new Error(`py cli failed: ${res.stderr}`);
-  return JSON.parse(res.stdout);
-}
-
-function norm(value: unknown, home: string): unknown {
-  const real = dh.resolveStrictFalse(home);
-  return JSON.parse(
-    JSON.stringify(value).replaceAll(real, "<H>").replaceAll(home, "<H>"),
-  );
-}
 
 function probes(
   home: string,
@@ -92,43 +74,51 @@ const failSql: SqlRunner = async () => {
   throw new FactsError("UNKNOWN_TABLE");
 };
 
-describe("harness-config Python CLI parity", () => {
-  test("dry-run claude-code matches Python JSON 100% and writes nothing", () => {
-    const [pyHome, tsHome] = [makeTempDir(), makeTempDir()];
+describe("harness-config configuration, idempotency, and hooks", () => {
+  test("dry-run claude-code plans settings + relay without writing files", () => {
+    const tsHome = makeTempDir();
     try {
-      const args = ["harness", "configure", "--dry-run", "claude-code"];
-      const py = runPy(pyHome, args);
       const ts = hc.configure("claude-code", null, {
         dryRun: true,
         home: tsHome,
         env: envFor(tsHome),
       });
-      expect(norm(ts, tsHome)).toEqual(norm(py, pyHome));
+      expect(ts.harness).toBe("claude-code");
+      expect(ts.dry_run).toBe(true);
+      expect(ts.files.length).toBeGreaterThanOrEqual(1);
+      expect(ts.files[0]?.written).toBe(false);
+      expect(ts.files[0]?.changes.length).toBeGreaterThan(0);
       expect(fs.readdirSync(tsHome)).toEqual([]);
     } finally {
-      rmTemp(pyHome, tsHome);
+      rmTemp(tsHome);
     }
   });
 
-  test("mutating claude-code matches Python JSON, files, modes, idempotency", () => {
-    const [pyHome, tsHome] = [makeTempDir(), makeTempDir()];
+  test("mutating claude-code writes settings, relay bundle/config, modes, and is idempotent", () => {
+    const tsHome = makeTempDir();
     try {
-      const py = runPy(pyHome, ["harness", "configure", "claude-code"]);
       const opts = { home: tsHome, env: envFor(tsHome) };
       const ts = hc.configure("claude-code", null, opts);
-      expect(norm(ts, tsHome)).toEqual(norm(py, pyHome));
-      for (const rel of [
-        ".claude/settings.json",
+      expect(ts.harness).toBe("claude-code");
+      expect(ts.dry_run).toBe(false);
+      expect(ts.files[0]?.written).toBe(true);
+      const settingsPath = join(tsHome, ".claude/settings.json");
+      const relayTomlPath = join(
+        tsHome,
         ".config/agent-introspection/relay.toml",
+      );
+      const relayBundlePath = join(
+        tsHome,
         ".local/lib/agent-introspection/relay.mjs",
-      ]) {
-        const a = fs.readFileSync(join(tsHome, rel), "utf8");
-        const b = fs.readFileSync(join(pyHome, rel), "utf8");
-        expect(a.replaceAll(tsHome, "<H>")).toBe(b.replaceAll(pyHome, "<H>"));
-        const ma = fs.statSync(join(tsHome, rel)).mode & 0o777;
-        const mb = fs.statSync(join(pyHome, rel)).mode & 0o777;
-        expect(ma).toBe(mb);
-      }
+      );
+      const settings = JSON.parse(fs.readFileSync(settingsPath, "utf8")) as {
+        env: Record<string, string>;
+        hooks: Record<string, unknown[]>;
+      };
+      expect(settings.env["CLAUDE_CODE_ENABLE_TELEMETRY"]).toBe("1");
+      expect(Object.keys(settings.hooks).length).toBeGreaterThan(0);
+      expect(fs.readFileSync(relayTomlPath, "utf8")).toContain("[relay]");
+      expect(fs.statSync(relayBundlePath).mode & 0o111).not.toBe(0);
       const again = hc.configure("claude-code", null, opts);
       expect(again.files[0]?.written).toBe(false);
       expect(again.next_steps).toEqual([]);
@@ -136,7 +126,7 @@ describe("harness-config Python CLI parity", () => {
       expect(rm.harness).toBe("claude-code");
       expect(rm.next_steps.length).toBe(1);
     } finally {
-      rmTemp(pyHome, tsHome);
+      rmTemp(tsHome);
     }
   });
 

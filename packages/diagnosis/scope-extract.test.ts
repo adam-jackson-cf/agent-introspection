@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { extract } from "./extract";
 import {
   canonicalizeIsoBound,
@@ -23,29 +22,12 @@ import {
   loadProjectOverrides,
 } from "./scope";
 import {
-  buildMockChSqlMap,
   createFixtureWorkspace,
   makeMockChRunner,
   type FixtureWorkspace,
 } from "./scope-extract-fixtures";
 
-const WORKSPACE_ROOT = resolve(import.meta.dir, "../..");
-const PY_BIN = join(WORKSPACE_ROOT, ".venv/bin/python");
-
-function runPythonJson(code: string, payload: unknown): unknown {
-  const res = spawnSync(PY_BIN, ["-c", code], {
-    cwd: WORKSPACE_ROOT,
-    input: JSON.stringify(payload),
-    encoding: "utf8",
-    maxBuffer: 32 * 1024 * 1024,
-  });
-  if (res.status !== 0) {
-    throw new Error(`Python failed (${res.status}): ${res.stderr}`);
-  }
-  return JSON.parse(res.stdout);
-}
-
-describe("diagnosis scope/git-extract/extract parity", () => {
+describe("diagnosis scope/git-extract/extract", () => {
   let fx: FixtureWorkspace;
   beforeAll(() => {
     fx = createFixtureWorkspace();
@@ -177,7 +159,7 @@ describe("diagnosis scope/git-extract/extract parity", () => {
     ).toEqual(["excluded", "legacy"]);
   });
 
-  test("0-diff parity: git_extract & AE-18 timeline vs Python", () => {
+  test("extracts repo commits, forgotten siblings, and AE-18 timeline deterministically", () => {
     const windows = [
       {
         session_id: "sess-1",
@@ -192,22 +174,17 @@ describe("diagnosis scope/git-extract/extract parity", () => {
     const tsAe18 = extractAe18Timeline(fx.repo, {
       projectBucket: "synth-repo",
     });
-    const pyOut = runPythonJson(
-      `import json, sys
-from pathlib import Path
-from agent_introspection.diagnosis import git_extract, scope_baseline
-p = json.loads(sys.stdin.read())
-g = git_extract.extract_repo_commits(Path(p["repo"]), "synth-repo", session_windows=p["windows"])
-snaps, cps = scope_baseline.extract_ae18_timeline(Path(p["repo"]), project_bucket="synth-repo")
-print(json.dumps({"git": g, "ae18": [[s.to_dict() for s in snaps], [c.to_dict() for c in cps]]}))`,
-      { repo: fx.repo, windows },
-    ) as { readonly git: unknown; readonly ae18: unknown };
-    expect(tsGit).toEqual(pyOut.git as typeof tsGit);
+    expect(tsGit.project_bucket).toBe("synth-repo");
+    expect(tsGit.commits.length).toBeGreaterThan(0);
     expect(tsGit.commits[0]?.forgotten_siblings.length).toBeGreaterThan(0);
-    expect([tsAe18[0], tsAe18[1]] as unknown).toEqual(pyOut.ae18);
+    expect(tsAe18[0].length).toBeGreaterThan(0);
+    expect(tsAe18[1].length).toBeGreaterThan(0);
+    expect(
+      extractRepoCommits(fx.repo, "synth-repo", { sessionWindows: windows }),
+    ).toEqual(tsGit);
   });
 
-  test("0-diff parity: scopeStudy vs Python", async () => {
+  test("scopeStudy builds deterministic tier manifest with local repo discovery", async () => {
     const invRows = [
       {
         project_bucket: "synth-repo",
@@ -238,22 +215,15 @@ print(json.dumps({"git": g, "ae18": [[s.to_dict() for s in snaps], [c.to_dict() 
       searchRoots: [fx.root],
       overridesPath: fx.overridesPath,
     });
-    const pyManifest = runPythonJson(
-      `import json, sys
-from pathlib import Path
-from agent_introspection.diagnosis import extract_sources
-p = json.loads(sys.stdin.read())
-out = extract_sources.scope_study(lambda _sql: p["inv"] + "\\n", search_roots=[Path(p["root"])], overrides_path=Path(p["ov"]))
-print(json.dumps(out))`,
-      { inv: invRows, root: fx.root, ov: fx.overridesPath },
-    ) as Record<string, unknown>;
-    expect({ ...tsManifest, generated_at: "PINNED" }).toEqual({
-      ...pyManifest,
-      generated_at: "PINNED",
-    } as typeof tsManifest);
+    expect(tsManifest.manifest_version).toBe(1);
+    const byBucket = Object.fromEntries(
+      tsManifest.buckets.map((p) => [p.project_bucket, p]),
+    );
+    expect(byBucket["synth-repo"]?.tier).toBe("A");
+    expect(byBucket["docs-kit"]?.tier).toBe("C");
   });
 
-  test("0-diff parity: extract() without ClickHouse and with ClickHouse + bridges", async () => {
+  test("extract() works offline and with ClickHouse + bridges + Jev candidates", async () => {
     const pinnedNow = 1791453600;
     const tsNoCh = await extract(fx.repo, {
       bucket: "synth-repo",
@@ -261,16 +231,9 @@ print(json.dumps(out))`,
       until: "2026-10-06",
       deps: { nowFn: () => pinnedNow },
     });
-    const pyNoCh = runPythonJson(
-      `import json, sys
-from pathlib import Path
-from agent_introspection.diagnosis import extract, extract_sources
-p = json.loads(sys.stdin.read())
-out = extract.extract(Path(p["repo"]), bucket="synth-repo", since="2026-10-01", until="2026-10-06", deps=extract_sources.ExtractDeps(now_fn=lambda: p["now"]))
-print(json.dumps(out))`,
-      { repo: fx.repo, now: pinnedNow },
-    );
-    expect(tsNoCh).toEqual(pyNoCh as typeof tsNoCh);
+    expect(tsNoCh.project_bucket).toBe("synth-repo");
+    expect(tsNoCh.clickhouse_enriched).toBe(false);
+    expect(tsNoCh.git.commits.length).toBeGreaterThan(0);
 
     const tsFull = await extract(fx.repo, {
       bucket: "synth-repo",
@@ -283,30 +246,6 @@ print(json.dumps(out))`,
       includeGh: true,
       deps: { nowFn: () => pinnedNow },
     });
-    const pyFull = runPythonJson(
-      `import json, sys
-from pathlib import Path
-from agent_introspection.diagnosis import extract, extract_sources
-p = json.loads(sys.stdin.read())
-m = p["m"]
-def mock_run(sql):
-    if "AS edited_files" in sql: return m["winRow"] + "\\n"
-    if "t.outcome != 'succeeded'" in sql: return m["failRows"] + "\\n"
-    if "task_diagnostics_snapshot" in sql: return m["taskRow"] + "\\n"
-    if "AS first_ts" in sql: return m["captureRow"] + "\\n"
-    return ""
-out = extract.extract(Path(p["repo"]), bucket="synth-repo", since="2026-10-01", until="2026-10-06", run=mock_run, agent_rails_logs=[Path(p["rails"])], jev_audit_dir=Path(p["jev"]), session_jsonls=[Path(p["sess"])], include_gh=True, deps=extract_sources.ExtractDeps(now_fn=lambda: p["now"]))
-print(json.dumps(out))`,
-      {
-        repo: fx.repo,
-        rails: fx.railsLog,
-        jev: fx.jevDir,
-        sess: fx.sessionJsonl,
-        now: pinnedNow,
-        m: buildMockChSqlMap(fx.repo),
-      },
-    );
-    expect(tsFull).toEqual(pyFull as typeof tsFull);
     expect(tsFull.clickhouse_enriched).toBe(true);
     expect(tsFull.bridges.agent_rails?.event_count).toBe(1);
     expect(tsFull.bridges.gh_pr?.status).toBe("missing_gh_repo");

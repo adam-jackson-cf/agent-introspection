@@ -286,10 +286,11 @@ function loadKnownDrifts(path: string | undefined): readonly KnownDrift[] {
 }
 
 function runCli(): void {
+  const defaultBin = "node dist/agent-introspection.mjs";
   const parsed = parseArgs({
     options: {
-      oracle: { type: "string", default: "uv run agent-introspection" },
-      candidate: { type: "string", default: "uv run agent-introspection" },
+      oracle: { type: "string", default: defaultBin },
+      candidate: { type: "string", default: defaultBin },
       phase: { type: "string" },
       drifts: { type: "string" },
       json: { type: "boolean", default: false },

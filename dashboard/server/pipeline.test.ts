@@ -501,10 +501,7 @@ describe("pipeline checks", () => {
     ]);
     expect(data["spool_summary"]).toEqual([{ reporting: 2, unknown: 1 }]);
     const spoolView = readFileSync(
-      resolve(
-        import.meta.dir,
-        "../../src/agent_introspection/facts/sql/003_views.sql",
-      ),
+      resolve(import.meta.dir, "../../packages/facts/sql/003_views.sql"),
       "utf8",
     ).split("CREATE OR REPLACE VIEW introspection.pipeline_raw_spool")[1]!;
     expect(PIPELINE_RAW_SPOOL).toContain(
@@ -575,10 +572,7 @@ describe("spool delivery: sent counters against records received", () => {
 
   test("pipeline_raw_spool orders heartbeats by producer timestamp, windows arrivals without the 4d prune cutoff, handles counter resets, and reconciles facts-store loads", () => {
     const spoolView = readFileSync(
-      resolve(
-        import.meta.dir,
-        "../../src/agent_introspection/facts/sql/003_views.sql",
-      ),
+      resolve(import.meta.dir, "../../packages/facts/sql/003_views.sql"),
       "utf8",
     ).split("CREATE OR REPLACE VIEW introspection.pipeline_raw_spool")[1]!;
     expect(spoolView).toContain("observed_timestamp AS observed_ns");
@@ -633,10 +627,7 @@ describe("spool delivery: sent counters against records received", () => {
 
   test("pipeline_raw_spool selects and ages the latest heartbeat by collector arrival", () => {
     const spoolView = readFileSync(
-      resolve(
-        import.meta.dir,
-        "../../src/agent_introspection/facts/sql/003_views.sql",
-      ),
+      resolve(import.meta.dir, "../../packages/facts/sql/003_views.sql"),
       "utf8",
     ).split("CREATE OR REPLACE VIEW introspection.pipeline_raw_spool")[1]!;
     expect(spoolView).toContain("argMax(body, observed_timestamp)");

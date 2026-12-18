@@ -21,15 +21,35 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v7
-        with:
-          version: "0.13.7"
-          enable-cache: true
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: dashboard/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - run: bash checks/run.sh prepare
       - run: bash checks/run.sh --tier ci
+
+  node18-compat:
+    name: Node.js 18 zero-dep bundle compatibility
+    if: ${{ inputs.confirm_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: dashboard/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "18"
+      - run: bash checks/run.sh prepare
+      - run: bun telemetry/build.ts && bun packages/cli/build.ts && bun run --cwd dashboard build
+      - run: node dist/agent-introspection.mjs --help
+      - run: node telemetry/dist/relay.mjs --help
+      - run: node telemetry/dist/gateway.mjs --help
 
   lever:
     name: T3 sandbox lever isolation
@@ -40,13 +60,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v7
-        with:
-          version: "0.13.7"
-          enable-cache: true
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: dashboard/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - run: bash checks/run.sh lever
 
   install:
@@ -58,11 +77,10 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@v7
-        with:
-          version: "0.13.7"
-          enable-cache: true
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: dashboard/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - run: bash checks/run.sh install

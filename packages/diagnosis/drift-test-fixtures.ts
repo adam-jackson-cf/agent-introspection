@@ -1,29 +1,11 @@
 /**
- * Test fixtures and Python oracle runner helpers for `drift-session-summary.test.ts`.
+ * Test fixtures and mock SQL runners for `drift-session-summary.test.ts`.
  */
-
-import { execFileSync } from "node:child_process";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { type SqlRunner } from "../core/clickhouse";
 
 export { makeSessionFixture } from "./session-test-fixtures";
 export { makeSummaryFixture } from "./summary-test-fixtures";
-
-const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
-export const REPO_ROOT = resolve(MODULE_DIR, "../..");
-const PYTHON = resolve(REPO_ROOT, ".venv/bin/python");
-
-export function runPython<T>(script: string, input: unknown): T {
-  const out = execFileSync(PYTHON, ["-c", script], {
-    cwd: REPO_ROOT,
-    input: JSON.stringify(input),
-    encoding: "utf8",
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  return JSON.parse(out) as T;
-}
 
 export function toJsonl(rows: readonly Record<string, unknown>[]): string {
   return rows.map((r) => JSON.stringify(r)).join("\n");

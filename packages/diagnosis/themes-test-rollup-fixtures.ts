@@ -1,67 +1,11 @@
 /**
- * Deterministic synthetic datasets and Python parity runner scripts for
- * `themes`, `theme-builders-rollup`, and `jev-actions`.
+ * Deterministic synthetic datasets for `themes`, `theme-builders-rollup`,
+ * and `jev-actions`.
  *
  * Pure ES2022 / Node >=18 compatible (no Bun globals).
  */
 
 import type { BucketDataInput, RowRecord } from "./theme-builders-core";
-
-export const PY_THEMES_RUNNER = `
-import datetime as dt, json, sys
-from agent_introspection.diagnosis import themes, theme_builders_ops
-payload = json.loads(sys.stdin.read())
-mode = payload["mode"]
-make_bucket = lambda raw: themes.BucketData(**raw)
-if mode == "bucket":
-    b = make_bucket(payload["bucket"])
-    gate = themes.make_trend_gate(payload["window_mode"], as_of=dt.date.fromisoformat(payload["as_of"])) if payload.get("window_mode") else None
-    jev_runner = (lambda aid, cands: {"action_id": aid, "evaluated": len(cands)}) if payload.get("with_jev_runner") else None
-    out = themes.build_bucket_theme_packets(b, trend_gate=gate, jev_runner=jev_runner)
-elif mode == "all":
-    out = themes.build_all_theme_packets([make_bucket(x) for x in payload["buckets"]])
-elif mode == "spike":
-    out = [
-        theme_builders_ops._th13_fixture_spike(
-            case["events"],
-            case.get("as_of"),
-            safety_daily_rows=case.get("safety_daily_rows", []),
-            safety_daily_available=case.get("safety_daily_available", True),
-            windows=case.get("windows"),
-        )
-        for case in payload["cases"]
-    ]
-print(json.dumps(out))
-`;
-
-export const PY_JEV_RUNNER = `
-import json, sys
-from agent_introspection.diagnosis import jev_actions
-from agent_introspection.facts import classify
-payload = json.loads(sys.stdin.read())
-def fake_post(body: bytes, _key: str):
-    req = json.loads(body.decode("utf-8"))
-    aid = next(iter(req["questions"]))
-    val = next(iter(req["state"].values()))
-    if "FAIL_POST" in val:
-        raise RuntimeError("boom")
-    if "BAD_ANSWER" in val:
-        return {"model": classify.JEV_PINNED_MODEL, "answers": {aid: {"type": "wrong"}}, "usage": {"cost": 0.0}}
-    if aid == "comment_value":
-        return {"model": classify.JEV_PINNED_MODEL, "answers": {aid: {"type": "choice", "choice": "explanatory_why", "confidence": 0.9}}, "usage": {"cost": 0.000012}}
-    return {"model": classify.JEV_PINNED_MODEL, "answers": {aid: {"type": "noul", "noul": 0.82}}, "usage": {"cost": 0.000031}}
-slices = {}
-for aid, items in payload["slices"].items():
-    res = jev_actions.evaluate_flagged_slice(aid, items, key="k", post=fake_post, max_items=payload["max_items"])
-    for r in res["results"]:
-        r["latency_ms"] = 0
-    slices[aid] = res
-print(json.dumps({
-    "question_versions": jev_actions.QUESTION_VERSIONS,
-    "slices": slices,
-    "state_sample": jev_actions.build_action_state("test_assertion_weakened", payload["state_sample"]),
-}))
-`;
 
 export const RICH_AST_SNAPSHOTS: readonly RowRecord[] = [
   {

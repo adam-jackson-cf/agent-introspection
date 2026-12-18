@@ -39,7 +39,7 @@ The user chooses to:
 
 - **close gaps first**, then register;
 - **register now**, accepting hidden signals on machines that enable it; or
-- **keep as candidate**: check in `src/agent_introspection/host/harness_profiles/<key>.toml` with `status = "candidate"` and `registry_keys = []`.
+- **keep as candidate**: check in `packages/host/harness_profiles/<key>.toml` with `status = "candidate"` and `registry_keys = []`.
 
 ## Register (code change)
 

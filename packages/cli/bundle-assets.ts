@@ -37,26 +37,15 @@ export class Node18BundleError extends Error {
 }
 
 const SQL_EXTENSIONS = new Set([".sql", ".toml", ".json"]);
-const SQL_REL_DIR = join("src", "agent_introspection", "facts", "sql");
+const SQL_REL_DIR = join("packages", "facts", "sql");
 const THRESHOLDS_REL_PATH = join(
-  "src",
-  "agent_introspection",
+  "packages",
   "facts",
   "prompt_label_thresholds.json",
 );
-const PROFILES_REL_DIR = join(
-  "src",
-  "agent_introspection",
-  "host",
-  "harness_profiles",
-);
-const RUNTIME_PRIMARY_REL_DIR = join(
-  "src",
-  "agent_introspection",
-  "host",
-  "runtime",
-);
-const RUNTIME_FALLBACK_REL_DIR = join("telemetry", "dist");
+const PROFILES_REL_DIR = join("packages", "host", "harness_profiles");
+const RUNTIME_PRIMARY_REL_DIR = join("telemetry", "dist");
+const RUNTIME_FALLBACK_REL_DIR = join("packages", "host", "runtime");
 
 const STATIC_FROM_RE =
   /(?:^|[;\n])[ \t]*(?:import|export)\s*(?:\*\s*(?:as\s+[A-Za-z_$][\w$]*)?|\{[^}]*\}|[A-Za-z_$][\w$]*(?:\s*,\s*(?:\*\s*as\s+[A-Za-z_$][\w$]*|\{[^}]*\}))?)\s*from\s*["']([^"']+)["']/g;
@@ -101,7 +90,7 @@ function walkAncestorsForRepoRoot(startDir: string): string | null {
   return null;
 }
 
-/** Locate the repository root containing `src/agent_introspection/facts/sql`. */
+/** Locate the repository root containing `packages/facts/sql`. */
 export function resolveRepoRoot(repoRoot?: string): string {
   if (repoRoot !== undefined) return resolve(repoRoot);
   const moduleDir = dirname(fileURLToPath(import.meta.url));

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { beforeEach, describe, expect, test } from "bun:test";
+import { EXPOSURE_KIND_PATTERNS } from "../../packages/core/redact";
 import {
   detectExposureKinds,
   EgressSanitizationError,
@@ -54,25 +55,15 @@ const CANARIES: readonly { kind: string; text: string; secret: string }[] = [
   },
 ];
 
-describe("egress-redact (Dashboard HTTP fail-closed gate & Python parity)", () => {
+describe("egress-redact (Dashboard HTTP fail-closed gate & core redact parity)", () => {
   beforeEach(() => {
     resetEgressScrubCount();
   });
 
-  test("Python <-> TS parity: covers every kind defined in redact.EXPOSURE_KIND_PATTERNS", () => {
-    const pyPath = resolve(
-      import.meta.dir,
-      "../../src/agent_introspection/foundation/redact.py",
-    );
-    const pySource = readFileSync(pyPath, "utf8");
-    const blockMatch =
-      /EXPOSURE_KIND_PATTERNS[\s\S]*?=\s*\(([\s\S]*?)\n\)/.exec(pySource);
-    expect(blockMatch).not.toBeNull();
-    const pyKinds = [...blockMatch![1]!.matchAll(/\(\s*"([a-z_]+)"\s*,/g)].map(
-      (m) => m[1]!,
-    );
+  test("core <-> dashboard parity: covers every kind defined in packages/core/redact EXPOSURE_KIND_PATTERNS", () => {
+    const coreKinds = EXPOSURE_KIND_PATTERNS.map(([kind]) => kind);
     const tsKinds = EXPOSURE_DETECTORS.map((d) => d.kind);
-    expect(tsKinds).toEqual(pyKinds);
+    expect(tsKinds).toEqual(coreKinds);
 
     for (const sample of CANARIES) {
       expect(detectExposureKinds(sample.text)).toContain(sample.kind);

@@ -5,7 +5,7 @@ description: "Use when logging, deduplicating, listing, updating, or deleting br
 
 # QA Issue Tracker
 
-Use `python3 -B .agents/skills/qa-issue-tracker/scripts/qa_db.py` as the sole interface to `.qa/issues.sqlite3` (never edit the SQLite file directly). Run `<subcommand> --help` for full flags and allowed enum values (`source_role`, `category`, `severity`, `status`).
+Use `bun .agents/skills/qa-issue-tracker/scripts/qa_db.ts` as the sole interface to `.qa/issues.sqlite3` (never edit the SQLite file directly). Run `<subcommand> --help` for full flags and allowed enum values (`source_role`, `category`, `severity`, `status`).
 
 ## Commands
 
@@ -15,7 +15,8 @@ Use `python3 -B .agents/skills/qa-issue-tracker/scripts/qa_db.py` as the sole in
 - `get --id <id>` — show full record and audit log.
 - `update --id <id> --actor <role> [--status ...] [--note ...] [--resolution-note ...] [--fix-commit ...] [--touch]` — update state or refresh `last_seen_at`.
 - `delete --id <id>` — remove an invalid/obsolete record.
-- `selftest` — verify tracker script (`exit 0`).
+- `summary` — print JSON counts grouped by status, severity, source role, and category.
+- `selftest` (or `--self-test`) — verify tracker script (`exit 0`).
 
 ## Rules
 

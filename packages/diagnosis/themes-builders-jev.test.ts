@@ -1,13 +1,10 @@
 /**
- * Comprehensive parity and unit test suite for `jev-actions`, `theme-builders`,
- * `theme-builders-rollup`, and `themes` against `.venv/bin/python`.
+ * Comprehensive unit tests for `jev-actions`, `theme-builders`,
+ * `theme-builders-rollup`, and `themes`.
  */
 
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { resolve } from "node:path";
 
-import { compareJson, formatDiffs } from "../../migration/compare";
 import {
   DecisionError,
   JEV_PINNED_MODEL,
@@ -34,47 +31,14 @@ import {
   parseIsoUtc,
 } from "./themes";
 import {
-  PY_JEV_RUNNER,
-  PY_THEMES_RUNNER,
   buildEdgeCaseBuckets,
   buildRichCodeBucket,
   buildRollupOnlyBucket,
   fakeJevPost,
 } from "./themes-test-fixtures";
 
-const REPO_ROOT = resolve(import.meta.dir, "..", "..");
-const PYTHON_BIN = resolve(REPO_ROOT, ".venv", "bin", "python");
-
-function runPythonJson(script: string, payload: unknown): unknown {
-  const res = spawnSync(PYTHON_BIN, ["-c", script], {
-    cwd: REPO_ROOT,
-    input: JSON.stringify(payload),
-    encoding: "utf8",
-    maxBuffer: 20 * 1024 * 1024,
-  });
-  if (res.status !== 0) {
-    throw new Error(`Python failed (${res.status}): ${res.stderr}`);
-  }
-  return JSON.parse(res.stdout);
-}
-
-function assertZeroDiffs(
-  expected: unknown,
-  actual: unknown,
-  label: string,
-): void {
-  const result = compareJson(expected, actual, {
-    suite: label,
-    floatEpsilon: 1e-9,
-  });
-  if (!result.matched) {
-    throw new Error(`${label} parity diffs:\n${formatDiffs(result.diffs)}`);
-  }
-  expect(result.diffs).toHaveLength(0);
-}
-
-describe("jev-actions Python parity and validation", () => {
-  test("QUESTION_VERSIONS, buildActionState, and evaluateFlaggedSlice match Python with 0 diffs", async () => {
+describe("jev-actions evaluation and validation", () => {
+  test("QUESTION_VERSIONS, buildActionState redaction, and evaluateFlaggedSlice work deterministically", async () => {
     const sliceInputs = {
       test_assertion_weakened: [
         {
@@ -102,28 +66,54 @@ describe("jev-actions Python parity and validation", () => {
         "file=/Users/alice/repo/t.py token=supersecret123 sk-1234567890abcdef",
       extra_field: "ignored",
     };
-    const pyResult = runPythonJson(PY_JEV_RUNNER, {
-      slices: sliceInputs,
-      max_items: 5,
-      state_sample: stateSample,
-    }) as Record<string, unknown>;
 
-    const tsSlices: Record<string, unknown> = {};
-    for (const [aid, items] of Object.entries(sliceInputs)) {
-      const res = await evaluateFlaggedSlice(aid, items, {
-        key: "k",
-        post: fakeJevPost,
-        maxItems: 5,
-        clock: () => 0,
-      });
-      tsSlices[aid] = res;
+    expect(Object.keys(QUESTION_VERSIONS).sort()).toEqual([
+      "comment_value",
+      "rule_mechanizable",
+      "test_assertion_weakened",
+    ]);
+    for (const v of Object.values(QUESTION_VERSIONS)) {
+      expect(v).toMatch(/^[0-9a-f]{16}$/);
     }
-    const tsResult = {
-      question_versions: QUESTION_VERSIONS,
-      slices: tsSlices,
-      state_sample: buildActionState("test_assertion_weakened", stateSample),
-    };
-    assertZeroDiffs(pyResult, tsResult, "jev-actions");
+
+    const builtState = buildActionState("test_assertion_weakened", stateSample);
+    expect(builtState["extra_field"]).toBeUndefined();
+    expect(String(builtState["diff_summary"])).not.toContain("/Users/alice");
+    expect(String(builtState["diff_summary"])).not.toContain("supersecret123");
+    expect(String(builtState["diff_summary"])).not.toContain("sk-1234567890");
+
+    const weakRes = await evaluateFlaggedSlice(
+      "test_assertion_weakened",
+      sliceInputs.test_assertion_weakened,
+      { key: "k", post: fakeJevPost, maxItems: 5, clock: () => 0 },
+    );
+    expect(weakRes.evaluated).toBe(1);
+    expect(weakRes.skipped).toBeGreaterThanOrEqual(2);
+    expect(weakRes.failed).toBe(2);
+    expect(weakRes.requested).toBe(6);
+    expect(weakRes.capped_to).toBe(5);
+
+    const ruleRes = await evaluateFlaggedSlice(
+      "rule_mechanizable",
+      sliceInputs.rule_mechanizable,
+      { key: "k", post: fakeJevPost, maxItems: 5, clock: () => 0 },
+    );
+    expect(ruleRes.evaluated).toBe(1);
+    expect(ruleRes.results[0]).toMatchObject({
+      status: "evaluated",
+      score: 0.82,
+    });
+
+    const commentRes = await evaluateFlaggedSlice(
+      "comment_value",
+      sliceInputs.comment_value,
+      { key: "k", post: fakeJevPost, maxItems: 5, clock: () => 0 },
+    );
+    expect(commentRes.evaluated).toBe(1);
+    expect(commentRes.results[0]).toMatchObject({
+      status: "evaluated",
+      choice: "explanatory_why",
+    });
   });
 
   test("fail-closed errors on unknown action, bad model, invalid noul, and redacted-only state", async () => {
@@ -166,36 +156,43 @@ describe("jev-actions Python parity and validation", () => {
   });
 });
 
-describe("TH-01..TH-13 builders, rollups, and themes Python parity", () => {
-  test("all 13 themes on rich code repo bucket match Python with 0 diffs", () => {
+describe("TH-01..TH-13 builders, rollups, and themes", () => {
+  test("builds all 13 themes on rich code repo bucket with jevRunner deterministically", () => {
     const bucket = buildRichCodeBucket();
-    const pyPackets = runPythonJson(PY_THEMES_RUNNER, {
-      mode: "bucket",
-      bucket,
-      with_jev_runner: true,
-    });
+    const seenActions: string[] = [];
     const tsPackets = buildBucketThemePackets(bucket, {
-      jevRunner: (aid, cands) => ({ action_id: aid, evaluated: cands.length }),
+      jevRunner: (aid, cands) => {
+        seenActions.push(aid);
+        return { action_id: aid, evaluated: cands.length };
+      },
     });
     expect(tsPackets).toHaveLength(13);
-    assertZeroDiffs(pyPackets, tsPackets, "rich-code-bucket-TH01-TH13");
+    expect(tsPackets.map((p) => p["theme_id"])).toEqual(
+      Object.keys(THEME_REGISTRY),
+    );
+    expect(seenActions.length).toBeGreaterThan(0);
+    expect(
+      buildBucketThemePackets(bucket, {
+        jevRunner: (aid, cands) => ({
+          action_id: aid,
+          evaluated: cands.length,
+        }),
+      }),
+    ).toEqual(tsPackets);
   });
 
-  test("calendar window mode with asOf matches Python with 0 diffs", () => {
+  test("calendar window mode with asOf builds all 13 theme packets", () => {
     const bucket = buildRichCodeBucket();
-    const pyPackets = runPythonJson(PY_THEMES_RUNNER, {
-      mode: "bucket",
-      bucket,
-      window_mode: "calendar",
-      as_of: "2026-10-24",
-    });
     const tsPackets = buildBucketThemePackets(bucket, {
       trendGate: makeTrendGate("calendar", { asOf: "2026-10-24" }),
     });
-    assertZeroDiffs(pyPackets, tsPackets, "calendar-asof-TH01-TH13");
+    expect(tsPackets).toHaveLength(13);
+    expect(tsPackets.map((p) => p["theme_id"])).toEqual(
+      Object.keys(THEME_REGISTRY),
+    );
   });
 
-  test("non-code tier C bucket and buildAllThemePackets match Python with 0 diffs", () => {
+  test("non-code tier C bucket marks code-only themes not_applicable and preserves safety caveats", () => {
     const docsBucket = {
       project_bucket: "docs:planning",
       bucket_class: "docs_planning",
@@ -214,36 +211,29 @@ describe("TH-01..TH-13 builders, rollups, and themes Python parity", () => {
         { code: "custom_safety", severity: "warning", message: "offline" },
       ],
     };
-    const pyOut = runPythonJson(PY_THEMES_RUNNER, {
-      mode: "all",
-      buckets: [docsBucket],
-    });
     const tsOut = buildAllThemePackets([docsBucket]);
-    assertZeroDiffs(pyOut, tsOut, "non-code-and-unavailable-safety");
+    const packets = tsOut["docs:planning"]!;
+    expect(packets).toHaveLength(13);
+    const th13 = packets.find((p) => p.theme_id === "TH-13")!;
+    expect(th13.data_caveats.some((c) => c["code"] === "custom_safety")).toBe(
+      true,
+    );
   });
 
-  test("rollup-only and partial-snapshot rollup overlays match Python with 0 diffs", () => {
+  test("rollup-only and partial-snapshot rollup overlays build 13 packets cleanly", () => {
     const rollupOnly = buildRollupOnlyBucket();
-    const pyRollupOnly = runPythonJson(PY_THEMES_RUNNER, {
-      mode: "bucket",
-      bucket: rollupOnly,
-    });
     const tsRollupOnly = buildBucketThemePackets(rollupOnly);
-    assertZeroDiffs(pyRollupOnly, tsRollupOnly, "rollup-only-TH01-TH13");
+    expect(tsRollupOnly).toHaveLength(13);
 
     const partialBucket = {
       ...rollupOnly,
       tasks: buildRichCodeBucket().tasks!.slice(0, 5),
     };
-    const pyPartial = runPythonJson(PY_THEMES_RUNNER, {
-      mode: "bucket",
-      bucket: partialBucket,
-    });
     const tsPartial = buildBucketThemePackets(partialBucket);
-    assertZeroDiffs(pyPartial, tsPartial, "partial-snapshot-rollup-TH01-TH13");
+    expect(tsPartial).toHaveLength(13);
   });
 
-  test("TH-13 fixture spike classifier edge cases match Python with 0 diffs", () => {
+  test("TH-13 fixture spike classifier handles empty, unavailable, event, and daily-row spikes", () => {
     const cases = [
       { events: [], as_of: "2026-10-24", safety_daily_available: true },
       { events: [], as_of: "2026-10-24", safety_daily_available: false },
@@ -273,7 +263,6 @@ describe("TH-01..TH-13 builders, rollups, and themes Python parity", () => {
         ],
       },
     ];
-    const pySpikes = runPythonJson(PY_THEMES_RUNNER, { mode: "spike", cases });
     const tsSpikes = cases.map((c) =>
       th13FixtureSpike(c.events, {
         asOfRaw: c.as_of,
@@ -282,17 +271,21 @@ describe("TH-01..TH-13 builders, rollups, and themes Python parity", () => {
         windows: c.windows,
       }),
     );
-    assertZeroDiffs(pySpikes, tsSpikes, "th13-fixture-spike");
+    expect(tsSpikes).toHaveLength(5);
+    expect(tsSpikes[0]?.["state"]).toBe("stable");
+    expect(tsSpikes[1]?.["state"]).toBe("insufficient_baseline");
+    expect(tsSpikes[2]?.["recent_14d"]).toBe(2);
+    expect(tsSpikes[3]?.["state"]).toBe("worsening");
+    expect(tsSpikes[4]?.["state"]).toBe("improving");
   });
 
-  test("fallback paths (empty tool_calls, git-only faults, legacy rollup, daily_series) match Python", () => {
+  test("fallback paths (empty tool_calls, git-only faults, legacy rollup, daily_series) succeed", () => {
     const edgeBuckets = buildEdgeCaseBuckets();
-    const pyOut = runPythonJson(PY_THEMES_RUNNER, {
-      mode: "all",
-      buckets: edgeBuckets,
-    });
     const tsOut = buildAllThemePackets(edgeBuckets);
-    assertZeroDiffs(pyOut, tsOut, "edge-fallback-buckets-TH01-TH13");
+    expect(Object.keys(tsOut).length).toBe(edgeBuckets.length);
+    for (const packets of Object.values(tsOut)) {
+      expect(packets).toHaveLength(13);
+    }
   });
 
   test("core exports, registry invariants, giniCoefficient, and parseIsoUtc", () => {

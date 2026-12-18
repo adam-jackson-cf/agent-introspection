@@ -3,12 +3,6 @@
 
 offline="${offline:-0}"
 scanned=("${scanned[@]+"${scanned[@]}"}")
-t1_tier='not boundary and not deferred'
-t2_tier='(boundary or deferred) and not (boundary and deferred)'
-deferred_tier='boundary and deferred'
-t1_selection=(-m "$t1_tier")
-t2_selection=(-m "$t2_tier")
-deferred_selection=(-m "$deferred_tier")
 bun_deferred_globs=('dashboard/*.deferred.ts' 'dashboard/**/*.deferred.ts')
 clickhouse_container=agent-introspection-test-clickhouse
 bun_lock_stamp=dashboard/node_modules/.bun-lock.sha256
@@ -23,8 +17,6 @@ bun_lock_digest() {
 
 prepare() {
   local digest
-  uv sync --locked --dev
-  uv lock --check
   digest="$(bun_lock_digest)"
   rm -f "$bun_lock_stamp"
   bun install --cwd dashboard --frozen-lockfile
@@ -33,10 +25,6 @@ prepare() {
 
 verify_prepared() {
   local digest
-  if ! uv sync --locked --dev --no-install-project --inexact --check --offline; then
-    echo 'Python dependencies are out of sync with uv.lock. Run: bash checks/install.sh' >&2
-    return 1
-  fi
   digest="$(bun_lock_digest)"
   if [[ ! -r "$bun_lock_stamp" || $(<"$bun_lock_stamp") != "$digest" ]]; then
     echo 'Dashboard dependencies are missing or out of sync with dashboard/bun.lock. Run: bash checks/install.sh' >&2
@@ -67,55 +55,32 @@ check_dashboard_coverage() {
   ' "$1"
 }
 
-run_covered_tests() (
+run_t1() (
+  # Clear hook-injected GIT_* variables so git commands in tests discover repos from cwd.
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
   local coverage_dir
   coverage_dir="$(mktemp -d)"
   trap 'rm -rf "$coverage_dir"' EXIT
-  COVERAGE_FILE="$coverage_dir/.coverage" uv_run pytest -p no:cacheprovider \
-    --cov=agent_introspection --cov-report=term:skip-covered --durations=5 "$@"
+  bun test packages/ migration/ checks/
   bun run --cwd dashboard test --coverage --coverage-reporter=lcov --coverage-dir="$coverage_dir"
   check_dashboard_coverage "$coverage_dir/lcov.info"
 )
 
-run_t1() {
-  run_covered_tests "${t1_selection[@]}"
-  bun test --pass-with-no-tests --test-name-pattern __never_matches__ \
-    ./dashboard/server/pipeline.deferred.ts \
-    ./dashboard/server/reconciliation.deferred.ts
-}
-
 run_t2() {
-  uv_run pytest -p no:cacheprovider "${t2_selection[@]}" "$@"
-  if (($# == 0)); then
-    bun test telemetry/
-    if [[ "${SKIP_UI_PROPERTIES:-0}" != 1 ]]; then
-      # shellcheck disable=SC2119
-      gate_ui_properties
-    fi
+  bun test telemetry/
+  if [[ "${SKIP_UI_PROPERTIES:-0}" != 1 ]]; then
+    # shellcheck disable=SC2119
+    gate_ui_properties
   fi
 }
 
 staged_changes() { git diff --cached --name-only --no-renames -z --; }
 
 run_affected_t2() {
-  local file status=0
-  local tests=()
+  local file
   scan staged_changes
   for file in ${scanned[@]+"${scanned[@]}"}; do
     case "$file" in
-      # This test module exercises the check scripts directly.
-      tests/checks/test_quality_scripts.py)
-        run_t2
-        return
-        ;;
-      tests/*/test_*.py)
-        if [[ -f "$file" ]]; then
-          tests+=("$file")
-        else
-          run_t2
-          return
-        fi
-        ;;
       *.md | *.markdown) ;;
       *)
         run_t2
@@ -123,17 +88,11 @@ run_affected_t2() {
         ;;
     esac
   done
-  if ((${#tests[@]})); then
-    # Inspect pytest's exit code explicitly for a test file with no T2 cases.
-    # shellcheck disable=SC2310
-    run_t2 "${tests[@]}" || status=$?
-    [[ "$status" == 5 ]] || return "$status"
-  fi
 }
 
 run_edit() {
   run_static
-  uv_run python -m checks.budget 120 T1 bash "${run_script:-checks/run.sh}" --run-t1
+  bun checks/budget.ts 120 T1 bash "${run_script:-checks/run.sh}" --run-t1
 }
 
 run_commit() {
@@ -145,15 +104,15 @@ run_commit() {
     return 1
   fi
   run_static
-  uv_run python -m checks.budget 120 T1 bash "${run_script:-checks/run.sh}" --run-t1
+  bun checks/budget.ts 120 T1 bash "${run_script:-checks/run.sh}" --run-t1
   SKIP_UI_PROPERTIES=1 run_affected_t2
 }
 
 run_ci() {
   run_static
-  run_covered_tests -m "not ($deferred_tier)"
+  run_t1
   bun test telemetry/
-  uv_run python -m checks.clickhouse_local_smoke
+  bun checks/clickhouse_local_smoke.ts
   if ((offline == 0)) && [[ "${1:-}" != --skip-audit ]]; then
     bash checks/audit.sh
   fi
@@ -182,13 +141,12 @@ start_test_clickhouse() {
   export AGENT_INTROSPECTION_TEST_CLICKHOUSE="$clickhouse_container"
 }
 
-gate_lever_isolation() { uv_run python -m checks.lever_isolation "$@"; }
+gate_lever_isolation() { bun checks/lever_isolation.ts "$@"; }
 
 run_lever() { gate_lever_isolation --repo .; }
 
 run_install() {
   start_test_clickhouse
-  uv_run pytest -p no:cacheprovider "${deferred_selection[@]}"
   scan tracked "${bun_deferred_globs[@]}"
   if ((${#scanned[@]} == 0)); then
     echo 'No deferred dashboard tests found' >&2

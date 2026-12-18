@@ -14,8 +14,6 @@ import {
 } from "./themes-test-rollup-fixtures";
 
 export {
-  PY_JEV_RUNNER,
-  PY_THEMES_RUNNER,
   buildEdgeCaseBuckets,
   buildRollupOnlyBucket,
 } from "./themes-test-rollup-fixtures";

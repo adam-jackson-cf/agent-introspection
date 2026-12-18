@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { installStatements, splitStatements } from "../../packages/facts/store";
 import type { Row } from "../src/contracts";
 import type { Query } from "./clickhouse";
 
@@ -84,38 +86,26 @@ export const budgetedQuery: Query = async (sql, params = {}) => {
 };
 
 export async function installFactsSchema(): Promise<void> {
-  const script = `
-import os, subprocess
-from pathlib import Path
-from agent_introspection.facts import store as facts
-
-container = os.environ["${CONTAINER_SETTING}"]
-def run(sql):
-    out = []
-    for stmt in facts.split_statements(sql):
-        res = subprocess.run(["docker", "exec", "-i", container, "clickhouse-client"], input=stmt, capture_output=True, text=True, check=False)
-        if res.returncode != 0:
-            raise RuntimeError(res.stderr)
-        out.append(res.stdout)
-    return "".join(out)
-
-run("DROP DATABASE IF EXISTS introspection SYNC")
-run(Path("tests/sandbox/signoz-stub.sql").read_text(encoding="utf-8"))
-for stmt in facts.install_statements(("claude-code", "codex", "oh-my-pi", "antigravity-cli")):
-    run(stmt)
-run("SYSTEM STOP VIEWS")
-`;
-  const proc = Bun.spawn(["uv", "run", "python", "-c", script], {
-    cwd: REPO_ROOT,
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: 120_000,
-  });
-  const [stderr, code] = await Promise.all([
-    new Response(proc.stderr).text(),
-    proc.exited,
+  await execClickhouse("DROP DATABASE IF EXISTS introspection SYNC");
+  const stubSql = readFileSync(
+    resolve(REPO_ROOT, "tests/sandbox/signoz-stub.sql"),
+    "utf8",
+  );
+  for (const stmt of splitStatements(stubSql)) {
+    await execClickhouse(stmt);
+  }
+  const stmts = installStatements([
+    "claude-code",
+    "codex",
+    "oh-my-pi",
+    "antigravity-cli",
   ]);
-  if (code !== 0) throw new Error(`facts.install failed: ${stderr}`);
+  for (const stmt of stmts) {
+    for (const part of splitStatements(stmt)) {
+      await execClickhouse(part);
+    }
+  }
+  await execClickhouse("SYSTEM STOP VIEWS");
 }
 
 function buildRollupSeed(now: Date): Record<string, unknown>[] {

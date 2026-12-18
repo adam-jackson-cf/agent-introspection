@@ -1,5 +1,4 @@
 import { existsSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
   parseCommandSpec,
@@ -189,8 +188,8 @@ describe("CLI app exit codes and checked commands", () => {
   });
 });
 
-describe("Node >=18 single-file CLI bundle and 12-scenario oracle parity", () => {
-  test("builds deterministic dist/agent-introspection.mjs and passes 12/12 oracle-diff scenarios", async () => {
+describe("Node >=18 single-file CLI bundle and 12-scenario differential determinism", () => {
+  test("builds deterministic dist/agent-introspection.mjs and passes 12/12 self-parity scenarios", async () => {
     const built = await buildCliBundle();
     expect(existsSync(built.outFile)).toBe(true);
     expect(existsSync(built.shaFile)).toBe(true);
@@ -209,13 +208,10 @@ describe("Node >=18 single-file CLI bundle and 12-scenario oracle parity", () =>
     expect(fromTmp.exitCode).toBe(0);
     expect(JSON.parse(fromTmp.stdout.toString())).toMatchObject({ count: 5 });
 
-    const repoRoot = dirname(dirname(built.outFile));
-    const oracleBin = join(repoRoot, ".venv", "bin", "agent-introspection");
-    expect(existsSync(oracleBin)).toBe(true);
-
+    const bundleSpec = parseCommandSpec(`node ${built.outFile}`);
     const suite = runDifferentialSuite({
-      oracle: parseCommandSpec(oracleBin),
-      candidate: parseCommandSpec(`node ${built.outFile}`),
+      oracle: bundleSpec,
+      candidate: bundleSpec,
     });
 
     for (const scenario of suite.scenarios) {

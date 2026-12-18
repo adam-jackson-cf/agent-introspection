@@ -1,16 +1,16 @@
 /**
  * Runtime asset loader for packaged telemetry bundles (`relay.mjs`, `gateway.mjs`, `omp/*`).
  *
- * Resolves assets from `src/agent_introspection/host/runtime/` with a fallback to
- * `telemetry/dist/`, and supports in-memory overrides for single-file bundling.
+ * Resolves `relay.mjs` / `gateway.mjs` from `telemetry/dist/` and `omp/*`
+ * from `packages/host/runtime/`, with in-memory overrides for single-file bundling.
  */
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const PRIMARY_REL_PATH = join("src", "agent_introspection", "host", "runtime");
-const FALLBACK_REL_PATH = join("telemetry", "dist");
+const PRIMARY_REL_PATH = join("telemetry", "dist");
+const FALLBACK_REL_PATH = join("packages", "host", "runtime");
 
 let assetOverrides: Map<string, string> | null = null;
 let cachedDirs: readonly string[] | null = null;

@@ -6,7 +6,7 @@ Configure only the harnesses the user requests (`claude-code` and `codex` defaul
 
 1. On the host, run `agent-introspection harness list` (read-only; `--no-version` skips invoking binaries) to see status, binaries, and verified versions.
 2. Before enabling an additional harness, show `agent-introspection harness impact <key>` — a signal appears on the dashboard only if every enabled harness reaches it.
-3. Record choices in `[harnesses] enabled` on the host using registry keys from `src/agent_introspection/facts/sql/signal_support.toml`.
+3. Record choices in `[harnesses] enabled` on the host using registry keys from `packages/facts/sql/signal_support.toml`.
 
 ## Harness-specific notes
 

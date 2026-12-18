@@ -5,13 +5,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type SqlRunner } from "../core/clickhouse";
 import { type SqlRow } from "./sql";
-import {
-  assertZeroDiffs,
-  jsonLines,
-  runPythonJson,
-} from "./theme-queries-test-fixtures";
+import { jsonLines } from "./theme-queries-test-fixtures";
 
-export { assertZeroDiffs, runPythonJson };
 export const FIXED_GIT_DATE = "2026-06-15T12:00:00Z";
 
 export function makeTempRepo(root: string): string {

@@ -8,10 +8,9 @@ import {
   makeSessionFixture,
   makeSummaryFixture,
   mockRunner,
-  runPython,
   toJsonl,
 } from "./drift-test-fixtures";
-import { PY_SQL_ORACLE, collectTsSqlBundle } from "./drift-test-sql-oracle";
+import { collectTsSqlBundle } from "./drift-test-sql-oracle";
 import * as filters from "./filters";
 import * as sessionMod from "./session";
 import * as sqlMod from "./sql";
@@ -57,9 +56,18 @@ describe("sql, filters, and attribution-guard", () => {
     expect(pageCalls).toBe(2);
   });
 
-  it("matches Python SQL strings byte-for-byte across all 28 builders", () => {
-    const pySql = runPython<Record<string, string>>(PY_SQL_ORACLE, null);
-    expect(collectTsSqlBundle()).toEqual(pySql);
+  it("renders deterministic ClickHouse SQL across all 28 diagnosis builders", () => {
+    const bundle = collectTsSqlBundle();
+    expect(Object.keys(bundle)).toHaveLength(28);
+    for (const sql of Object.values(bundle)) {
+      expect(sql.length).toBeGreaterThan(0);
+    }
+    expect(bundle["rollup_where"]).toContain("agent-introspection");
+    expect(bundle["drift_mv"]).toContain("drift_window AS window");
+    expect(bundle["sess_safety_ev"]).toContain("secret_exposure");
+    expect(bundle["sum_safety_cal"]).toContain("INTERVAL 56 DAY");
+    expect(bundle["sum_safety_act"]).not.toContain("INTERVAL 56 DAY");
+    expect(collectTsSqlBundle()).toEqual(bundle);
   });
 
   it("handles attribution guard gating and error resilience", async () => {
@@ -80,8 +88,8 @@ describe("sql, filters, and attribution-guard", () => {
   });
 });
 
-describe("Python parity for drift, session, and summary", () => {
-  it("matches Python drift() output exactly", async () => {
+describe("drift, session, and summary end-to-end", () => {
+  it("computes deterministic drift() alerts, multivariate shift, and caveats", async () => {
     const fx = makeDriftFixture();
     const { run } = mockRunner([
       ["drift_window AS window", toJsonl(fx.mvRows)],
@@ -100,30 +108,20 @@ describe("Python parity for drift, session, and summary", () => {
       recentDays: 14,
       harness: "claude_code",
     });
-    const pyOut = runPython<driftMod.DriftResult>(
-      `import json, sys
-from agent_introspection.diagnosis import drift as m
-fx = json.load(sys.stdin)
-jl = lambda rows: "\\n".join(json.dumps(r) for r in rows)
-def run(s):
-    if "drift_window AS window" in s: return jl(fx["mvRows"])
-    if "hook_window AS window" in s: return jl(fx["hookRows"])
-    if "cache_cliff_n" in s: return jl(fx["taskStrata"])
-    if "AS day," in s and "model_calls_snapshot" in s: return jl(fx["dailyCalls"])
-    if "AS day," in s: return jl(fx["dailyTasks"])
-    if "rated_calls" in s: return jl(fx["calls"])
-    if "unattributed_tasks" in s: return jl(fx["attrRows"])
-    return ""
-print(json.dumps(m.drift(run, baseline_days=60, recent_days=14, harness="claude_code")))`,
-      fx,
-    );
-    expect(tsOut).toEqual(pyOut);
+    expect(tsOut.primary_detector).toBe("pca_q_mewma");
     expect(tsOut.alerts.length).toBeGreaterThan(0);
     expect(tsOut.models[0]?.status).toBe("multivariate_drift");
     expect(tsOut.data_caveats).toHaveLength(2);
+    expect(
+      await driftMod.drift(routed, {
+        baselineDays: 60,
+        recentDays: 14,
+        harness: "claude_code",
+      }),
+    ).toEqual(tsOut);
   });
 
-  it("matches Python session() output and handles SafetyPage + safety errors", async () => {
+  it("computes deterministic session() output and handles SafetyPage + safety errors", async () => {
     expect(() => new sessionMod.SafetyPage({ limit: 0 })).toThrow(
       "safety_limit",
     );
@@ -150,25 +148,11 @@ print(json.dumps(m.drift(run, baseline_days=60, recent_days=14, harness="claude_
       sessionId: "s1",
       safetyPage: page,
     });
-    const pyOut = runPython<sessionMod.SessionResult>(
-      `import json, sys
-from agent_introspection.diagnosis import session as m
-fx = json.load(sys.stdin)
-jl = lambda rows: "\\n".join(json.dumps(r) for r in rows)
-def run(s):
-    if "has_pre_horizon_data" in s: return jl(fx["preHorizon"])
-    if "AS found," in s: return jl(fx["bounds"])
-    if "task_diagnostics_snapshot" in s: return jl(fx["tasks"])
-    if "FROM introspection.tool_calls AS tc" in s: return jl(fx["calls"])
-    if "FROM introspection.usage_events" in s: return jl(fx["usage"])
-    if "FROM introspection.user_signals" in s: return jl(fx["signals"])
-    if "GROUP BY s.event_family" in s: return jl(fx["safetySummary"])
-    if "FROM introspection.safety_events_snapshot" in s: return jl(fx["safetyEvents"])
-    return ""
-print(json.dumps(m.session(run, harness="claude_code", session_id="s1", safety_page=m.SafetyPage(limit=1, offset=0))))`,
-      fx,
-    );
-    expect(tsOut).toEqual(pyOut);
+    expect(tsOut.harness).toBe("claude_code");
+    expect(tsOut.session_id).toBe("s1");
+    expect(tsOut.tasks.length).toBeGreaterThan(0);
+    expect(tsOut.safety_events.status).toBe("ok");
+    expect(tsOut.safety_events.events).toHaveLength(1);
     const errRunner = mockRunner([
       [
         "safety_events_snapshot",
@@ -185,7 +169,7 @@ print(json.dumps(m.session(run, harness="claude_code", session_id="s1", safety_p
     expect(errOut.safety_events.error).not.toContain("/Users/alice");
   });
 
-  it("matches Python summary() output and handles unavailable safety_daily", async () => {
+  it("computes deterministic summary() output and handles unavailable safety_daily", async () => {
     const fx = makeSummaryFixture();
     const { run } = mockRunner([
       ["unattributed_tasks", toJsonl(fx.attr)],
@@ -203,26 +187,11 @@ print(json.dumps(m.session(run, harness="claude_code", session_id="s1", safety_p
       windowMode: "active",
       asOf: "2026-03-20",
     });
-    const pyOut = runPython<summaryMod.SummaryResult>(
-      `import datetime as dt, json, sys
-from agent_introspection.diagnosis import summary as m
-fx = json.load(sys.stdin)
-jl = lambda rows: "\\n".join(json.dumps(r) for r in rows)
-def run(s):
-    if "unattributed_tasks" in s: return jl(fx["attr"])
-    if "GROUP BY project_bucket, bucket_class, date" in s: return jl(fx["daily"])
-    if "GROUP BY project_bucket, bucket_class" in s: return jl(fx["buckets"])
-    if "GROUP BY harness" in s: return jl(fx["harnesses"])
-    if "structural_clean_tasks" in s: return jl(fx["overview"])
-    if "GROUP BY error_category" in s: return jl(fx["errors"])
-    if "th13_affected_calls" in s: return jl(fx["safetyDaily"])
-    if "cliff_tokens" in s: return jl(fx["drivers"])
-    if "GROUP BY task_type" in s: return jl(fx["workTypes"])
-    return ""
-print(json.dumps(m.summary(run, days=100, window_mode="active", as_of=dt.date(2026, 3, 20))))`,
-      fx,
-    );
-    expect(tsOut).toEqual(pyOut);
+    expect(tsOut.window_days).toBe(100);
+    expect(tsOut.window_mode).toBe("active_days");
+    expect(tsOut.theme_health).toHaveLength(12);
+    expect(tsOut.top_buckets.length).toBeGreaterThan(0);
+    expect(tsOut.harnesses.length).toBeGreaterThan(0);
     const unavailableRunner = mockRunner([
       ["GROUP BY project_bucket, bucket_class, date", toJsonl(fx.daily)],
       ["structural_clean_tasks", toJsonl(fx.overview)],

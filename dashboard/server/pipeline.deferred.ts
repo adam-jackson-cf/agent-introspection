@@ -104,10 +104,7 @@ const spoolLogTuple = (
 
 const extractViewBody = (viewName: string): string => {
   const viewsFile = readFileSync(
-    resolve(
-      import.meta.dir,
-      "../../src/agent_introspection/facts/sql/003_views.sql",
-    ),
+    resolve(import.meta.dir, "../../packages/facts/sql/003_views.sql"),
     "utf8",
   );
   const match = new RegExp(
@@ -241,10 +238,7 @@ describe("source parity against a ClickHouse server", () => {
     const harnesses = `(SELECT 'antigravity-cli' AS harness, toUInt8(1) AS enabled)`;
 
     const viewsFile = readFileSync(
-      resolve(
-        import.meta.dir,
-        "../../src/agent_introspection/facts/sql/003_views.sql",
-      ),
+      resolve(import.meta.dir, "../../packages/facts/sql/003_views.sql"),
       "utf8",
     );
     const parityViewMatch =

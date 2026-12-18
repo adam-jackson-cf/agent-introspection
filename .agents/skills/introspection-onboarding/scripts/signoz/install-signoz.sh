@@ -171,7 +171,7 @@ findings_from_docker() {
   while IFS=' ' read -r name _; do
     [[ -n "$name" ]] && findings+=("container $name (running or stopped)")
   done < <(printf '%s\n' "$containers" | grep -iE 'signoz|clickhouse' || true)
-  if printf '%s\n' "$projects" | grep -qx 'signoz'; then
+  if grep -qx 'signoz' <<<"$projects"; then
     findings+=("Docker Compose project signoz")
   fi
   while IFS= read -r name; do
@@ -214,7 +214,10 @@ download_foundry() {
   work="$(mktemp -d)"
   curl -fsSL --retry 3 -o "$work/$archive" \
     "https://github.com/SigNoz/foundry/releases/download/$FOUNDRY_VERSION/$archive"
-  actual="$(sha256_of "$work/$archive")"
+  actual="$(
+    set -e
+    sha256_of "$work/$archive"
+  )"
   if [[ "$actual" != "$expected_sha256" ]]; then
     rm -rf "$work"
     die "SHA-256 mismatch for $archive; nothing was installed"
@@ -309,8 +312,14 @@ EOF
 }
 
 main() {
-  target="$(platform)"
-  expected_sha256="$(foundry_sha256 "$target")"
+  target="$(
+    set -e
+    platform
+  )"
+  expected_sha256="$(
+    set -e
+    foundry_sha256 "$target"
+  )"
   require_tools
   require_local_docker
   check_existing

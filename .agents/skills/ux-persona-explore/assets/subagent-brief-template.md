@@ -42,14 +42,14 @@ After every navigation, click, filter, tab switch, or page inspection, immediate
 one `step` record (expected exit code `0`):
 
 ```sh
-python3 -B <script_path> log-step --log <trial_log> --payload-json '{"step":1,"url":"...","page":"...","area":"","action":"...","intent":"...","observation":"...","r1_comprehension":2,"r2_signal_vs_confusion":2,"r3_task_fit":2,"utility":"helpful","missing":"","visible_nav":["..."],"visible_tabs":["..."]}'
+bun <script_path> log-step --log <trial_log> --payload-json '{"step":1,"url":"...","page":"...","area":"","action":"...","intent":"...","observation":"...","r1_comprehension":2,"r2_signal_vs_confusion":2,"r3_task_fit":2,"utility":"helpful","missing":"","visible_nav":["..."],"visible_tabs":["..."]}'
 ```
 
 When every task reaches `done_when`, finishes partially, or is blocked, append one `verdict`
 record (expected exit code `0`) with `task_outcome` set to `completed`, `partial`, or `blocked`:
 
 ```sh
-python3 -B <script_path> log-verdict --log <trial_log> --payload-json '{"persona_id":"<persona_id>","task_outcome":"completed","summary":"...","top_anchors":["..."],"unused_or_skipped":["..."],"top_missing":["..."]}'
+bun <script_path> log-verdict --log <trial_log> --payload-json '{"persona_id":"<persona_id>","task_outcome":"completed","summary":"...","top_anchors":["..."],"unused_or_skipped":["..."],"top_missing":["..."]}'
 ```
 
 ## Return Format

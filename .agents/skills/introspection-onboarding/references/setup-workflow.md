@@ -8,12 +8,12 @@ Run commands from the repository root (or pass `--repo <path>`). Check `agent-in
 
 - Self-hosted SigNoz with ClickHouse 24.10+ (SigNoz Cloud and multi-node clusters are unsupported).
 - ClickHouse HTTP reachable locally (loopback IP, `localhost`, `*.localhost`, or `*.orb.local`), or a remote/container ClickHouse with `--allow-remote-clickhouse`. If local ClickHouse HTTP is unpublished, the user may opt in to `.agents/skills/introspection-onboarding/scripts/signoz/docker-compose.clickhouse-http.yaml` (requires Compose 2.24.4+).
-- Node.js ≥18 for `relay.mjs`, `gateway.mjs`, and the pre-built dashboard (`dashboard/dist/server.mjs`), or [Bun](https://bun.sh) if building the dashboard from source (unless `--no-dashboard`).
+- Node.js ≥18 for `dist/agent-introspection.mjs`, `relay.mjs`, `gateway.mjs`, and the pre-built dashboard (`dashboard/dist/server.mjs`), plus [Bun](https://bun.sh) if building bundles from source.
 - ClickHouse user with `SELECT` on `signoz_traces.*`, `signoz_logs.*`, `system.view_refreshes` and DDL/DML on `introspection.*`.
 
 ## Steps
 
-1. **Install CLI:** `uv tool install --force --reinstall .` then `agent-introspection --help`.
+1. **Build & install CLI:** `bun telemetry/build.ts && bun packages/cli/build.ts` (creates executable `dist/agent-introspection.mjs`; symlink or copy onto `PATH` as `agent-introspection`, or run `node dist/agent-introspection.mjs`), then verify `agent-introspection --help`.
 2. **Detect SigNoz:** `agent-introspection signoz detect` (checks Docker or Podman; pass `--clickhouse-url` / `--otlp-endpoint` for non-default endpoints). Connect to any existing SigNoz without modifying it.
 3. **Install SigNoz (only on explicit user request when none exists):** run `bash .agents/skills/introspection-onboarding/scripts/signoz/install-signoz.sh --dry-run`, show the plan, and run without `--dry-run` only after confirmation (see [SigNoz scripts README](../scripts/signoz/README.md)).
 4. **Confirm user decisions** (never ask them to paste a secret):

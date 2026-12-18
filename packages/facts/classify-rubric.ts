@@ -74,7 +74,7 @@ export const QUESTION_VERSION: string = questionVersion(QUESTIONS);
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 export const THRESHOLDS_PATH: string = resolve(
   MODULE_DIR,
-  "../../src/agent_introspection/facts/prompt_label_thresholds.json",
+  "prompt_label_thresholds.json",
 );
 
 /** Load the enforced Jev threshold configuration table from overrides or disk. */

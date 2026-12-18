@@ -3,8 +3,6 @@
  * Layer 0 and producer unit tests.
  */
 
-import { execFileSync } from "node:child_process";
-import { join } from "node:path";
 import { FactsError, type SqlRunner } from "../core/clickhouse";
 import { LOG_COLUMNS, SPAN_COLUMNS } from "./preflight-grants";
 import { SPAN_TABLE } from "./producers-sql";
@@ -25,18 +23,6 @@ export interface FakeSvc {
   readonly events?: Record<string, number>;
   readonly sk?: Record<string, Record<string, number>>;
   readonly lk?: Record<string, Record<string, number>>;
-}
-
-export function runPythonCliJson(
-  repoRoot: string,
-  args: readonly string[],
-): unknown {
-  const cli = join(repoRoot, ".venv/bin/agent-introspection");
-  const out = execFileSync(cli, [...args], {
-    cwd: repoRoot,
-    encoding: "utf8",
-  });
-  return JSON.parse(out);
 }
 
 function preflightColsJson(sql: string, opts: FakePreflightOpts): string {

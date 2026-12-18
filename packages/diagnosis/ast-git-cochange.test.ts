@@ -1,11 +1,10 @@
 /**
- * Golden fixture parity, unit, and CPython differential tests for
+ * Golden fixture parity and unit tests for
  * `packages/diagnosis/ast-metrics.ts` and `packages/diagnosis/git-cochange.ts`.
  */
 
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { compareJson, formatDiffs } from "../../migration/compare";
 import {
@@ -31,7 +30,6 @@ const FIXTURE_PATH = join(
   REPO_ROOT,
   "tests/fixtures/migration/ast_and_git.json",
 );
-const VENV_PYTHON = join(REPO_ROOT, ".venv/bin/python");
 
 interface AstAndGitFixture {
   detect_language: Array<{
@@ -60,24 +58,6 @@ function assertZeroDiff(exp: unknown, act: unknown, label: string): void {
   const res = compareJson(exp, act, { suite: label });
   if (!res.matched)
     throw new Error(`${label} mismatch:\n${formatDiffs(res.diffs)}`);
-}
-
-function runPythonAnalyzeBatch(
-  cases: readonly { readonly path: string; readonly source: string }[],
-): Array<Record<string, unknown>> {
-  const py = existsSync(VENV_PYTHON) ? VENV_PYTHON : "python3";
-  const script =
-    "import json, sys\nfrom dataclasses import asdict\nfrom agent_introspection.diagnosis.ast_metrics import analyze_source\n" +
-    "json.dump([asdict(analyze_source(it['path'], it['source'])) for it in json.load(sys.stdin)], sys.stdout)\n";
-  const proc = spawnSync(py, ["-c", script], {
-    cwd: REPO_ROOT,
-    input: JSON.stringify(cases),
-    encoding: "utf8",
-    maxBuffer: 32 * 1024 * 1024,
-  });
-  if (proc.status !== 0)
-    throw new Error(`Python helper failed: ${proc.stderr}`);
-  return JSON.parse(proc.stdout) as Array<Record<string, unknown>>;
 }
 
 describe("ast_and_git.json golden fixture parity", () => {
@@ -278,31 +258,55 @@ const SYNTHETIC_CASES: ReadonlyArray<readonly [string, string]> = [
   ["docs/guide.md", "# Title\n\nBody.\n## Details\n"],
 ];
 
-describe("differential parity vs CPython ast_metrics.py", () => {
-  test("matches CPython on synthetic edge cases and real repository Python files", () => {
-    const repoPaths = [
-      "src/agent_introspection/diagnosis/git_cochange.py",
-      "src/agent_introspection/diagnosis/ast_metrics.py",
-      "tests/diagnosis/test_ast_metrics.py",
-      "tests/checks/test_formal_specs.py",
-    ];
-    const allCases = [
-      ...SYNTHETIC_CASES.map(([path, source]) => ({ path, source })),
-      ...repoPaths.map((p) => ({
-        path: p,
-        source: readFileSync(join(REPO_ROOT, p), "utf8"),
-      })),
-    ];
-    const pyResults = runPythonAnalyzeBatch(allCases);
-    expect(pyResults.length).toBe(allCases.length);
-    for (let i = 0; i < allCases.length; i += 1) {
-      const it = allCases[i];
-      if (it)
-        assertZeroDiff(
-          pyResults[i],
-          analyzeSource(it.path, it.source),
-          it.path,
-        );
+describe("synthetic multi-language AST metrics and repo TS coverage", () => {
+  test("analyzes synthetic multi-language cases, parse errors, and real TS modules deterministically", () => {
+    const byPath = new Map(
+      SYNTHETIC_CASES.map(([path, source]) => [
+        path,
+        analyzeSource(path, source),
+      ]),
+    );
+    const get = (path: string) => byPath.get(path)!;
+    const complex = get("src/complex.py");
+    expect(complex).toMatchObject({
+      language: "python",
+      parse_error: false,
+      type_escapes: 5,
+    });
+    expect(complex.symbols.length).toBeGreaterThanOrEqual(4);
+    const suite = get("tests/test_suite.py");
+    expect(suite).toMatchObject({
+      language: "python",
+      is_test_file: true,
+      parse_error: false,
+    });
+    expect(suite.test_quality!.mock_count).toBeGreaterThan(0);
+    expect(suite.test_quality!.skip_xfail_count).toBeGreaterThan(0);
+    for (const p of ["src/broken1.py", "src/broken2.py", "src/broken3.py"]) {
+      expect(get(p).parse_error).toBe(true);
+    }
+    expect(get("web/router.ts").symbols.length).toBeGreaterThanOrEqual(3);
+    expect(get("web/__tests__/router.test.ts").is_test_file).toBe(true);
+    expect(get("pkg/worker.go").symbols.length).toBe(3);
+    expect(get("pkg/worker_test.go").is_test_file).toBe(true);
+    expect([
+      get("scripts/run.sh").language,
+      get("sql/views.sql").language,
+      get("docs/guide.md").language,
+    ]).toEqual(["shell", "sql", "markdown"]);
+    for (const rel of [
+      "packages/diagnosis/git-cochange.ts",
+      "packages/diagnosis/ast-metrics.ts",
+    ]) {
+      const snap = analyzeSource(
+        rel,
+        readFileSync(join(REPO_ROOT, rel), "utf8"),
+      );
+      expect(snap).toMatchObject({
+        language: "typescript",
+        parse_error: false,
+      });
+      expect(snap.symbols.length).toBeGreaterThan(0);
     }
   });
 

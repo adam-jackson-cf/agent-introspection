@@ -4,50 +4,60 @@
 # Runs:
 #   - gateway:    zero-dep Node.js >=18 Telemetry Gateway (`telemetry/dist/gateway.mjs`)
 #   - dashboard:  zero-dep Node.js >=18 pre-built Web Dashboard (`dashboard/dist/server.mjs`)
-#   - facts-init: one-shot Python 3.12 stdlib schema install into SigNoz ClickHouse
+#   - facts-init: one-shot zero-dep Node.js >=18 CLI schema install (`dist/agent-introspection.mjs`) into SigNoz ClickHouse
 #
 # Prerequisites:
-#   - Built bundles: `bun telemetry/build.ts && bun run --cwd dashboard build`
+#   - Built bundles: `bun telemetry/build.ts && bun packages/cli/build.ts && bun run --cwd dashboard build`
 #   - Reachable SigNoz OTel collector (`OTLP_UPSTREAM`, default http://host.docker.internal:4318)
 #     and ClickHouse HTTP (`CLICKHOUSE_URL`, default http://host.docker.internal:8123)
 #   - Set `INTROSPECTION_GATEWAY_AUTH_TOKENS` before exposing port 4320 beyond loopback.
 
 services:
   facts-init:
-    image: python:3.12-slim
+    image: node:22-alpine
     working_dir: /app
     volumes:
-      - ..:/app:ro
+      - ../dist/agent-introspection.mjs:/app/agent-introspection.mjs:ro
     environment:
-      PYTHONPATH: /app/src
       INTROSPECTION_CLICKHOUSE_URL: ${CLICKHOUSE_URL:-http://host.docker.internal:8123}
       INTROSPECTION_CLICKHOUSE_USER: ${CLICKHOUSE_USER:-default}
       INTROSPECTION_CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-}
       INTROSPECTION_HARNESSES: ${INTROSPECTION_HARNESSES:-claude-code,codex}
     command:
-      - python3
-      - -c
+      - node
+      - -e
       - |
-        import os, tempfile
-        from pathlib import Path
-        from agent_introspection.cli import main
-        ch_url = os.environ["INTROSPECTION_CLICKHOUSE_URL"]
-        ch_user = os.environ.get("INTROSPECTION_CLICKHOUSE_USER", "default")
-        has_pw = bool(os.environ.get("INTROSPECTION_CLICKHOUSE_PASSWORD"))
-        harnesses = os.environ.get("INTROSPECTION_HARNESSES", "claude-code,codex").split(",")
-        harnesses_toml = ", ".join(f'"{h.strip()}"' for h in harnesses if h.strip())
-        lines = [
-            "[signoz]",
-            f'clickhouse_url = "{ch_url}"',
-            f'clickhouse_user = "{ch_user}"',
-            "allow_remote_clickhouse = true",
-        ]
-        if has_pw:
-            lines.append('clickhouse_password_env = "INTROSPECTION_CLICKHOUSE_PASSWORD"')
-        lines += ["", "[harnesses]", f"enabled = [{harnesses_toml}]", ""]
-        cfg = Path(tempfile.mkdtemp()) / "config.toml"
-        cfg.write_text("\n".join(lines), encoding="utf-8")
-        raise SystemExit(main(["--config", str(cfg), "facts", "install"]))
+        const fs = require("node:fs");
+        const os = require("node:os");
+        const path = require("node:path");
+        const { spawnSync } = require("node:child_process");
+        const chUrl = process.env.INTROSPECTION_CLICKHOUSE_URL;
+        const chUser = process.env.INTROSPECTION_CLICKHOUSE_USER || "default";
+        const hasPw = Boolean(process.env.INTROSPECTION_CLICKHOUSE_PASSWORD);
+        const harnesses = (process.env.INTROSPECTION_HARNESSES || "claude-code,codex")
+          .split(",")
+          .map((h) => h.trim())
+          .filter(Boolean);
+        const harnessesToml = harnesses.map((h) => JSON.stringify(h)).join(", ");
+        const lines = [
+          "[signoz]",
+          `clickhouse_url = ${JSON.stringify(chUrl)}`,
+          `clickhouse_user = ${JSON.stringify(chUser)}`,
+          "allow_remote_clickhouse = true",
+        ];
+        if (hasPw) {
+          lines.push('clickhouse_password_env = "INTROSPECTION_CLICKHOUSE_PASSWORD"');
+        }
+        lines.push("", "[harnesses]", `enabled = [${harnessesToml}]`, "");
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "introspection-facts-"));
+        const cfg = path.join(dir, "config.toml");
+        fs.writeFileSync(cfg, lines.join("\n"), "utf8");
+        const res = spawnSync(
+          process.execPath,
+          ["/app/agent-introspection.mjs", "--config", cfg, "facts", "install"],
+          { stdio: "inherit" },
+        );
+        process.exit(res.status ?? 1);
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: "no"

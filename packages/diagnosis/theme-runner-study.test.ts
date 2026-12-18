@@ -1,6 +1,6 @@
 /**
- * End-to-end Python parity tests for `theme-runner`, `study`, and `cli/diagnose`
- * against `.venv/bin/python` using mocked ClickHouse runners and a synthetic git repo.
+ * End-to-end tests for `theme-runner`, `study`, and `cli/diagnose`
+ * using mocked ClickHouse runners and a synthetic git repo.
  */
 
 import {
@@ -19,11 +19,9 @@ import { diagnoseCommand } from "../cli/diagnose";
 import { JevUnavailableError } from "../facts/classify";
 import * as study from "./study";
 import {
-  assertZeroDiffs,
   buildMockDataset,
   makeSqlRouter,
   makeTempRepo,
-  runPythonJson,
 } from "./theme-runner-study-fixtures";
 
 const makeMockFetch =
@@ -34,99 +32,30 @@ const makeMockFetch =
       { status: 200 },
     );
 
-const PY_THEME_RUNNER_SCRIPT = `
-import json, sys
-from pathlib import Path
-from agent_introspection.diagnosis import study
-
-payload = json.loads(sys.stdin.read())
-data = payload["data"]
-
-def jl(rows):
-    return "\\n".join(json.dumps(r) for r in rows) + ("\\n" if rows else "")
-
-routes = [
-    ("AS unattributed_tasks", data["attribution"]),
-    ("FROM introspection.daily_anchor_rollups", data["rollups"]),
-    ("AS th13_affected_calls", data["safetyDaily"]),
-    ("AS v2_labelled_tasks", data["auditMain"]),
-    ("AS tool_call_rows", data["auditTools"]),
-    ("AS hook_sessions", data["auditParity"]),
-    ("FROM introspection.sidecar_judges", data["judges"]),
-    ("FROM introspection.instruction_loads", data["instructionLoads"]),
-    ("FROM introspection.hook_executions", data["hookExecs"]),
-    ("FROM introspection.probe_runs", data["probes"]),
-    ("FROM introspection.prompt_labels", data["labelVersions"]),
-    ("AS env_failure_calls", data["taskOutcomes"]),
-    ("AS failure_signature", data["errorClusters"]),
-    ("FROM introspection.tool_calls_snapshot", data["tools"]),
-    ("safety_events", data["safetyEvents"]),
-    ("FROM introspection.task_diagnostics_snapshot", data["tasks"]),
-]
-
-def mock_run(sql):
-    for needle, rows in routes:
-        if needle in sql:
-            return jl(rows)
-    return ""
-
-ext = study.extract(
-    Path(payload["repo"]),
-    bucket="demo-repo",
-    until="2026-06-16T00:00:00Z",
-    run=None,
-)
-ext_dir = Path(payload["ext_dir"])
-(ext_dir / "demo-repo.json").write_text(json.dumps(ext), encoding="utf-8")
-
-def fake_jev(action_id, items):
-    return {"action_id": action_id, "evaluated": len(items), "status": "ok"}
-
-res = study.theme_packets(
-    mock_run,
-    bucket="demo-repo",
-    days=90,
-    recent_days=14,
-    prior_days=42,
-    window_mode="calendar",
-    as_of="2026-06-16",
-    extract_jsons=[ext_dir],
-    jev_runner=fake_jev,
-    portfolio=True,
-)
-print(json.dumps({"extract": ext, "themes": res}, sort_keys=True))
-`;
-
 const emptySqlRun = async (): Promise<string> => "";
 
-describe("theme-runner and study Python parity", () => {
-  test("themePackets + study.extract + extract_jsons dir + portfolio + jevRunner match Python with 0 diffs", async () => {
+describe("theme-runner and study end-to-end", () => {
+  test("themePackets + study.extract + extract_jsons dir + portfolio + jevRunner work deterministically", async () => {
     const tmp = mkdtempSync(join(tmpdir(), "ai-theme-runner-test-"));
     try {
       const repo = makeTempRepo(tmp);
-      const extDirPy = join(tmp, "ext-py");
       const extDirTs = join(tmp, "ext-ts");
-      mkdirSync(extDirPy, { recursive: true });
       mkdirSync(extDirTs, { recursive: true });
       const data = buildMockDataset();
-
-      const pyRes = runPythonJson(PY_THEME_RUNNER_SCRIPT, {
-        data,
-        repo,
-        ext_dir: extDirPy,
-      });
 
       const tsExtract = await study.extract(repo, {
         bucket: "demo-repo",
         until: "2026-06-16T00:00:00Z",
         run: null,
       });
+      expect(tsExtract.project_bucket).toBe("demo-repo");
+      expect(tsExtract.git.commits).toHaveLength(1);
       writeFileSync(
         join(extDirTs, "demo-repo.json"),
         JSON.stringify(tsExtract),
         "utf8",
       );
-      const tsThemes = await study.themePackets(makeSqlRouter(data), {
+      const opts = {
         bucket: "demo-repo",
         days: 90,
         recentDays: 14,
@@ -134,21 +63,20 @@ describe("theme-runner and study Python parity", () => {
         windowMode: "calendar",
         asOf: "2026-06-16",
         extractJsons: [extDirTs],
-        jevRunner: async (actionId, items) => ({
+        jevRunner: async (actionId: string, items: readonly unknown[]) => ({
           action_id: actionId,
           evaluated: items.length,
           status: "ok",
         }),
         portfolio: true,
-      });
-
-      expect(
-        assertZeroDiffs(
-          pyRes,
-          { extract: tsExtract, themes: tsThemes },
-          "theme-runner-study",
-        ),
-      ).toBe(0);
+      };
+      const tsThemes = await study.themePackets(makeSqlRouter(data), opts);
+      const packets = tsThemes.packets["demo-repo"]!;
+      expect(packets).toHaveLength(13);
+      expect(tsThemes.portfolio_theme_health).toHaveLength(12);
+      expect(await study.themePackets(makeSqlRouter(data), opts)).toEqual(
+        tsThemes,
+      );
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

@@ -8,12 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { compareCodePoints } from "./profiles-paths";
 
-const PROFILES_REL_PATH = join(
-  "src",
-  "agent_introspection",
-  "host",
-  "harness_profiles",
-);
+const PROFILES_REL_PATH = join("packages", "host", "harness_profiles");
 
 let assetOverrides: Map<string, string> | null = null;
 let cachedDir: string | null = null;
@@ -43,9 +38,9 @@ export function resolveProfileAssetDir(): string {
   if (cachedDir !== null && isDirectory(cachedDir)) return cachedDir;
   const moduleDir = dirname(fileURLToPath(import.meta.url));
   const candidates = [
+    resolve(moduleDir, "harness_profiles"),
     resolve(moduleDir, "..", "..", PROFILES_REL_PATH),
     resolve(moduleDir, "..", PROFILES_REL_PATH),
-    resolve(moduleDir, "harness_profiles"),
   ];
   for (const candidate of candidates) {
     if (isDirectory(candidate)) {

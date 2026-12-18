@@ -343,7 +343,7 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
     process.env["AGENT_INTROSPECTION_RELAY"] = fakeRelay;
     try {
       const { default: registerOmpActivityHooks } = await import(
-        `../../src/agent_introspection/host/runtime/omp/activity.ts?t=${Date.now()}`
+        `../../packages/host/runtime/omp/activity.ts?t=${Date.now()}`
       );
       const handlers = new Map<
         string,

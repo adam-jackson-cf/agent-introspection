@@ -1,6 +1,6 @@
 /**
  * Embedded Oh-My-Pi activity extension assets deployed by `relay.mjs install`.
- * Verified for byte-for-byte parity with `src/agent_introspection/host/runtime/omp/*`
+ * Verified for byte-for-byte parity with `packages/host/runtime/omp/*`
  * by `telemetry/relay/install.test.ts`.
  */
 

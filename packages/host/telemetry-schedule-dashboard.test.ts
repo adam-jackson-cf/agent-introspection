@@ -1,7 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import * as fs from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { parseConfig } from "../core/config";
 import * as dash from "./dashboard-service";
 import * as assets from "./runtime-assets";
@@ -10,7 +9,6 @@ import * as schedule from "./schedule";
 import * as ti from "./telemetry-install";
 
 const tempDirs: string[] = [];
-const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const TMP_BASE = process.env["TMPDIR"] || "/tmp";
 const probe = (fn: dash.HttpGet) => dash.checkHttpReadiness(4173, fn);
 const HEALTHY = (): dash.HttpResponse => [200, '{"signals":[],"harnesses":[]}'];
@@ -100,22 +98,26 @@ function fakeSystemd() {
   return { ctrl, setFail: (v: boolean) => (failEnable = v) };
 }
 
-test("relay status matches Python CLI JSON in isolated temp HOME", () => {
-  const home = mkDir("ai-relay-parity-");
-  const cli = join(REPO_ROOT, ".venv", "bin", "agent-introspection");
-  const env = { PATH: process.env["PATH"] ?? "", HOME: home };
-
-  const py0 = spawnSync(cli, ["relay", "status"], { encoding: "utf8", env });
-  expect(py0.status).toBe(0);
-  expect(ti.relayStatus({ home, env: {} })).toEqual(JSON.parse(py0.stdout));
-
+test("relay status reports empty and populated spool state in isolated temp HOME", () => {
+  const home = mkDir("ai-relay-status-");
   const root = join(home, ti.RELAY_STATE_REL_PATH);
-  writeFile(join(root, "spool", "a.json"), "{}");
-  writeFile(join(root, "spool", "rejected", "b.json"), "{}");
+  const spoolDir = join(root, "spool");
+  const base = { state_dir: root, spool_dir: spoolDir };
+  expect(ti.relayStatus({ home, env: {} })).toEqual({
+    ...base,
+    pending: 0,
+    rejected: 0,
+    last_error_class: "",
+  });
+  writeFile(join(spoolDir, "a.json"), "{}");
+  writeFile(join(spoolDir, "rejected", "b.json"), "{}");
   writeFile(join(root, "spool-state.json"), '{"last_error_class":"timeout"}');
-  const py1 = spawnSync(cli, ["relay", "status"], { encoding: "utf8", env });
-  expect(py1.status).toBe(0);
-  expect(ti.relayStatus({ home, env: {} })).toEqual(JSON.parse(py1.stdout));
+  expect(ti.relayStatus({ home, env: {} })).toEqual({
+    ...base,
+    pending: 1,
+    rejected: 1,
+    last_error_class: "timeout",
+  });
 });
 
 test("runtime-assets resolves disk bundles and supports overrides", () => {

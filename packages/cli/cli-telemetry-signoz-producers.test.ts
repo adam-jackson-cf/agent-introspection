@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -33,7 +32,6 @@ import {
 } from "./telemetry";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
-const PY_CLI = join(REPO_ROOT, ".venv", "bin", "agent-introspection");
 const locateNode = (bin: string) => (bin === "node" ? "/usr/bin/node" : null);
 const CFG_TOML = '[signoz]\nclickhouse_url = "http://127.0.0.1:8123"\n';
 
@@ -50,21 +48,6 @@ function parseCli(argv: readonly string[]): ParsedArgs {
 
 const cli = (cmd: string): ParsedArgs => parseCli(cmd.split(" "));
 
-function runPyRelayStatus(homeDir: string): Record<string, unknown> {
-  const res = spawnSync(PY_CLI, ["relay", "status"], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      HOME: homeDir,
-      XDG_STATE_HOME: "",
-      AGENT_INTROSPECTION_RELAY_STATE_DIR: "",
-    },
-  });
-  expect(res.status).toBe(0);
-  return JSON.parse(res.stdout) as Record<string, unknown>;
-}
-
 async function mockProducerSql(sql: string): Promise<string> {
   const ns = "1750000000000000000";
   if (sql.includes("AS span_rows")) {
@@ -80,24 +63,33 @@ async function mockProducerSql(sql: string): Promise<string> {
 }
 
 describe("telemetry CLI (relay & gateway)", () => {
-  test("relay status matches Python oracle JSON in empty and populated temp HOME", () => {
+  test("relay status reports exact spool counts in empty and populated temp HOME", () => {
     const tempHome = mkdtempSync(join(tmpdir(), "ai-relay-status-"));
     try {
-      expect(relayCommand(cli("relay status"), { home: tempHome })).toEqual(
-        runPyRelayStatus(tempHome),
-      );
       const stateDir = join(tempHome, ".local/state/agent-introspection/relay");
-      mkdirSync(join(stateDir, "spool/rejected"), { recursive: true });
-      writeFileSync(join(stateDir, "spool/a.json"), "{}");
-      writeFileSync(join(stateDir, "spool/b.json"), "{}");
-      writeFileSync(join(stateDir, "spool/rejected/bad.json"), "{}");
+      const spoolDir = join(stateDir, "spool");
+      expect(
+        relayCommand(cli("relay status"), { home: tempHome, env: {} }),
+      ).toEqual({
+        state_dir: stateDir,
+        spool_dir: spoolDir,
+        pending: 0,
+        rejected: 0,
+        last_error_class: "",
+      });
+      mkdirSync(join(spoolDir, "rejected"), { recursive: true });
+      writeFileSync(join(spoolDir, "a.json"), "{}");
+      writeFileSync(join(spoolDir, "b.json"), "{}");
+      writeFileSync(join(spoolDir, "rejected/bad.json"), "{}");
       writeFileSync(
         join(stateDir, "spool-state.json"),
         '{"last_error_class":"network_timeout"}',
       );
-      const tsOut = relayCommand(cli("relay status"), { home: tempHome });
-      expect(tsOut).toEqual(runPyRelayStatus(tempHome));
-      expect(tsOut).toMatchObject({
+      expect(
+        relayCommand(cli("relay status"), { home: tempHome, env: {} }),
+      ).toEqual({
+        state_dir: stateDir,
+        spool_dir: spoolDir,
         pending: 2,
         rejected: 1,
         last_error_class: "network_timeout",
@@ -286,10 +278,10 @@ describe("bundle-assets helper", () => {
 
       const alt = join(fakeHome, "alt-repo");
       const altFiles: [string, string][] = [
-        ["src/agent_introspection/facts/sql/001.sql", ""],
-        ["src/agent_introspection/host/harness_profiles/a.toml", 'key = "a"\n'],
+        ["packages/facts/sql/001.sql", ""],
+        ["packages/host/harness_profiles/a.toml", 'key = "a"\n'],
         ["telemetry/dist/relay.mjs", "// fallback"],
-        ["telemetry/dist/omp/activity.ts", "// omp"],
+        ["packages/host/runtime/omp/activity.ts", "// omp"],
       ];
       for (const [rel, body] of altFiles) {
         const dest = join(alt, rel);

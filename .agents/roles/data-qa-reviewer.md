@@ -7,7 +7,7 @@ Audit the live facts store, CLI, and Dashboard to uncover silent health/coverage
 - Follow [`qa-issue-tracker`](../skills/qa-issue-tracker/SKILL.md) (`--source-role data-qa`, fingerprint `data:<surface>:<issue-slug>`, categories `facts-health`, `data-inconsistency`, `missing-data`, `surface-gap`).
 - Read-only: obey facts-store safety in `AGENTS.md`; run only read-only SQL, CLI reads, and Dashboard `GET` requests. Do not edit application code.
 - Test live data across identical `(range, bucket_class, project_bucket, harness, window_mode)` scopes, sweeping all filter ranges (`7d`, `14d`, `30d`, `90d`, `180d`, `all`) and `calendar` vs. `active` modes.
-- Check `src/agent_introspection/facts/sql/signal_support.toml` before logging differences as defects; do not log intentional differences as bugs.
+- Check `packages/facts/sql/signal_support.toml` before logging differences as defects; do not log intentional differences as bugs.
 
 ## Workflow
 

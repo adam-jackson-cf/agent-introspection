@@ -10,9 +10,9 @@ Launch independent blind subagents per persona from the front door and capture a
   `.ux-explore`, `<personas_file>` is `.ux-explore/personas.json`, `<app_name>` is top-level `app_name`, `<persona_id>` is a persona's `id`,
   `<persona_json>` is its JSON object, `<start_url>` is its front-door URL, `<trial_count>` is positive integer trials per persona, `<run_id>` is
   `<YYYY-MM-DDTHHMMSSZ>-iter-<NNN>`, `<run_dir>` is `.ux-explore/runs/<run_id>`, `<trial_num>` is `1..<trial_count>`, `<trial_log>` is
-  `<run_dir>/<persona_id>-r<trial_num>.jsonl`, `<driver>` is `browser` or `computer-use`, and `<script_path>` is `<skill_dir>/scripts/ux_explore.py`.
+  `<run_dir>/<persona_id>-r<trial_num>.jsonl`, `<driver>` is `browser` or `computer-use`, and `<script_path>` is `<skill_dir>/scripts/ux_explore.ts`.
 - Validate `<personas_file>` from `<project_root>` (expected exit code `0`):
-  `python3 -B <skill_dir>/scripts/ux_explore.py validate-personas --root .ux-explore`. If missing or invalid, route to
+  `bun <skill_dir>/scripts/ux_explore.ts validate-personas --root .ux-explore`. If missing or invalid, route to
   [Manage Personas](manage-personas.md) before launching.
 - Persona selection: Default: run all personas in `.ux-explore/personas.json`; when the user names specific `<persona_id>` values, run only those personas.
   If any named `<persona_id>` is absent from `<personas_file>`, report the unknown IDs plus available IDs and end without creating `<run_dir>`.
@@ -26,7 +26,7 @@ Launch independent blind subagents per persona from the front door and capture a
   `<run_dir>` if declined. For an unreachable `<start_url>`, ask exactly:
   `"Front-door URL '<start_url>' is unreachable. Start the target app and reply 'retry', or reply 'abort' to cancel the run."` and wait; on `retry`
   re-check reachability, on `abort` end without creating `<run_dir>`.
-- Initialize the run directory from `<project_root>` (expected exit code `0`): `python3 -B <skill_dir>/scripts/ux_explore.py init-run --root .ux-explore`.
+- Initialize the run directory from `<project_root>` (expected exit code `0`): `bun <skill_dir>/scripts/ux_explore.ts init-run --root .ux-explore`.
   Read `run_id` and `run_dir` from its JSON output.
 - Read `<skill_dir>/assets/subagent-brief-template.md`. For each selected `<persona_id>` and `<trial_num>` in `1..<trial_count>`, fill
   `<skill_dir>/assets/subagent-brief-template.md` with `<app_name>`, `<persona_id>`, `<trial_num>`, `<start_url>`, `<driver>`, `<trial_log>`,

@@ -3,9 +3,7 @@
  *
  * Outputs:
  *   - telemetry/dist/relay.mjs (+ telemetry/dist/relay.mjs.sha256)
- *   - src/agent_introspection/host/runtime/relay.mjs
  *   - telemetry/dist/gateway.mjs (+ telemetry/dist/gateway.mjs.sha256)
- *   - src/agent_introspection/host/runtime/gateway.mjs
  *
  * Verifies strictly zero non-`node:*` imports in every output bundle.
  */
@@ -13,6 +11,7 @@
 import { createHash } from "node:crypto";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -31,7 +30,6 @@ interface BundleTarget {
   distDir: string;
   distFile: string;
   shaFile: string;
-  packagedFile: string;
 }
 
 const TARGETS: readonly BundleTarget[] = [
@@ -45,14 +43,6 @@ const TARGETS: readonly BundleTarget[] = [
     distDir: join(REPO_ROOT, "telemetry", "dist"),
     distFile: join(REPO_ROOT, "telemetry", "dist", "relay.mjs"),
     shaFile: join(REPO_ROOT, "telemetry", "dist", "relay.mjs.sha256"),
-    packagedFile: join(
-      REPO_ROOT,
-      "src",
-      "agent_introspection",
-      "host",
-      "runtime",
-      "relay.mjs",
-    ),
   },
   {
     name: "gateway.mjs",
@@ -64,14 +54,6 @@ const TARGETS: readonly BundleTarget[] = [
     distDir: join(REPO_ROOT, "telemetry", "dist"),
     distFile: join(REPO_ROOT, "telemetry", "dist", "gateway.mjs"),
     shaFile: join(REPO_ROOT, "telemetry", "dist", "gateway.mjs.sha256"),
-    packagedFile: join(
-      REPO_ROOT,
-      "src",
-      "agent_introspection",
-      "host",
-      "runtime",
-      "gateway.mjs",
-    ),
   },
 ];
 
@@ -145,23 +127,37 @@ async function buildTarget(
   const sha256 = createHash("sha256").update(content, "utf8").digest("hex");
   const bytes = Buffer.byteLength(content, "utf8");
   if (checkOnly) {
-    const packaged = readFileSync(target.packagedFile, "utf8");
-    verifyZeroExternalImports(target.name, packaged);
-    if (!packaged.includes(stamp)) {
+    if (!existsSync(target.distFile)) {
       throw new Error(
-        `packaged ${target.name} is out of date (${stamp} missing); run \`bun telemetry/build.ts\``,
+        `built ${target.name} is missing at ${target.distFile}; run \`bun telemetry/build.ts\``,
+      );
+    }
+    const existing = readFileSync(target.distFile, "utf8");
+    verifyZeroExternalImports(target.name, existing);
+    if (!existing.includes(stamp)) {
+      throw new Error(
+        `built ${target.name} is out of date (${stamp} missing); run \`bun telemetry/build.ts\``,
+      );
+    }
+    const existingSha = createHash("sha256")
+      .update(existing, "utf8")
+      .digest("hex");
+    if (
+      !existsSync(target.shaFile) ||
+      readFileSync(target.shaFile, "utf8") !==
+        `${existingSha}  ${target.name}\n`
+    ) {
+      throw new Error(
+        `checksum file ${target.shaFile} is missing or out of date; run \`bun telemetry/build.ts\``,
       );
     }
     return { name: target.name, bytes, sha256 };
   }
 
   mkdirSync(target.distDir, { recursive: true });
-  mkdirSync(resolve(target.packagedFile, ".."), { recursive: true });
   writeFileSync(target.distFile, content, "utf8");
   chmodSync(target.distFile, 0o755);
   writeFileSync(target.shaFile, `${sha256}  ${target.name}\n`, "utf8");
-  writeFileSync(target.packagedFile, content, "utf8");
-  chmodSync(target.packagedFile, 0o755);
   return { name: target.name, bytes, sha256 };
 }
 

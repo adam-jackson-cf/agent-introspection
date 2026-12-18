@@ -20,7 +20,7 @@ Aggregate run logs and produce an evidence-backed UX triage covering both logged
 - Output location: Default: set `<out_dir>` to `<run_dir>` (or the latest named `<run_dir>` for multi-run comparisons); when the user names an output path
   under `.ux-explore/`, write outputs there.
 - Run aggregation from `<project_root>` (repeat `--run-dir` per run; expected exit code `0`):
-  `python3 -B <skill_dir>/scripts/ux_explore.py aggregate --run-dir <run_dir> --out-dir <out_dir>`.
+  `bun <skill_dir>/scripts/ux_explore.ts aggregate --run-dir <run_dir> --out-dir <out_dir>`.
 - Confirm `<out_dir>/aggregate.json` exists, then read it, [R1-R6 Rubric and Log Contract](rubric.md), and `<personas_file>` (when present) for persona
   `tasks` and `done_when`; if `<personas_file>` is absent, use `intent` and `verdict.summary` from `<trial_log>`.
 - Read raw `<trial_log>` files for every weak step (any R1-R3 `<= 1` or `utility` in `confusing|dead_end`), `partial`/`blocked` verdict, or cross-trial

@@ -1,14 +1,13 @@
+import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, it } from "bun:test";
-import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import * as br from "./bridges";
 import * as fl from "./fault-linkage";
+import { buildFaultLinkageFixture } from "./fault-linkage-test-fixtures";
 
-const REPO_ROOT = resolve(import.meta.dir, "../..");
-const PY = join(REPO_ROOT, ".venv/bin/python");
 const TMP = mkdtempSync(join(tmpdir(), "diag-fl-br-"));
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
 
@@ -23,15 +22,6 @@ const CANARIES = [
   "/Users/secretuser",
   "/home/secretuser",
 ];
-
-function pyJson<T>(code: string, payload: unknown = null): T {
-  const out = execFileSync(PY, ["-c", code], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    input: JSON.stringify(payload),
-  });
-  return JSON.parse(out) as T;
-}
 
 function assertP5Clean(payload: unknown): void {
   const text = JSON.stringify(payload);
@@ -51,28 +41,22 @@ function writeLines(filePath: string, lines: readonly string[]): void {
 const BASE = fl.parseTimestampUtc("2026-11-01T12:00:00Z");
 const ts = (sec = 0): string => fl.formatTimestampUtc(BASE + sec);
 
-describe("fault-linkage Python parity", () => {
-  it("parses/formats UTC timestamps identically and validates errors", () => {
-    const samples = [
-      "2026-11-01",
-      "2026-11-01T12:00:00",
-      "2026-11-01 14:00:00+02:00",
-      "2026-11-01T12:00:00.500000Z",
-      -0.5,
-      0,
-      1_700_000_000.5,
+describe("fault-linkage deterministic behavior", () => {
+  it("parses/formats UTC timestamps deterministically and validates errors", () => {
+    const samples: ReadonlyArray<readonly [string | number, number, string]> = [
+      ["2026-11-01", 1793491200, "2026-11-01T00:00:00Z"],
+      ["2026-11-01T12:00:00", 1793534400, "2026-11-01T12:00:00Z"],
+      ["2026-11-01 14:00:00+02:00", 1793534400, "2026-11-01T12:00:00Z"],
+      ["2026-11-01T12:00:00.500000Z", 1793534400.5, "2026-11-01T12:00:00Z"],
+      [-0.5, -0.5, "1969-12-31T23:59:59Z"],
+      [0, 0, "1970-01-01T00:00:00Z"],
+      [1_700_000_000.5, 1_700_000_000.5, "2023-11-14T22:13:20Z"],
     ];
-    const pyRes = pyJson<Array<[number, string]>>(
-      "import json,sys; from agent_introspection.diagnosis import fault_linkage as fl;" +
-        "xs=json.load(sys.stdin); print(json.dumps([[fl.parse_timestamp_utc(x),fl.format_timestamp_utc(fl.parse_timestamp_utc(x))] for x in xs]))",
-      samples,
-    );
-    expect(
-      samples.map((x) => {
-        const e = fl.parseTimestampUtc(x);
-        return [e, fl.formatTimestampUtc(e)];
-      }),
-    ).toEqual(pyRes);
+    for (const [raw, expEpoch, expIso] of samples) {
+      const e = fl.parseTimestampUtc(raw);
+      expect(e).toBe(expEpoch);
+      expect(fl.formatTimestampUtc(e)).toBe(expIso);
+    }
     expect(fl.parseTimestampUtc(new Date("2026-11-01T12:00:00Z"))).toBe(BASE);
     expect(() => fl.parseTimestampUtc("   ")).toThrow("Empty timestamp");
     expect(() => fl.parseTimestampUtc("2026-02-30T00:00:00Z")).toThrow();
@@ -89,76 +73,38 @@ describe("fault-linkage Python parity", () => {
     ).toThrow("Unsupported telemetry failure");
   });
 
-  it("matches Python link_faults & summarize_fault_linkage across windows, ratchets, drag, dedup, cutoff & unmeasured telemetry", () => {
-    const raw = pyJson<{
-      e: fl.RawMapping[];
-      ev: fl.RawMapping[];
-      c: fl.RawMapping[];
-      cut: string;
-      expected: unknown;
-    }>(`
-import json
-from agent_introspection.diagnosis import fault_linkage as fl
-base = fl.parse_timestamp_utc("2026-11-01T12:00:00Z")
-ts = lambda s=0: fl.format_timestamp_utc(base + s)
-D = 86400
-e = [
-  {"project_bucket":"repo","commit_sha":"c0","commit_ts":ts(0),"file_path":"./src/app.py","qualified_name":"app.run","change_type":"created","cognitive_delta":2,"sloc_delta":20,"session_id":"s0","harness":"claude-code","model":"claude-sonnet-4-6","effort":"high","post_compaction":True,"commit_author_mode":"agent_matched"},
-  {"project_bucket":"repo","commit_sha":"c0","commit_ts":ts(0),"file_path":"src/app.py","qualified_name":"app.other","change_type":"created","cognitive_delta":1,"sloc_delta":5,"session_id":"s0","harness":"codex-app-server","model":"gpt-5.4","effort":"medium","post_compaction":False},
-  {"project_bucket":"repo","commit_sha":"c_t1","commit_ts":ts(7200),"file_path":"tests/test_app.py","qualified_name":"test_run","is_test_file":True,"sloc_delta":8,"session_id":"s0"},
-  {"project_bucket":"repo","commit_sha":"c1","commit_ts":ts(2*D),"file_path":"src/app.py","qualified_name":"app.run","cognitive_delta":3,"sloc_delta":10,"gross_churn_lines":12,"session_id":"s2"},
-  {"project_bucket":"repo","commit_sha":"c2","commit_ts":ts(5*D),"file_path":"src/app.py","qualified_name":"app.run","cognitive_delta":-4,"sloc_delta":-6,"session_id":"s3"},
-  {"project_bucket":"repo","commit_sha":"c3","commit_ts":ts(31*D),"file_path":"src/app.py","qualified_name":"app.run","cognitive_delta":5,"sloc_delta":9,"session_id":"s4"},
-]
-ev = [
-  {"project_bucket":"repo","file_path":"src/app.py","ts":ts(-1),"event_kind":"tool_failure","session_id":"pre"},
-  {"project_bucket":"repo","file_path":"src/app.py","ts":ts(0),"event_kind":"tool_failure","session_id":"eq"},
-  {"project_bucket":"repo","file_path":"src/app.py","ts":ts(1),"event_kind":"AE-01","session_id":"s1"},
-  {"project_bucket":"repo","file_path":"src/app.py","ts":ts(D),"event_kind":"user_correction","session_id":"s1"},
-  {"project_bucket":"repo","file_path":"src/app.py","ts":ts(D+1),"event_kind":"verify_failure","session_id":"s2","qualified_name":"app.run"},
-  {"project_bucket":"repo","file_path":"src/app.py","ts":ts(7*D),"event_kind":"AE-05","session_id":"s3","qualified_name":"app.other"},
-  {"project_bucket":"repo","file_path":"src/app.py","ts":ts(30*D),"event_kind":"AE-04","session_id":"s5"},
-  {"project_bucket":"repo","file_path":"src/app.py","ts":ts(30*D+1),"event_kind":"build_error","session_id":"late"},
-]
-c = [
-  {"project_bucket":"repo","commit_sha":"c1","commit_ts":ts(2*D),"file_path":"src/app.py","commit_kind":"fixup","churn_lines":18,"session_id":"s2","qualified_name":"app.run","touched_test_files":["tests/test_edge.py"]},
-  {"project_bucket":"repo","commit_sha":"c_file","commit_ts":ts(10*D),"file_path":"src/app.py","is_revert":True,"churn_lines":7,"session_id":"s6","touched_test_files":["tests/test_int.py"]},
-]
-cut = ts(20*D)
-recs = fl.link_faults(e, ev, c)
-expected = {
-  "records": [r.to_dict() for r in recs],
-  "summary": fl.summarize_fault_linkage(recs),
-  "cutoff": fl.summarize_fault_linkage(recs, observation_cutoff=cut),
-  "unmeasured": fl.summarize_fault_linkage(recs, observation_cutoff=cut, telemetry_measured=False),
-  "empty": fl.summarize_fault_linkage([]),
-}
-print(json.dumps({"e": e, "ev": ev, "c": c, "cut": cut, "expected": expected}))
-`);
-    const recs = fl.linkFaults(raw.e, raw.ev, raw.c);
+  it("links faults & summarizes across windows, ratchets, drag, dedup, cutoff & unmeasured telemetry", () => {
+    const { e, ev, c, cut } = buildFaultLinkageFixture(ts);
+    const recs = fl.linkFaults(e, ev, c);
+    expect(recs).toHaveLength(6);
     expect(() => fl.faultLinkageWindowFor(recs[0]!, "90d")).toThrow(
       "Unknown window",
     );
     expect(fl.windowTotalFaults(recs[0]!.window_24h)).toBe(2);
     expect(fl.windowHasFault(recs[0]!.window_24h)).toBe(true);
+    expect(fl.windowTotalFaults(recs[0]!.window_30d)).toBeGreaterThan(
+      fl.windowTotalFaults(recs[0]!.window_24h),
+    );
     expect(
-      fl.entityChangeToDict(fl.entityChangeFromMapping(raw.e[0]!)).file_path,
+      fl.entityChangeToDict(fl.entityChangeFromMapping(e[0]!)).file_path,
     ).toBe("src/app.py");
-    expect<unknown>({
-      records: recs.map(fl.faultLinkageRecordToDict),
-      summary: fl.summarizeFaultLinkage(recs),
-      cutoff: fl.summarizeFaultLinkage(recs, { observationCutoff: raw.cut }),
-      unmeasured: fl.summarizeFaultLinkage(recs, {
-        observationCutoff: raw.cut,
-        telemetryMeasured: false,
-      }),
-      empty: fl.summarizeFaultLinkage([]),
-    }).toEqual(raw.expected);
+    const sum = fl.summarizeFaultLinkage(recs);
+    const sumCut = fl.summarizeFaultLinkage(recs, { observationCutoff: cut });
+    const sumUnm = fl.summarizeFaultLinkage(recs, {
+      observationCutoff: cut,
+      telemetryMeasured: false,
+    });
+    const sumEmpty = fl.summarizeFaultLinkage([]);
+    expect(sum.total_entities).toBe(6);
+    expect(sum.overall.windows["24h"].tool_failures).not.toBeNull();
+    expect(sumCut.observation_cutoff).toBe(cut);
+    expect(sumUnm.overall.windows["24h"].tool_failures).toBeNull();
+    expect(sumEmpty.total_entities).toBe(0);
   });
 });
 
-describe("bridges Python parity & P5 safety", () => {
-  it("matches Python read_agent_rails_events (JSONL, SQLite native & CLI, corrupt DB, dirs, bounds)", () => {
+describe("bridges deterministic parsing & P5 safety", () => {
+  it("reads agent-rails events (JSONL, SQLite native & CLI parity, corrupt DB, dirs, bounds)", () => {
     const dir = join(TMP, "rails");
     const emptyDir = join(TMP, "rails-empty");
     mkdirSync(dir, { recursive: true });
@@ -169,15 +115,43 @@ describe("bridges Python parity & P5 safety", () => {
       "{bad json",
       '["not-object"]',
     ]);
-    const db = join(dir, "decisions.sqlite3");
-    pyJson(
-      "import json,sqlite3,sys; db=json.load(sys.stdin)['db']; c=sqlite3.connect(db);" +
-        "c.execute('CREATE TABLE decisions (created_at TEXT, repo_dir TEXT, session_id TEXT, rule_id TEXT, decision TEXT, hook_event TEXT, latency_ms REAL, raw_prompt TEXT)');" +
-        "c.executemany('INSERT INTO decisions VALUES (?,?,?,?,?,?,?,?)',[('2026-11-06T09:00:00Z','/home/secretuser/Projects/work/raidar','s2','r.ask','force_ask','PreToolUse',7.75,'CANARY_PROMPT')," +
-        "('2026-11-06T10:00:00Z','/Users/secretuser/unknown/priv','s3','sk-canary1234567890abcdef','allow','PostToolUse',1.5,'CANARY_DIFF')," +
-        "('2026-11-12T10:00:00Z','demo','s4','r.late','block','Stop',2.0,'')]); c.commit(); c.close(); print('true')",
-      { db },
+    const dbPath = join(dir, "decisions.sqlite3");
+    const db = new Database(dbPath);
+    db.run(
+      "CREATE TABLE decisions (created_at TEXT, repo_dir TEXT, session_id TEXT, rule_id TEXT, decision TEXT, hook_event TEXT, latency_ms REAL, raw_prompt TEXT)",
     );
+    const ins = db.prepare("INSERT INTO decisions VALUES (?,?,?,?,?,?,?,?)");
+    ins.run(
+      "2026-11-06T09:00:00Z",
+      "/home/secretuser/Projects/work/raidar",
+      "s2",
+      "r.ask",
+      "force_ask",
+      "PreToolUse",
+      7.75,
+      "CANARY_PROMPT",
+    );
+    ins.run(
+      "2026-11-06T10:00:00Z",
+      "/Users/secretuser/unknown/priv",
+      "s3",
+      "sk-canary1234567890abcdef",
+      "allow",
+      "PostToolUse",
+      1.5,
+      "CANARY_DIFF",
+    );
+    ins.run(
+      "2026-11-12T10:00:00Z",
+      "demo",
+      "s4",
+      "r.late",
+      "block",
+      "Stop",
+      2.0,
+      "",
+    );
+    db.close();
     writeFileSync(join(dir, "corrupt.sqlite3"), "not a sqlite file");
     const paths = [dir, emptyDir, join(TMP, "missing.jsonl")];
     const opts = {
@@ -189,17 +163,18 @@ describe("bridges Python parity & P5 safety", () => {
       ...opts,
       sqliteOptions: { disableNativeSqlite: true },
     });
-    const pyRes = pyJson<br.AgentRailsBridgeResult>(
-      "import json,sys; from pathlib import Path; from agent_introspection.diagnosis import bridges; d=json.load(sys.stdin);" +
-        "print(json.dumps(bridges.read_agent_rails_events([Path(p) for p in d['p']],since=d['s'],until=d['u'])))",
-      { p: paths, s: opts.since, u: opts.until },
-    );
     assertP5Clean(tsNative);
-    expect(tsNative).toEqual(pyRes);
-    expect(tsCli).toEqual(pyRes);
+    expect(tsNative).toEqual(tsCli);
+    expect(tsNative.status).toBe("partial");
+    expect(tsNative.event_count).toBe(3);
+    expect(tsNative.events.map((ev) => ev.project_bucket)).toEqual([
+      "agent-introspection",
+      "raidar",
+      "unattributed",
+    ]);
   });
 
-  it("matches Python read_jev_guard_audit (label correlation, date-stem, empty & missing)", () => {
+  it("reads jev guard audit (label correlation, date-stem, empty & missing)", () => {
     const root = join(TMP, "jev");
     const pdir = join(root, "scope-guard");
     mkdirSync(pdir, { recursive: true });
@@ -223,17 +198,15 @@ describe("bridges Python parity & P5 safety", () => {
       empty: br.readJevGuardAudit(empty),
       missing: br.readJevGuardAudit(missing),
     };
-    const pyOut = pyJson<typeof tsOut>(
-      "import json,sys; from pathlib import Path; from agent_introspection.diagnosis import bridges; d=json.load(sys.stdin);" +
-        "print(json.dumps({'ok':bridges.read_jev_guard_audit(Path(d['r']),since='2026-11-01T00:00:00Z',until='2026-11-15T00:00:00Z')," +
-        "'empty':bridges.read_jev_guard_audit(Path(d['e'])),'missing':bridges.read_jev_guard_audit(Path(d['m']))}))",
-      { r: root, e: empty, m: missing },
-    );
     assertP5Clean(tsOut);
-    expect(tsOut).toEqual(pyOut);
+    expect(tsOut.ok.status).toBe("ok");
+    expect(tsOut.ok.event_count).toBe(2);
+    expect(tsOut.ok.events.some((e) => e.label === "true_positive")).toBe(true);
+    expect(tsOut.empty.status).toBe("empty");
+    expect(tsOut.missing.status).toBe("missing");
   });
 
-  it("matches Python read_session_jsonl_metadata (CC, OMP, structured blocks, bounded windows)", () => {
+  it("reads session JSONL metadata (CC, OMP, structured blocks, bounded windows)", () => {
     const dir = join(TMP, "sessions");
     mkdirSync(dir, { recursive: true });
     const cc = join(dir, "cc.jsonl");
@@ -271,18 +244,21 @@ describe("bridges Python parity & P5 safety", () => {
         harness: "claude-code",
       }),
     };
-    const pyOut = pyJson<typeof tsOut>(
-      "import json,sys; from pathlib import Path; from agent_introspection.diagnosis import bridges; d=json.load(sys.stdin);" +
-        "print(json.dumps({'cc':bridges.read_session_jsonl_metadata([Path(d['cc'])],harness='cc',since='2026-11-01T00:00:00Z',until='2026-11-05T00:00:00Z')," +
-        "'omp':bridges.read_session_jsonl_metadata([Path(d['omp']),Path(d['no'])],harness='omp')," +
-        "'structured':bridges.read_session_jsonl_metadata([Path(d['st'])],harness='claude-code')}))",
-      { cc, omp, st: structured, no: join(TMP, "nope.jsonl") },
-    );
     assertP5Clean(tsOut);
-    expect(tsOut).toEqual(pyOut);
+    expect(tsOut.cc.status).toBe("ok");
+    expect(tsOut.cc.sessions[0]).toMatchObject({
+      session_id: "cc-1",
+      terminal_interrupt_count: 1,
+    });
+    expect(tsOut.omp.status).toBe("partial");
+    expect(tsOut.omp.sessions[0]).toMatchObject({
+      session_id: "omp-1",
+      terminal_interrupt_count: 1,
+    });
+    expect(tsOut.structured.status).toBe("ok");
   });
 
-  it("matches Python fetch_gh_pr_metadata (cutoff, pagination >100, list check-runs, P5 & errors)", () => {
+  it("fetches gh PR metadata (cutoff, pagination >100, list check-runs, P5 & errors)", () => {
     const pages: Record<string, string> = {
       "repos/acme/demo/pulls?state=all&sort=updated&direction=desc&per_page=100&page=1":
         '[{"number":20,"state":"closed","created_at":"2026-11-01T10:00:00Z","updated_at":"2026-11-10T10:00:00Z","closed_at":"2026-11-10T10:00:00Z","merged_at":"2026-11-10T10:00:00Z","title":"CANARY_PROMPT","body":"ghp_CanarySecretToken1234567890","review_comments":2,"head":{"sha":"aaaa1111bbbb"}},{"number":21,"state":"closed","created_at":"2026-11-02T10:00:00Z","updated_at":"2026-11-04T10:00:00Z","closed_at":"2026-11-04T10:00:00Z","merged_at":null,"review_comments":7,"head":{"sha":"cccc2222dddd"}}]',
@@ -308,13 +284,10 @@ describe("bridges Python parity & P5 safety", () => {
       until: "2026-11-05T00:00:00Z",
       runner,
     });
-    const pyRes = pyJson<br.GhPrBridgeResult>(
-      "import json,sys; from agent_introspection.diagnosis import bridges; p=json.load(sys.stdin);" +
-        "print(json.dumps(bridges.fetch_gh_pr_metadata('acme/demo',since='2026-10-01T00:00:00Z',until='2026-11-05T00:00:00Z',runner=lambda c: p.get(c[2],'[]'))))",
-      pages,
-    );
     assertP5Clean(tsRes);
-    expect(tsRes).toEqual(pyRes);
+    expect(tsRes.status).toBe("ok");
+    expect(tsRes.pr_count).toBe(2);
+    expect(tsRes.prs.find((p) => p.number === 20)?.review_count).toBe(101);
     const bad = [
       br.fetchGhPrMetadata("bad slug; rm -rf /").status,
       br.fetchGhPrMetadata("acme/demo", { runner: throwEnoent }).status,

@@ -24,6 +24,16 @@ export interface MockChSqlMap {
   readonly captureRow: string;
 }
 
+function cleanGitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith("GIT_") && value !== undefined) {
+      env[key] = value;
+    }
+  }
+  return env;
+}
+
 function gitCommit(
   repo: string,
   files: Readonly<Record<string, string>>,
@@ -36,7 +46,7 @@ function gitCommit(
     writeFileSync(abs, content, "utf8");
   }
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...cleanGitEnv(),
     GIT_AUTHOR_NAME: "Synthetic Tester",
     GIT_AUTHOR_EMAIL: "tester@example.invalid",
     GIT_COMMITTER_NAME: "Synthetic Tester",
@@ -59,7 +69,10 @@ function gitCommit(
 
 function createSyntheticRepo(repo: string): void {
   mkdirSync(repo, { recursive: true });
-  spawnSync("git", ["init", "-q", "-b", "main"], { cwd: repo });
+  spawnSync("git", ["init", "-q", "-b", "main"], {
+    cwd: repo,
+    env: cleanGitEnv(),
+  });
   gitCommit(
     repo,
     {

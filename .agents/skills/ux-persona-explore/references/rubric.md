@@ -22,5 +22,5 @@ Define the canonical R1-R6 scoring rubric, append-only JSONL record schema, and 
   `area` to the exact active `visible_tabs` label (or `""` on tabless pages) so R6 aggregation recognizes visited surfaces.
 - `verdict` requires `persona_id`, `task_outcome` (`completed|partial|blocked`), and `summary`; optional list fields default to `[]` (`top_anchors`,
   `unused_or_skipped`, `top_missing`).
-- Helper CLI command form from `<project_root>` (expected exit code `0`): `python3 -B <skill_dir>/scripts/ux_explore.py <subcommand> [options]`, supporting
+- Helper CLI command form from `<project_root>` (expected exit code `0`): `bun <skill_dir>/scripts/ux_explore.ts <subcommand> [options]`, supporting
   `validate-personas`, `init-run`, `log-step`, `log-verdict`, `aggregate`, and `self-test`.

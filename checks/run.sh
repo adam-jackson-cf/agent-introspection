@@ -10,14 +10,10 @@ checks_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 run_script="$checks_dir/run.sh"
 repo_root="$(cd "$checks_dir/.." && pwd)"
 cd "$repo_root"
-export PYTHONDONTWRITEBYTECODE=1
 
-uv_options=()
 offline=0
-if [[ "${CI_GATE_OFFLINE:-0}" == 1 || "${UV_OFFLINE:-0}" == 1 ]]; then
+if [[ "${CI_GATE_OFFLINE:-0}" == 1 ]]; then
   offline=1
-  export UV_OFFLINE=1
-  uv_options=(--offline --no-sync)
 fi
 
 # shellcheck source=static_gates.sh
@@ -39,9 +35,6 @@ case "$mode" in
     fi
     tier="$1"
     shift
-    if ((offline == 0)); then
-      uv_options=(--locked --no-sync)
-    fi
     case "$tier" in
       edit)
         verify_prepared
@@ -53,7 +46,7 @@ case "$mode" in
         ;;
       ci)
         verify_prepared
-        uv_run python -m checks.budget 300 CI bash "$run_script" --run-ci "$@"
+        bun checks/budget.ts 300 CI bash "$run_script" --run-ci "$@"
         ;;
       *)
         usage >&2
@@ -63,9 +56,6 @@ case "$mode" in
     ;;
   --run-t1 | --run-ci)
     # This worker runs inside the budget supervisor's process group.
-    if ((offline == 0)); then
-      uv_options=(--locked --no-sync)
-    fi
     if [[ "$mode" == --run-t1 ]]; then
       run_t1
     else

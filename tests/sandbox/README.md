@@ -15,7 +15,7 @@ bash tests/sandbox/control.sh destroy "$root"
 
 Without local Docker, `create --docker-ssh USER@HOST` runs the ClickHouse container on another host over non-interactive SSH while keeping the sandbox, CLI, and agent session local; `destroy` closes both forwards and removes the container.
 
-Run `verify` and `agent` on separate sandboxes, and commit first because the sandbox clones `HEAD`. Primary CI runs on the self-hosted `ci-gate` (`nuc-ci`) runner; GitHub Actions (`.github/workflows/ci-quality-gates.yml`, manual `workflow_dispatch` with `confirm_run=true` only — disabled by default) can also run these T3 gates on Linux (GitHub's macOS runners have no Docker): `lever` runs `bash checks/run.sh lever` (`check lever_isolation`), and `install` runs `bash checks/run.sh install` (`pytest -m "boundary and deferred"` plus `dashboard/**/*.deferred.ts`).
+Run `verify` and `agent` on separate sandboxes, and commit first because the sandbox clones `HEAD`. Primary CI runs on the self-hosted `ci-gate` (`nuc-ci`) runner; GitHub Actions (`.github/workflows/ci-quality-gates.yml`, manual `workflow_dispatch` with `confirm_run=true` only — disabled by default) can also run these T3 gates on Linux (GitHub's macOS runners have no Docker): `lever` runs `bash checks/run.sh lever` (`check lever_isolation`), and `install` runs `bash checks/run.sh install` (`dashboard/**/*.deferred.ts`).
 
 ## The lever (host-isolation proof)
 
@@ -23,7 +23,7 @@ Run `verify` and `agent` on separate sandboxes, and commit first because the san
 
 ## Isolation caveats
 
-Commands run inside the sandbox cannot touch this machine's launchd, systemd, Docker, or harness configs (`create` itself starts a disposable `ai-sandbox-*` ClickHouse container on this machine's Docker daemon unless `--docker-ssh` is used, and `destroy` removes it). `uv` and `bun` share their usual caches and the network is not isolated: `verify` passes random loopback ports, and `agent` refuses to start while a SigNoz answers on `127.0.0.1:8123` or `:4318` unless given `--allow-local-signoz`.
+Commands run inside the sandbox cannot touch this machine's launchd, systemd, Docker, or harness configs (`create` itself starts a disposable `ai-sandbox-*` ClickHouse container on this machine's Docker daemon unless `--docker-ssh` is used, and `destroy` removes it). `bun` shares its usual cache and the network is not isolated: `verify` passes random loopback ports, and `agent` refuses to start while a SigNoz answers on `127.0.0.1:8123` or `:4318` unless given `--allow-local-signoz`.
 
 ## What it cannot show
 
@@ -33,4 +33,4 @@ Commands run inside the sandbox cannot touch this machine's launchd, systemd, Do
 
 ## Portable producer/gateway journey (no Docker required)
 
-`tests/journeys/test_producer_node_only_journey.py` (T2 `boundary`) tests the Node-only enterprise producer flow without Docker or Python on `PATH`: starts `gateway.mjs` with Bearer auth, installs `relay.mjs` from a single file into a clean `HOME`, starts the loopback scrubber proxy, runs `relay.mjs doctor`, delivers scrubbed hook and native OTLP payloads with secret canaries through the gateway, verifies zero canary leakage, and runs `relay.mjs uninstall`.
+`bun test telemetry/` (`telemetry/relay/install.test.ts`, `telemetry/relay/scrubber-proxy.test.ts`, `telemetry/gateway/server.test.ts`) tests the Node-only enterprise producer flow without Docker: starts `gateway.mjs` with Bearer auth, installs `relay.mjs` from a single file into a clean `HOME`, starts the loopback scrubber proxy, runs `relay.mjs doctor`, delivers scrubbed hook and native OTLP payloads with secret canaries through the gateway, verifies zero canary leakage, and runs `relay.mjs uninstall`.

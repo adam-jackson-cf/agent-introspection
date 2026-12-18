@@ -16,14 +16,7 @@ import {
 } from "./install";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
-const GATEWAY_DIST = join(
-  REPO_ROOT,
-  "src",
-  "agent_introspection",
-  "host",
-  "runtime",
-  "gateway.mjs",
-);
+const GATEWAY_DIST = join(REPO_ROOT, "telemetry", "dist", "gateway.mjs");
 
 describe("gateway.mjs self-installer", () => {
   it("installs gateway.mjs, mode-0600 auth token file, and service unit without Python", () => {
