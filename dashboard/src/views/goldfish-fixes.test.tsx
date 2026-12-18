@@ -3,7 +3,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { SESSION_QUERIES, VIEW_QUERIES } from "../../server/views";
 import { HeroDelta } from "../visualizations/hero-delta";
 import { buildToolColumns } from "./safety/causes-columns";
-import { rowTierBadge, SESSION_SAFETY_COLUMNS } from "./session/safety-drawer";
+import {
+  formatAffectedTarget,
+  rowTierBadge,
+  SESSION_SAFETY_COLUMNS,
+} from "./session/safety-drawer";
 import {
   CopySessionCliButton,
   findTurnForTimestamp,
@@ -156,5 +160,33 @@ describe("goldfish pass regressions", () => {
   test("Glossary Core concepts includes plain-English Safety vocabulary", () => {
     const safetyTerms = CORE_CONCEPTS.filter((c) => c.theme === "safety");
     expect(safetyTerms.length).toBeGreaterThanOrEqual(4);
+  });
+
+  test("Session safety table uses non-wrapping timestamp and File / target column instead of redacted snippet", () => {
+    expect(
+      SESSION_SAFETY_COLUMNS.some((c) => c.label === "File / target"),
+    ).toBe(true);
+    expect(
+      SESSION_SAFETY_COLUMNS.some((c) => c.label === "Context (redacted)"),
+    ).toBe(false);
+    const timeCol = SESSION_SAFETY_COLUMNS.find((c) => c.key === "at")!;
+    const timeHtml = renderToStaticMarkup(
+      <>{timeCol.render!({ at: "2026-12-18 11:49:11" })}</>,
+    );
+    expect(timeHtml).toContain("ses-safety-time");
+
+    expect(formatAffectedTarget({ targets: ["~/.ssh/config"] })).toEqual({
+      display: "~/.ssh/config",
+      full: "~/.ssh/config",
+    });
+    const longPath =
+      "/workspace/packages/deep/nested/directory/secret-credentials.ts";
+    const abbr = formatAffectedTarget({ targets: [longPath, "~/.env"] });
+    expect(abbr.display).toBe("…/directory/secret-credentials.ts +1");
+    expect(abbr.full).toBe(`${longPath}, ~/.env`);
+    expect(formatAffectedTarget({ snippet: "raw snippet only" })).toEqual({
+      display: "—",
+      full: "",
+    });
   });
 });

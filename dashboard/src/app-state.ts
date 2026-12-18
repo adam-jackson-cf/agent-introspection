@@ -307,3 +307,27 @@ export async function getJson(
 export const toInput = (value: string) => value.slice(0, 16);
 export const fromInput = (value: string, fallback: string) =>
   value ? `${value}:00.000Z` : fallback;
+
+const MAX_FILTER_UNDO = 20;
+
+export function pushFilterHistory(
+  stack: readonly Filters[],
+  previous: Filters,
+  next: Filters,
+): Filters[] {
+  if (filterQuery(previous).toString() === filterQuery(next).toString()) {
+    return [...stack];
+  }
+  return [...stack.slice(-(MAX_FILTER_UNDO - 1)), previous];
+}
+
+export function popFilterHistory(stack: readonly Filters[]): {
+  restored: Filters | null;
+  remaining: Filters[];
+} {
+  if (stack.length === 0) return { restored: null, remaining: [] };
+  return {
+    restored: stack[stack.length - 1] ?? null,
+    remaining: stack.slice(0, -1),
+  };
+}

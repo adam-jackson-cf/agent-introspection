@@ -263,10 +263,15 @@ tr.arrival-highlight > td {
 .aa-filters .aa-bar-reset {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   height: 34px;
   padding: 0 10px;
   font-size: var(--type-caption-size);
   white-space: nowrap;
+}
+.aa-filters .aa-bar-undo {
+  width: 34px;
+  padding: 0;
 }
 .aa-filters .aa-bar-reset:disabled {
   display: inline-flex;

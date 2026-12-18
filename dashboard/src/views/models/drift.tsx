@@ -212,21 +212,6 @@ export function ModelDriftPanel({
       dataQ="Q14"
       hideContributors
       chartGuide={driftGuide(baseline)}
-      headerAction={
-        <span
-          className={
-            alertCount > 0
-              ? "trend-chip trend-chip-compact trend-worsening_emerging"
-              : "trend-chip trend-chip-compact trend-persistent_flat"
-          }
-          data-state={alertCount > 0 ? "worsening_emerging" : "persistent_flat"}
-        >
-          <span className="trend-dot" aria-hidden="true" />
-          {alertCount > 0
-            ? `${plural(alertCount, "drift alert")}`
-            : "No active alerts"}
-        </span>
-      }
       infoExtra={
         <ul className="popover-bullets">
           <li>

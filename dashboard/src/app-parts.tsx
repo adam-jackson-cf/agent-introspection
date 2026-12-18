@@ -41,8 +41,10 @@ import { bucketClassLabel, fmtMs, shortTime, windowModeLabel } from "./format";
 import {
   CoverageNotice,
   extractViewTaskScope,
+  FilterActions,
   FilterPopoverScopeBanner,
   FilterSplitTrigger,
+  useFilterUndo,
   type TaskScope,
 } from "./filter-scope";
 export { CoverageNotice, extractViewTaskScope };
@@ -661,36 +663,6 @@ function BucketFilters(props: {
   );
 }
 
-function FilterActions(props: {
-  isDirty: boolean;
-  unbucketed: boolean;
-  facetsError: string;
-  onClear: () => void;
-}) {
-  return (
-    <div className="filter-actions">
-      <button
-        type="button"
-        className="filter-clear aa-bar-reset"
-        disabled={!props.isDirty}
-        onClick={props.onClear}
-      >
-        Reset
-      </button>
-      {props.unbucketed && (
-        <p className="scope" data-scope="unbucketed">
-          All projects: this view is not filtered by project
-        </p>
-      )}
-      {!props.unbucketed && props.facetsError && (
-        <p className="scope" role="status" data-facets-error="1">
-          {props.facetsError}
-        </p>
-      )}
-    </div>
-  );
-}
-
 const rangeFilterTip = (harness: Filters["harness"]): string =>
   `Rolling N-day presets span N+1 inclusive UTC calendar dates including today (e.g. Last 14 days = 15 UTC dates). ${
     harness === ""
@@ -1009,6 +981,7 @@ export function FilterBar(props: {
   const [projectQuery, setProjectQuery] = useState("");
   const popoverRef = useRef<HTMLDivElement>(null);
   usePopoverDismiss(open, popoverRef, () => setOpen(false));
+  const { canUndo, undo } = useFilterUndo(filters, change);
 
   const presets = presetsForView(viewId);
   const caps = viewCapabilities(viewId);
@@ -1078,8 +1051,10 @@ export function FilterBar(props: {
       <div className="aa-filter-right">
         <FilterActions
           isDirty={isDirty}
+          canUndo={canUndo}
           unbucketed={unbucketed}
           facetsError={facetsError}
+          onUndo={undo}
           onClear={handleClear}
         />
         <div className="aa-filter-anchor">

@@ -376,6 +376,40 @@
   vertical-align: bottom;
 }
 
+/* Project compliance & bypass matrix: wrap multi-word numeric headers so all 8 columns fit without horizontal scroll */
+.verif-projects-table th {
+  padding: 6px 6px;
+  white-space: normal;
+  line-height: 1.2;
+  vertical-align: bottom;
+}
+
+.verif-projects-table td {
+  padding: 7px 6px;
+}
+
+.verif-projects-table .spark-sort-btn {
+  gap: 2px;
+  padding: 2px;
+  margin: -2px;
+  white-space: normal;
+  line-height: 1.2;
+  text-align: left;
+}
+
+.verif-projects-table th.num .spark-sort-btn {
+  text-align: right;
+  justify-content: flex-end;
+}
+
+.verif-projects-table .bucket-key {
+  display: inline-block;
+  max-width: 172px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
+
 /* Dense 10–12 column audit tables (Verification kinds, Lifecycle hooks): fit cleanly at 1440px and 1024px */
 .verif-audit-table-dense {
   font-size: var(--type-caption-size);

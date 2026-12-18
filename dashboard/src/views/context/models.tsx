@@ -10,9 +10,13 @@ import {
   orDash,
   plural,
 } from "../../format";
-import { ContextModelsQuadrant } from "../../visualizations/theme-quadrants";
 import { ExpandChevron } from "../../visualizations/expand-chevron";
 import { HeaderWithTip } from "../../visualizations/column-tips";
+import {
+  ModelCacheMapPanel,
+  ModelCohortToggle,
+  type ModelCohort,
+} from "./models-map";
 import {
   aggregateUncachedMix,
   CTX_COLORS,
@@ -25,7 +29,6 @@ import {
   type TokenMixSlice,
 } from "./model";
 
-type ModelCohort = "all" | "high_volume";
 type ModelSortKey =
   | "model"
   | "hitRate"
@@ -728,9 +731,9 @@ function ModelComparisonPanel({
 
   return (
     <Panel
-      id="context-models"
-      title="Model cache comparison"
-      titleTip="Compare cache hit rate, cache cliff incidence, write volume, compactions, and duplicate re-reads across harness and model cohorts."
+      id="context-model-cohorts"
+      title="Cache efficiency by model & harness"
+      titleTip="Per model × harness breakdown of cache hit rate, cache cliffs, input/write token volumes, compactions, and duplicate file re-reads. Expand any row for TTL and compaction splits."
       source="by_model"
       signals={[]}
       span={12}
@@ -739,39 +742,23 @@ function ModelComparisonPanel({
       hideContributors
       chartGuide={MODELS_GUIDE}
       headerAction={
-        <div className="ctx-seg" role="group" aria-label="Model volume filter">
-          <button
-            type="button"
-            className={cohort === "all" ? "ctx-seg-btn active" : "ctx-seg-btn"}
-            data-label="All models"
-            aria-pressed={cohort === "all"}
-            onClick={() => setCohort("all")}
-          >
-            All models
-          </button>
-          <button
-            type="button"
-            className={
-              cohort === "high_volume" ? "ctx-seg-btn active" : "ctx-seg-btn"
-            }
-            data-label={`≥ ${minRateN} tasks`}
-            aria-pressed={cohort === "high_volume"}
-            onClick={() => setCohort("high_volume")}
-          >
-            ≥ {minRateN} tasks
-          </button>
-        </div>
+        <ModelCohortToggle
+          cohort={cohort}
+          minRateN={minRateN}
+          ariaLabel="Model volume filter"
+          onChange={setCohort}
+        />
       }
       infoExtra={
         <ul className="popover-bullets">
           <li>
-            <strong>Root-task rollup scope:</strong> compares cohorts within the
-            selected UTC window and active project filter so repo mix stays
-            matched.
+            <strong>Model × harness cohorts:</strong> breaks out each harness
+            separately because cache hit rates, TTL policies, and compaction
+            triggers vary by harness even on the same underlying model.
           </li>
           <li>
             <strong>≥ {minRateN} tasks filter:</strong> excludes low-sample
-            cohorts so tiny samples do not stretch the cache cliff axis.
+            cohorts so tiny samples do not stretch the cache cliff scale.
           </li>
           <li>
             <strong>Blank values:</strong> Write tokens render blank when a
@@ -785,7 +772,11 @@ function ModelComparisonPanel({
         <p className="empty">No model cache rows in the selected range.</p>
       ) : (
         <>
-          <ContextModelsQuadrant items={filtered} minRateN={minRateN} />
+          <p className="ctx-scope-note" style={{ margin: "0 0 10px" }}>
+            Per model × harness breakdown of cache hit rate, cliff rate, input
+            &amp; write token volume, compactions, and file re-reads. Expand any
+            row for 5m/1h TTL and compaction splits.
+          </p>
           <ModelComparisonControls
             totalCount={items.length}
             visibleCount={visible.length}
@@ -806,7 +797,7 @@ function ModelComparisonPanel({
           <div
             className="ctx-list"
             role="table"
-            aria-label="Model cache comparison"
+            aria-label="Cache efficiency by model and harness"
           >
             <ModelComparisonTableHead sort={sort} onSort={handleSort} />
             {visible.length === 0 ? (
@@ -1235,17 +1226,19 @@ export function ContextModelsTab({
   registryUnsupported: boolean;
   minRateN: number;
 }) {
+  const mapItems = toModelItems(byModel, registryUnsupported);
   return (
     <Section zone="breakdown" dataQ="Q17" hideContributors>
-      <ModelComparisonPanel
-        byModel={byModel}
-        registryUnsupported={registryUnsupported}
-        minRateN={minRateN}
-      />
       <UncachedMixPanel
         kpiRows={kpiRows}
         byModel={byModel}
         registryUnsupported={registryUnsupported}
+      />
+      <ModelCacheMapPanel items={mapItems} minRateN={minRateN} />
+      <ModelComparisonPanel
+        byModel={byModel}
+        registryUnsupported={registryUnsupported}
+        minRateN={minRateN}
       />
     </Section>
   );

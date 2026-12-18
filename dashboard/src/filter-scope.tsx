@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { DEFAULT_BUCKET_CLASS, type Filters } from "./contracts";
+import { filterQuery, popFilterHistory, pushFilterHistory } from "./app-state";
 import { displayHarnessLabel, HoverTip } from "./components";
 import { bucketClassLabel, fmtCount } from "./format";
 import {
@@ -219,6 +220,103 @@ export function FilterPopoverScopeBanner({
         <div className="aa-filter-popover-bar" aria-hidden="true">
           <span style={{ width: `${pct}%` }} />
         </div>
+      )}
+    </div>
+  );
+}
+
+export function useFilterUndo(
+  activeFilters: Filters,
+  onRestore: (next: Filters) => void,
+) {
+  const [history, setHistory] = useState<Filters[]>([]);
+  const lastRef = useRef<Filters>(activeFilters);
+  const undoingRef = useRef(false);
+
+  useEffect(() => {
+    const prev = lastRef.current;
+    if (
+      filterQuery(prev).toString() === filterQuery(activeFilters).toString()
+    ) {
+      return;
+    }
+    lastRef.current = activeFilters;
+    if (undoingRef.current) {
+      undoingRef.current = false;
+      return;
+    }
+    setHistory((stack) => pushFilterHistory(stack, prev, activeFilters));
+  }, [activeFilters]);
+
+  const undo = () => {
+    const { restored, remaining } = popFilterHistory(history);
+    if (!restored) return;
+    undoingRef.current = true;
+    setHistory(remaining);
+    onRestore(restored);
+  };
+
+  return { canUndo: history.length > 0, undo };
+}
+
+function UndoIconSvg() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M5.5 4.5L2.5 7.5L5.5 10.5" />
+      <path d="M3 7.5H9.5C11.7 7.5 13.5 9.1 13.5 11.2C13.5 12 13.2 12.8 12.7 13.3" />
+    </svg>
+  );
+}
+
+export function FilterActions(props: {
+  isDirty: boolean;
+  canUndo?: boolean;
+  unbucketed: boolean;
+  facetsError: string;
+  onUndo?: (() => void) | undefined;
+  onClear: () => void;
+}) {
+  return (
+    <div className="filter-actions">
+      {props.onUndo && (
+        <button
+          type="button"
+          className="filter-clear aa-bar-reset aa-bar-undo"
+          disabled={!props.canUndo}
+          onClick={props.onUndo}
+          aria-label="Undo last filter change"
+          title="Undo last filter change"
+        >
+          <UndoIconSvg />
+        </button>
+      )}
+      <button
+        type="button"
+        className="filter-clear aa-bar-reset"
+        disabled={!props.isDirty}
+        onClick={props.onClear}
+      >
+        Reset
+      </button>
+      {props.unbucketed && (
+        <p className="scope" data-scope="unbucketed">
+          All projects: this view is not filtered by project
+        </p>
+      )}
+      {!props.unbucketed && props.facetsError && (
+        <p className="scope" role="status" data-facets-error="1">
+          {props.facetsError}
+        </p>
       )}
     </div>
   );

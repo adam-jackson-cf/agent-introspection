@@ -1195,11 +1195,17 @@
   padding: 6px 6px;
 }
 
+.ses-safety-time {
+  display: inline-block;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .ses-safety-tool,
 .ses-safety-context,
 .ses-safety-detail {
   display: inline-block;
-  max-width: 168px;
+  max-width: 184px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

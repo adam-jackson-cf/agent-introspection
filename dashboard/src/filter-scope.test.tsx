@@ -4,6 +4,7 @@ import type { FacetsResponse, Filters, Registry } from "./contracts";
 import { FilterBar } from "./app-parts";
 import { Panel, ViewContext, type ViewContextValue } from "./components";
 import { formatFilterScopeRatio, scopeSharePct } from "./filter-scope";
+import { popFilterHistory, pushFilterHistory } from "./app-state";
 
 const BASE_FILTERS: Filters = {
   start: "2026-12-01T00:00:00.000Z",
@@ -102,8 +103,26 @@ describe("Sticky FilterBar Variation A & Scope consolidation", () => {
     expect(html).toContain("Showing <strong>252 of 318 tasks</strong> (79%)");
     expect(html).toContain("66 excluded");
     expect(html).toContain("aa-bar-reset");
+    expect(html).toContain("aa-bar-undo");
+    expect(html).toContain('aria-label="Undo last filter change"');
     expect(html).toContain(">Reset</button>");
     expect(html).not.toContain('class="filter-clear aa-bar-reset" disabled=""');
+  });
+
+  test("pushFilterHistory and popFilterHistory track distinct filter steps in LIFO order", () => {
+    const step1: Filters = { ...BASE_FILTERS, range: 30 };
+    const step2: Filters = { ...step1, harness: "claude-code" };
+    let stack: Filters[] = [];
+    stack = pushFilterHistory(stack, BASE_FILTERS, BASE_FILTERS);
+    expect(stack).toHaveLength(0);
+    stack = pushFilterHistory(stack, BASE_FILTERS, step1);
+    stack = pushFilterHistory(stack, step1, step2);
+    expect(stack).toHaveLength(2);
+    const firstUndo = popFilterHistory(stack);
+    expect(firstUndo.restored).toEqual(step1);
+    const secondUndo = popFilterHistory(firstUndo.remaining);
+    expect(secondUndo.restored).toEqual(BASE_FILTERS);
+    expect(popFilterHistory(secondUndo.remaining).restored).toBeNull();
   });
 
   test("FilterBar disables Reset to default when already on default filters", () => {

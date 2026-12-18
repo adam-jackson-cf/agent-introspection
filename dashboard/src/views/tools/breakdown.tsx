@@ -13,7 +13,6 @@ import {
 import {
   buildCategoryItems,
   buildDonutSlices,
-  buildErrorClusterItems,
   formatPoolDisclosure,
   harnessSwatchColor,
   nextSortState,
@@ -21,10 +20,10 @@ import {
   niceHarnessName,
   type CategoryRowItem,
   type DonutSlice,
-  type ErrorClusterItem,
   type SortDir,
 } from "./model";
-import { SortHeader, SortTh } from "./sort";
+import { ErrorClustersPanel } from "./clusters";
+import { SortHeader } from "./sort";
 
 type CatSortKey =
   "label" | "shareRate" | "failures" | "tasks" | "harnessesCount";
@@ -36,14 +35,6 @@ type HarnessSortKey =
   | "recoverySec"
   | "tasks"
   | "toolCalls";
-
-type ClusterSortKey =
-  | "representative"
-  | "categoryLabel"
-  | "topCommand"
-  | "calls"
-  | "tasks"
-  | "shareRate";
 
 const CATEGORY_GUIDE = (
   <ul className="popover-bullets">
@@ -61,20 +52,6 @@ const CATEGORY_GUIDE = (
     <li>
       <strong>Sorting:</strong> click any column header to rank categories by
       share, failed calls, affected tasks, or harness breadth.
-    </li>
-  </ul>
-);
-
-const CLUSTERS_GUIDE = (
-  <ul className="popover-bullets">
-    <li>
-      <strong>Normalized failure clusters:</strong> groups repeated failed tool
-      calls (at least 2 occurrences, <code>outcome = &apos;failed&apos;</code>)
-      by normalized signature hash and category across all calls.
-    </li>
-    <li>
-      <strong>Top command:</strong> highlights the most frequent CLI command or
-      tool triggering each recurring error pattern.
     </li>
   </ul>
 );
@@ -391,153 +368,6 @@ function ErrorCategoryPanel({ rows }: { rows: Row[] }) {
           </div>
         </div>
       )}
-    </Panel>
-  );
-}
-
-function compareClusters(
-  a: ErrorClusterItem,
-  b: ErrorClusterItem,
-  key: ClusterSortKey,
-): number {
-  if (key === "representative") {
-    return a.representative.localeCompare(b.representative);
-  }
-  if (key === "categoryLabel") {
-    return a.categoryLabel.localeCompare(b.categoryLabel);
-  }
-  if (key === "topCommand") return a.topCommand.localeCompare(b.topCommand);
-  return a[key] - b[key];
-}
-
-function ErrorClustersPanel({ rows }: { rows: Row[] }) {
-  const [sort, setSort] = useState<{ key: ClusterSortKey; dir: SortDir }>({
-    key: "calls",
-    dir: "desc",
-  });
-  const items = buildErrorClusterItems(rows);
-  if (items.length === 0) return null;
-  const factor = sort.dir === "desc" ? -1 : 1;
-  const sorted = items.toSorted(
-    (a, b) => compareClusters(a, b, sort.key) * factor,
-  );
-  const onSort = (key: ClusterSortKey, defaultDir: SortDir = "desc") =>
-    setSort((cur) => nextSortState(cur, key, defaultDir));
-  const totalCalls = items.reduce((sum, item) => sum + item.calls, 0);
-
-  return (
-    <Panel
-      title="Recurring error clusters"
-      titleTip="Grouped recurring tool failure clusters (≥ 2 failed calls, outcome = 'failed' only) ranked by call volume."
-      source="error_clusters"
-      signals={["tools.error_category"]}
-      span={12}
-      zone="breakdown"
-      dataQ="Q11"
-      hideContributors
-      chartGuide={CLUSTERS_GUIDE}
-      infoExtra={
-        <ul className="popover-bullets">
-          <li>
-            <strong>Cluster pool:</strong> top {fmtCount(items.length)}{" "}
-            recurring failure clusters ({fmtCount(totalCalls)} failed calls,{" "}
-            <code>outcome = &apos;failed&apos;</code> only, incl. subagents).
-          </li>
-          <li>
-            <strong>Share:</strong> share of clustered recurring failed calls in
-            the selected range.
-          </li>
-        </ul>
-      }
-    >
-      <div className="tools-table-wrap">
-        <table
-          className="tools-lookup-table tools-clusters-table"
-          aria-label="Recurring error clusters"
-        >
-          <thead>
-            <tr>
-              <SortTh
-                label="Cluster representative"
-                colKey="representative"
-                sort={sort}
-                onSort={onSort}
-                defaultDir="asc"
-              />
-              <SortTh
-                label="Category"
-                colKey="categoryLabel"
-                sort={sort}
-                onSort={onSort}
-                defaultDir="asc"
-              />
-              <SortTh
-                label="Top command"
-                colKey="topCommand"
-                sort={sort}
-                onSort={onSort}
-                defaultDir="asc"
-              />
-              <SortTh
-                label="Calls"
-                colKey="calls"
-                sort={sort}
-                onSort={onSort}
-                align="right"
-              />
-              <SortTh
-                label="Tasks"
-                colKey="tasks"
-                sort={sort}
-                onSort={onSort}
-                align="right"
-              />
-              <SortTh
-                label="Share"
-                colKey="shareRate"
-                sort={sort}
-                onSort={onSort}
-                align="right"
-              />
-            </tr>
-          </thead>
-          <tbody>
-            {sorted.map((item) => (
-              <tr key={item.key}>
-                <td className="tools-cluster-rep-td">
-                  <span
-                    className="tools-cluster-rep"
-                    title={item.representative}
-                  >
-                    {item.representative}
-                  </span>
-                </td>
-                <td>
-                  <span className="tools-cat-name-wrap">
-                    <span
-                      className="tools-swatch"
-                      style={{ background: item.categoryColor }}
-                      aria-hidden="true"
-                    />
-                    <span title={item.categoryLabel}>{item.categoryLabel}</span>
-                  </span>
-                </td>
-                <td>
-                  <span
-                    className="tools-cluster-cmd"
-                    title={item.topCommand || undefined}
-                  >
-                    {item.topCommand || "—"}
-                  </span>
-                </td>
-                <td className="tools-num">{fmtCount(item.calls)}</td>
-                <td className="tools-num">{fmtCount(item.tasks)}</td>
-                <td className="tools-num">{item.shareText}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
     </Panel>
   );
 }
@@ -941,8 +771,8 @@ export function ToolsBreakdownSection({
   return (
     <Section zone="breakdown" dataQ="Q11" hideContributors>
       <ErrorCategoryPanel rows={errorCategories} />
-      <ErrorClustersPanel rows={errorClusters} />
       <HarnessScorecardPanel kpiRows={kpiRows} />
+      <ErrorClustersPanel rows={errorClusters} />
     </Section>
   );
 }

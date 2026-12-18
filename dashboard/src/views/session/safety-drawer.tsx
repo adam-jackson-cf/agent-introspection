@@ -33,16 +33,26 @@ function parseTargets(row: Row): string[] {
     .filter((item) => item.length > 0);
 }
 
-function formatContextPreview(row: Row): string {
-  const snippet = String(row["snippet"] ?? "").trim();
-  if (snippet)
-    return snippet.length > 96 ? `${snippet.slice(0, 93)}…` : snippet;
-  const targets = parseTargets(row);
-  if (targets.length > 0) {
-    const joined = targets.slice(0, 3).join(", ");
-    return joined.length > 96 ? `${joined.slice(0, 93)}…` : joined;
+function abbreviatePath(target: string, maxLen = 36): string {
+  if (target.length <= maxLen) return target;
+  const parts = target.split("/").filter(Boolean);
+  if (parts.length >= 2) {
+    const tail = `…/${parts.slice(-2).join("/")}`;
+    if (tail.length <= maxLen) return tail;
   }
-  return "—";
+  return `…${target.slice(-(maxLen - 1))}`;
+}
+
+export function formatAffectedTarget(row: Row): {
+  display: string;
+  full: string;
+} {
+  const targets = parseTargets(row);
+  if (targets.length === 0) return { display: "—", full: "" };
+  const primary = abbreviatePath(targets[0]!);
+  const display =
+    targets.length > 1 ? `${primary} +${targets.length - 1}` : primary;
+  return { display, full: targets.join(", ") };
 }
 
 function formatDetailPreview(row: Row): string {
@@ -98,7 +108,7 @@ export const SESSION_SAFETY_COLUMNS: RichColumn[] = [
     render: (row) => {
       const raw = String(row["at"] ?? "").trim();
       return (
-        <span className="mono" title={raw || undefined}>
+        <span className="mono ses-safety-time" title={raw || undefined}>
           {formatShortTimestamp(row["at"])}
         </span>
       );
@@ -176,19 +186,20 @@ export const SESSION_SAFETY_COLUMNS: RichColumn[] = [
     },
   },
   {
-    key: "snippet",
-    label: "Context (redacted)",
+    key: "targets",
+    label: "File / target",
     headerTip:
-      "Redacted context snippet or target paths captured before sanitization. Expand the row to read the full redacted payload.",
+      "Affected file path or sensitive target matched by this event (hover for full path; expand the row to inspect redacted context).",
+    sortValue: (row) => formatAffectedTarget(row).full,
     render: (row) => {
-      const preview = formatContextPreview(row);
+      const { display, full } = formatAffectedTarget(row);
+      if (!full) return <span className="mono ses-safety-context">—</span>;
       return (
-        <span
-          className="mono ses-safety-context"
-          title={preview !== "—" ? preview : undefined}
-        >
-          {preview}
-        </span>
+        <HoverTip align="left" underline={false} tip={full}>
+          <span className="mono ses-safety-context" tabIndex={0}>
+            {display}
+          </span>
+        </HoverTip>
       );
     },
   },
