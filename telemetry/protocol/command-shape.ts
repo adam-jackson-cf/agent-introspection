@@ -8,8 +8,8 @@
 import {
   classifyExposureTier,
   detectGateBypassFromSanitized,
+  unquoteBypassArgs,
 } from "./exposure-tier";
-
 export { classifyExposureTier };
 
 const ENV_ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
@@ -567,7 +567,7 @@ export function detectGateBypass(command: string, commandHead = ""): number {
     .replace(SHELL_C_DBL_RE, "$1$2")
     .replace(SHELL_C_SGL_RE, "$1$2");
   return detectGateBypassFromSanitized(
-    stripHeredocsAndQuotes(unwrapped),
+    stripHeredocsAndQuotes(unquoteBypassArgs(unwrapped)),
     commandHead,
   );
 }

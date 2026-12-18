@@ -106,7 +106,7 @@ export const EXPOSURE_KIND_PATTERNS: readonly (readonly [string, string])[] = [
   ],
   [
     "kv_secret",
-    "(?:^|[^A-Za-z0-9_-])(?i:(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)[\"']?\\s*[=:]\\s*)(?:\"[^\"\\s]{8,}\"|'[^'\\s]{8,}'|[A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*)(?:[\\s,;}\\)]|$))",
+    "(?:^|[^A-Za-z0-9])(?i:(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)[\"']?\\s*[=:]\\s*)(?:\"[^\"\\s]{8,}\"|'[^'\\s]{8,}'|[A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*)(?:[\\s,;}\\)]|$))",
   ],
   ["email", "\\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}\\b"],
 ];

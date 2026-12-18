@@ -116,6 +116,13 @@ export function detectGateBypassFromSanitized(
   return 0;
 }
 
+const BYPASS_QUOTED_ARG_RE =
+  /(^|[\s;&|(])(?<!(?:^|\s)(?:-m|-F|--message|--file)\s+)(["'])((?:[A-Za-z_][A-Za-z0-9_]*=|-)[^"'\\\s;&|()<>`$]*)\2(?=[\s;&|)]|$)/g;
+
+export function unquoteBypassArgs(text: string): string {
+  return text.replace(BYPASS_QUOTED_ARG_RE, "$1$3");
+}
+
 function isSensitiveExposureTarget(target: string): boolean {
   const trimmed = target.trim();
   if (!trimmed) return false;
