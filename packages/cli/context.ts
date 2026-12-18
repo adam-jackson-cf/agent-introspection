@@ -5,6 +5,7 @@
  */
 
 import { loadConfig, type AppConfig } from "../core/config";
+import { PACKAGE_VERSION } from "../core/version";
 import { SYSTEM_TYPESAFE, type TypeSafeAccess } from "../facts/classify";
 import {
   SYSTEM_MACHINE,
@@ -16,6 +17,7 @@ import { SYSTEM_OMP, type OmpProgram } from "../host/telemetry-install";
 import { optStrArg, type ParsedArgs } from "./args";
 
 export {
+  PACKAGE_VERSION,
   SYSTEM_HOST,
   SYSTEM_MACHINE,
   SYSTEM_OMP,

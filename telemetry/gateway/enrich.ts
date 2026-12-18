@@ -10,7 +10,7 @@
  * - Produces both backward-compatible OTLP payloads AND Canonical Spec v1
  *   (`agent-introspection/1`) OTLP log batches.
  */
-
+import { normalizeHostName as normHost } from "../protocol/host-name";
 import {
   CANONICAL_SCOPE,
   HOOK_EVENT_SCHEMA,
@@ -1645,7 +1645,7 @@ function enrichProtoLogRequest(
   for (const rl of req.resourceLogs) {
     const resAttrs = rl.resource?.attributes ?? [];
     const svc = getProtoAttr(resAttrs, "service.name");
-    const host = getProtoAttr(resAttrs, "host.name") || defaultHostId;
+    const host = normHost(getProtoAttr(resAttrs, "host.name") || defaultHostId);
     for (const sl of rl.scopeLogs) {
       for (const lr of sl.logRecords) {
         const res = enrichCodexProtoLog({
@@ -2081,7 +2081,7 @@ function extractCanonicalProtoTraces(
   for (const rs of req.resourceSpans) {
     const resAttrs = rs.resource?.attributes ?? [];
     const svc = getProtoAttr(resAttrs, "service.name") || "unknown";
-    const host = getProtoAttr(resAttrs, "host.name") || defaultHostId;
+    const host = normHost(getProtoAttr(resAttrs, "host.name") || defaultHostId);
     for (const ss of rs.scopeSpans) {
       for (const sp of ss.spans) {
         const res = extractCanonicalProtoSpan(sp, svc, host);
@@ -2149,7 +2149,7 @@ function collectJsonResourceSpans(
   const resObj = rs["resource"] as Record<string, unknown> | undefined;
   const resMap = kvListToMap(resObj?.["attributes"]);
   const svc = String(resMap["service.name"] ?? "unknown");
-  const host = String(resMap["host.name"] ?? "") || defaultHostId;
+  const host = normHost(String(resMap["host.name"] ?? "") || defaultHostId);
   const scopeSpans = Array.isArray(rs["scopeSpans"])
     ? (rs["scopeSpans"] as Array<Record<string, unknown>>)
     : [];

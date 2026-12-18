@@ -24,9 +24,10 @@ WITH
                 status_line,
                 extract(status_line, '(?i)((error|fail|denied|not permitted|no such|traceback|exception|cannot|can''t|invalid|not found).*)')
             ) AS status_window,
+            {canonical_span_service} AS canonical_service,
             substringUTF8(coalesce(CAST(resource.`service.version`, 'Nullable(String)'), ''), 1, 64) AS service_version,
             substringUTF8(coalesce(CAST(resource.`host.name`, 'Nullable(String)'), ''), 1, 128) AS host_name,
-            serviceName IN ('oh-my-pi', 'antigravity-cli') AS scan_span_exposure,
+            canonical_service IN ('oh-my-pi', 'antigravity-cli') AS scan_span_exposure,
             if(
                 scan_span_exposure,
                 concat(
@@ -57,7 +58,7 @@ WITH
             {exposure_scan_kv_secret} AS scan_kv_secret,
             {exposure_scan_email} AS scan_email
         SELECT
-            serviceName,
+            canonical_service AS serviceName,
             timestamp,
             traceID,
             spanID,
@@ -156,9 +157,9 @@ WITH
                 ]
             )[1] AS exposure_meta
         FROM signoz_traces.distributed_signoz_index_v3
-        WHERE serviceName IN ({services})
+        WHERE canonical_service IN ({services})
             AND (
-                serviceName NOT LIKE 'codex%'
+                canonical_service NOT LIKE 'codex%'
                 OR distributed_signoz_index_v3.name IN (
                     'session_task.turn', 'session_task.run', 'run_sampling_request', 'try_run_sampling_request',
                     'receiving_stream',

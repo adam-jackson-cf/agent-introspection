@@ -2,8 +2,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { dirname, join } from "node:path";
 import { parseConfig } from "../core/config";
+import { PACKAGE_VERSION } from "../core/version";
+import { renderSelect } from "../facts/schema-ddl";
 import { main } from "../cli/app";
 import * as dash from "./dashboard-service";
+import { createSchedulerHost } from "./schedule-host";
 import * as skills from "./skills-install";
 
 const tempDirs: string[] = [];
@@ -218,5 +221,60 @@ describe("CLI skills install, status, and remove", () => {
     const payload = JSON.parse(out.join("\n")) as Record<string, unknown>;
     expect(payload["dry_run"]).toBe(true);
     expect(payload["mode"]).toBe("symlink");
+  });
+
+  test("CLI supports --version, relay install --no-activate, graceful dashboard status ENOENT, and Codex Desktop span aliasing", async () => {
+    const verOut: string[] = [];
+    const verCode = await main(["--version"], {
+      stdout: (line) => verOut.push(line),
+      diagnostic: () => undefined,
+    });
+    expect(verCode).toBe(0);
+    expect(verOut).toEqual([`agent-introspection ${PACKAGE_VERSION}`]);
+
+    const root = mkDir();
+    const relayOut: string[] = [];
+    const relayCode = await main(
+      [
+        "relay",
+        "install",
+        "--endpoint",
+        "http://127.0.0.1:4320",
+        "--proxy",
+        "--no-activate",
+        "--dry-run",
+      ],
+      {
+        home: root,
+        stdout: (line) => relayOut.push(line),
+        diagnostic: () => undefined,
+      },
+    );
+    expect(relayCode).toBe(0);
+    expect(JSON.parse(relayOut.join("\n"))).toMatchObject({ dry_run: true });
+
+    const missingSystemctlHost = createSchedulerHost({
+      platform: "linux",
+      home: root,
+      systemctl: () => {
+        const err = new Error(
+          "spawnSync systemctl ENOENT",
+        ) as NodeJS.ErrnoException;
+        err.code = "ENOENT";
+        throw err;
+      },
+    });
+    const st = await dash.status(missingSystemctlHost);
+    expect(st).toEqual({
+      scheduler: "systemd",
+      installed: false,
+      loaded: false,
+      ready: false,
+      readiness: null,
+    });
+
+    const spanSql = renderSelect("select_spans.sql", "1 = 1");
+    expect(spanSql).toContain("'Codex Desktop'");
+    expect(spanSql).toContain("'codex-app-server'");
   });
 });

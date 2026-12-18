@@ -71,6 +71,10 @@ export function addRelayParser(commands: SubparsersBuilder): void {
       dest: "harnesses",
       help: "harness to wire (repeatable: claude-code, agy, omp)",
     })
+    .addFlag(
+      "--no-activate",
+      "write service files without invoking launchctl/systemctl",
+    )
     .addFlag("--dry-run");
 
   sub
@@ -100,6 +104,10 @@ export function addGatewayParser(commands: SubparsersBuilder): void {
     })
     .addFlag("--dry-run")
     .addFlag("--service", "install LaunchAgent/systemd unit")
+    .addFlag(
+      "--no-activate",
+      "write service files without invoking launchctl/systemctl",
+    )
     .addOption("--listen", { defaultValue: DEFAULT_GATEWAY_LISTEN })
     .addOption("--upstream", { defaultValue: DEFAULT_SIGNOZ_UPSTREAM })
     .addOption("--auth-token-file", { defaultValue: null })
@@ -141,6 +149,7 @@ function runRelayInstall(
       proxyEnabled: boolArg(args, "proxy"),
       proxyListen: strArg(args, "proxy_listen", DEFAULT_PROXY_LISTEN),
       proxyUpstream: strArg(args, "proxy_upstream"),
+      activateService: !boolArg(args, "no_activate"),
       dryRun: boolArg(args, "dry_run"),
     },
     {
@@ -218,6 +227,7 @@ export function gatewayCommand(
         home,
         dryRun: boolArg(args, "dry_run"),
         installService: boolArg(args, "service"),
+        activateService: !boolArg(args, "no_activate"),
         listen: strArg(args, "listen", DEFAULT_GATEWAY_LISTEN),
         upstream: strArg(args, "upstream", DEFAULT_SIGNOZ_UPSTREAM),
         authTokenFile: optStrArg(args, "auth_token_file"),

@@ -10,6 +10,7 @@
  * the developer laptop.
  */
 
+import { applyNormalizedHostAttr } from "./host-name";
 import {
   IDENTITY_STRIPPED_KEYS,
   isCredentialAttrExposure,
@@ -186,12 +187,7 @@ function ensureHostResource(
 ): ProtoResource {
   const res: ProtoResource = resource ?? { attributes: [], unknown: [] };
   res.attributes = scrubAttributes(res.attributes, options.promptExport, stats);
-  if (options.hostId && !getAttr(res.attributes, "host.name")) {
-    res.attributes.push({
-      key: "host.name",
-      value: { stringValue: options.hostId },
-    });
-  }
+  applyNormalizedHostAttr(res.attributes, options.hostId);
   return res;
 }
 
@@ -965,9 +961,7 @@ function ensureJsonHost(
     options.promptExport,
     stats,
   );
-  if (options.hostId && !getAttr(attrs, "host.name")) {
-    attrs.push({ key: "host.name", value: { stringValue: options.hostId } });
-  }
+  applyNormalizedHostAttr(attrs, options.hostId);
   resource["attributes"] = attrs;
 }
 

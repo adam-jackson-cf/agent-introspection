@@ -2532,7 +2532,7 @@ FROM (
     GROUP BY service_name
 )
 WHERE service_name NOT IN (
-    'claude-code', 'claude_code', 'codex-app-server', 'codex_cli_rs', 'codex_exec', 'codex',
+    'claude-code', 'claude_code', 'codex-app-server', 'Codex Desktop', 'codex_cli_rs', 'codex_exec', 'codex',
     'oh-my-pi', 'omp', 'pi', 'antigravity-cli', 'agy', 'antigravity',
     'agent-introspection', 'agent-introspection-canonical'
 )

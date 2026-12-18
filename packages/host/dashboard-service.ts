@@ -233,22 +233,40 @@ function configuredPort(configPath?: string | null): number {
   }
 }
 
+function isMissingBinaryError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as NodeJS.ErrnoException).code === "ENOENT"
+  );
+}
+
 function readServiceState(
   scheduler: "launchd" | "systemd",
   host: SchedulerHost,
 ): { readonly installed: boolean; readonly loaded: boolean } {
   if (scheduler === "launchd") {
-    return {
-      installed: existsSync(plistFile(host.home)),
-      loaded: launchdLoaded(LABEL, host),
-    };
+    const installed = existsSync(plistFile(host.home));
+    try {
+      return { installed, loaded: launchdLoaded(LABEL, host) };
+    } catch (error) {
+      if (isMissingBinaryError(error)) return { installed, loaded: false };
+      throw error;
+    }
   }
   const service = serviceFile(host.home);
-  return {
-    installed: existsSync(service),
-    loaded:
-      host.systemctl("is-active", basename(service)).stdout.trim() === "active",
-  };
+  const installed = existsSync(service);
+  try {
+    return {
+      installed,
+      loaded:
+        host.systemctl("is-active", basename(service)).stdout.trim() ===
+        "active",
+    };
+  } catch (error) {
+    if (isMissingBinaryError(error)) return { installed, loaded: false };
+    throw error;
+  }
 }
 
 async function probeLoadedReadiness(

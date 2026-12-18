@@ -34,6 +34,7 @@ import {
   type ParsedArgs,
 } from "./args";
 import {
+  PACKAGE_VERSION,
   defaultCliContext,
   type CliContext,
   type CliContextOverrides,
@@ -158,6 +159,10 @@ function parseCliArgs(
   argv: readonly string[],
   ctx: CliContext,
 ): ParsedArgs | number {
+  if (argv.length === 1 && (argv[0] === "--version" || argv[0] === "-V")) {
+    ctx.stdout(`agent-introspection ${PACKAGE_VERSION}`);
+    return 0;
+  }
   try {
     return buildParser(ctx.env).parse(argv);
   } catch (error) {

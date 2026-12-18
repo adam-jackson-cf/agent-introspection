@@ -396,9 +396,17 @@ describe("edge proxy fail-closed & offline resilience", () => {
 
   test("edge CLI exits nonzero on proxy startup errors while hooks remain passive", () => {
     const cliPath = new URL("./cli.ts", import.meta.url).pathname;
+    const tmp = makeTempDir();
+    const env = {
+      ...process.env,
+      HOME: tmp,
+      XDG_CONFIG_HOME: `${tmp}/config`,
+      XDG_STATE_HOME: `${tmp}/state`,
+      AGENT_INTROSPECTION_RELAY_STATE_DIR: `${tmp}/state`,
+    };
     const proxyRes = Bun.spawnSync(
       [process.execPath, cliPath, "proxy", "--listen", "0.0.0.0:4319"],
-      { stdout: "pipe", stderr: "pipe" },
+      { stdout: "pipe", stderr: "pipe", env },
     );
     expect(proxyRes.exitCode).toBe(1);
     expect(Buffer.from(proxyRes.stderr).toString("utf8")).toContain("loopback");
@@ -409,6 +417,7 @@ describe("edge proxy fail-closed & offline resilience", () => {
         stdin: Buffer.from("not-valid-json", "utf8"),
         stdout: "pipe",
         stderr: "pipe",
+        env,
       },
     );
     expect(hookRes.exitCode).toBe(0);
