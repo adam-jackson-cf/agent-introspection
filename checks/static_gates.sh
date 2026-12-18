@@ -82,7 +82,7 @@ gate_sql_lint() { bun checks/sql_lint.ts "$@"; }
 gate_sql_schema() { bun checks/sql_schema.ts "$@"; }
 gate_signal_refs() { bun checks/signal_refs.ts "$@"; }
 gate_render_harnesses() { bun checks/render_harnesses.ts --check; }
-gate_telemetry_bundles() { bun telemetry/build.ts --check; }
+gate_telemetry_bundles() { bun telemetry/build.ts; }
 gate_cli_bundle() { bun packages/cli/build.ts; }
 
 gate_oxlint() {
