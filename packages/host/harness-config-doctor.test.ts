@@ -163,6 +163,58 @@ describe("harness-config configuration, idempotency, and hooks", () => {
       rmTemp(home);
     }
   });
+
+  test("preserves active relay proxy endpoint and gateway relay.toml during harness configure", () => {
+    const home = makeTempDir();
+    try {
+      const relayDir = join(home, ".config/agent-introspection");
+      const ompDir = join(home, ".omp");
+      fs.mkdirSync(relayDir, { recursive: true });
+      fs.mkdirSync(ompDir, { recursive: true });
+      const relayBefore = [
+        "[relay]",
+        'endpoint = "https://gateway.example:8447"',
+        'mode = "gateway"',
+        'auth_token_file = "/tmp/relay-token"',
+        "prompt_export = true",
+        "",
+        "[relay.otlp_proxy]",
+        "enabled = true",
+        'listen = "127.0.0.1:4319"',
+        'upstream = "https://gateway.example:8447"',
+        "fail_closed = true",
+        "",
+      ].join("\n");
+      const relayPath = join(relayDir, "relay.toml");
+      fs.writeFileSync(relayPath, relayBefore);
+      fs.writeFileSync(
+        join(ompDir, ".env"),
+        "OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4319\n" +
+          "OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf\n" +
+          "OTEL_SERVICE_NAME=oh-my-pi\n",
+      );
+      const fakeOmp: hc.OmpProgram = {
+        locate: () => "/usr/local/bin/omp",
+        run: () => ({ returncode: 0, stdout: "ok", stderr: "" }),
+      };
+      const res = hc.configure("oh-my-pi", null, {
+        home,
+        env: envFor(home),
+        omp: fakeOmp,
+      });
+      expect(res.otlp_endpoint).toBe("http://127.0.0.1:4319");
+      expect(res.files[0]?.written).toBe(false);
+      const epChange = res.files[0]?.changes.find(
+        (c) => c.key === "OTEL_EXPORTER_OTLP_ENDPOINT",
+      );
+      expect(epChange?.action).toBe("unchanged");
+      expect(fs.readFileSync(relayPath, "utf8")).toBe(relayBefore);
+      const runtime = res.hooks["runtime"] as Array<{ action: string }>;
+      expect(runtime[1]?.action).toBe("unchanged");
+    } finally {
+      rmTemp(home);
+    }
+  });
 });
 
 describe("doctor-harness checks", () => {

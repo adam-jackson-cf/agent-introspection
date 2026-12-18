@@ -10,6 +10,7 @@ import {
   wireClaudeRelayHooks,
 } from "./telemetry-install-claude-agy";
 import {
+  shouldPreserveRelayConfig,
   wireClaudeProxyEndpoint,
   wireCodexProxyEndpoint,
   wireOmpProxyEndpoint,
@@ -77,6 +78,16 @@ export interface InstallRelayExtraOptions {
   readonly runner?: CommandRunner | undefined;
 }
 
+function syncHarnessRelayConfig(
+  relayOpts: RelayInstallOptions,
+  configPath: string,
+  explicitMode: string | undefined,
+): ManagedFileResult {
+  return shouldPreserveRelayConfig(configPath, explicitMode)
+    ? { path: configPath, action: "unchanged", backup: null }
+    : writeRelayConfig(relayOpts, configPath);
+}
+
 /** Install `relay.mjs` + `relay.toml` and wire one harness's hooks/extension. */
 export function installHarnessHooks(
   adapter: string,
@@ -94,8 +105,8 @@ export function installHarnessHooks(
     runtimeBinary: options.runtimeBinary,
   };
   const bundleRes = installRelayBundle(relayOpts);
-  const configPath = resolveRelayConfigPath(options.home);
-  const configRes = writeRelayConfig(relayOpts, configPath);
+  const configPath = resolveRelayConfigPath(options.home, options.env);
+  const configRes = syncHarnessRelayConfig(relayOpts, configPath, options.mode);
   const result: Record<string, unknown> = { runtime: [bundleRes, configRes] };
   if (adapter === "claude-code") {
     if (settings.length === 0) {

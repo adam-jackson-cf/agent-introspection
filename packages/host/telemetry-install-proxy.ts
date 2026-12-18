@@ -5,11 +5,67 @@
 
 import { readFileSync } from "node:fs";
 import { readTable, updateTable } from "../core/config-writers";
+import { parseToml } from "../core/toml";
 import {
+  DEFAULT_PROXY_LISTEN,
   isRegularFile,
   writeManagedFile,
   type ManagedFileResult,
 } from "./telemetry-install-types";
+
+export interface ExistingRelayConfig {
+  readonly mode: string | null;
+  readonly proxyEnabled: boolean;
+  readonly proxyEndpoint: string | null;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function formatProxyEndpoint(rawListen: unknown): string {
+  const trimmed = typeof rawListen === "string" ? rawListen.trim() : "";
+  const listen = (trimmed || DEFAULT_PROXY_LISTEN).replace(/\/+$/, "");
+  return /^https?:\/\//i.test(listen) ? listen : `http://${listen}`;
+}
+
+/**
+ * Inspect an existing `relay.toml` so `harness configure` preserves active
+ * gateway / local OTLP-proxy settings instead of resetting them to `:4318`.
+ */
+export function readExistingRelayConfig(
+  configPath: string,
+): ExistingRelayConfig | null {
+  if (!isRegularFile(configPath)) return null;
+  try {
+    const relay = asRecord(
+      parseToml(readFileSync(configPath, "utf8"))["relay"],
+    );
+    if (!relay) return null;
+    const mode = typeof relay["mode"] === "string" ? relay["mode"] : null;
+    const proxy = asRecord(relay["otlp_proxy"]);
+    const proxyEnabled = proxy?.["enabled"] === true;
+    const proxyEndpoint = proxyEnabled
+      ? formatProxyEndpoint(proxy["listen"])
+      : null;
+    return { mode, proxyEnabled, proxyEndpoint };
+  } catch {
+    return null;
+  }
+}
+
+export function shouldPreserveRelayConfig(
+  configPath: string,
+  mode: string | undefined,
+): boolean {
+  if (mode != null) return false;
+  const existing = readExistingRelayConfig(configPath);
+  return (
+    existing !== null && (existing.mode === "gateway" || existing.proxyEnabled)
+  );
+}
 
 const SIGNAL_ENDPOINTS = [
   ["OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "/v1/logs"],

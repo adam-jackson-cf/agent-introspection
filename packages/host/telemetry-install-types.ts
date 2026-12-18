@@ -94,6 +94,8 @@ export interface HarnessHookOptions {
   readonly omp?: OmpProgram | undefined;
   readonly backedUp?: ReadonlySet<string> | undefined;
   readonly runtimeBinary?: string | null | undefined;
+  readonly env?:
+    Readonly<Record<string, string | undefined>> | null | undefined;
 }
 
 export interface ManagedFileResult {
