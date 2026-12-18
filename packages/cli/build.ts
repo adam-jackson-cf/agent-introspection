@@ -94,7 +94,7 @@ async function bundleSource(
       entrypoints: [entryPath],
       target: "node",
       format: "esm",
-      minify: true,
+      minify: { whitespace: true, syntax: true, identifiers: false },
       sourcemap: "none",
       external: ["bun:sqlite"],
     });
