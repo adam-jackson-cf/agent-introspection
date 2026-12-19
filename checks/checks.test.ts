@@ -9,12 +9,14 @@ import * as sqlLint from "./sql_lint";
 import * as sqlSchema from "./sql_schema";
 import {
   BAD_SQL_LINT_FIXTURE,
+  checkFormalSpecs,
   clickhouseLocalSmoke,
   hasIssue,
   join,
   makeFakeLeverRunner,
   makeTempDir,
   readFileSync,
+  resolve,
   rmSync,
   setupBunWorkflow,
   VALID_SQL_SCHEMA_QUERY,
@@ -327,5 +329,27 @@ describe("budget, lever_isolation, and clickhouse_local_smoke", () => {
     expect(report.passed).toBe(true);
     expect(report.ddlStatements).toBeGreaterThan(50);
     expect(report.queriesChecked).toBeGreaterThan(5);
+  });
+
+  test("formal specs exist, declare Quint invariants, and map only live TS/SQL files", () => {
+    const repoRoot = resolve(import.meta.dir, "..");
+    expect(checkFormalSpecs(repoRoot)).toEqual([]);
+
+    const tmp = makeTempDir("formal-specs-");
+    try {
+      writeFixture(
+        tmp,
+        "specs/README.md",
+        "Legacy ref: `src/agent_introspection/facts/rollups.py` and `packages/facts/missing.ts`\n",
+      );
+      const issues = checkFormalSpecs(tmp);
+      expect(hasIssue(issues, "legacy Python reference")).toBe(true);
+      expect(hasIssue(issues, "Missing Quint spec")).toBe(true);
+      expect(
+        hasIssue(issues, "maps missing file: packages/facts/missing.ts"),
+      ).toBe(true);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 });

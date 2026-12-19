@@ -48,6 +48,21 @@ describe("ttlCache", () => {
     expect(await cached("k", load, true)).toBe(3);
     expect(calls).toBe(3);
   });
+
+  test("moves force-refreshed keys to the tail so capacity eviction drops the oldest entry", async () => {
+    let now = 0;
+    const cached = ttlCache<string>(60_000, 2, () => now);
+    let seq = 0;
+    const load = (tag: string) => async () => `${tag}:${(seq += 1)}`;
+
+    expect(await cached("k1", load("k1"))).toBe("k1:1");
+    expect(await cached("k2", load("k2"))).toBe("k2:2");
+    now = 1;
+    expect(await cached("k1", load("k1"), true)).toBe("k1:3");
+    expect(await cached("k3", load("k3"))).toBe("k3:4");
+    expect(await cached("k1", load("k1"))).toBe("k1:3");
+    expect(await cached("k2", load("k2"))).toBe("k2:5");
+  });
 });
 
 describe("request handling", () => {

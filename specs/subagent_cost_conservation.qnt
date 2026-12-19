@@ -5,12 +5,12 @@
  * child-count reconciliation.
  *
  * Maps to:
- *   - src/agent_introspection/facts/sql/004_derived.sql (delegation_topology)
- *   - src/agent_introspection/facts/sql/005_diagnostics.sql
+ *   - packages/facts/sql/004_derived.sql (delegation_topology)
+ *   - packages/facts/sql/005_diagnostics.sql
  *       (codex_spawn_edges LEFT ANTI JOIN task_windows, 4-hop ancestor walk e1..e4,
  *        is_subagent = 1 tasked children, subagent_cost_usd rollup, with_session_ctx
  *        project_bucket inheritance)
- *   - src/agent_introspection/facts/sql/select_daily_rollups.sql
+ *   - packages/facts/sql/select_daily_rollups.sql
  *
  * Verified invariants:
  *   - exactCostConservation

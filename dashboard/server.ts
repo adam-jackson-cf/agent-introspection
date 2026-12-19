@@ -524,11 +524,10 @@ export function ttlCache<T>(
     const at = now();
     for (const [entry, { at: stored }] of entries)
       if (at - stored > ttlMs) entries.delete(entry);
-    if (!force) {
-      const hit = entries.get(key);
-      if (hit) return hit.value;
-    }
+    const hit = !force ? entries.get(key) : undefined;
+    if (hit) return hit.value;
     const value = load();
+    entries.delete(key);
     entries.set(key, { at, value });
     value.catch(() => {
       if (entries.get(key)?.value === value) entries.delete(key);

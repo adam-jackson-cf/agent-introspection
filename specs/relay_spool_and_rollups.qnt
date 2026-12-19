@@ -5,8 +5,8 @@
  *     -> edge scrubber (telemetry/protocol/otlp-scrub.ts, redact.ts)
  *     -> bounded local disk spool + single-flight flusher (telemetry/relay/spool.ts)
  *     -> gateway dedup (telemetry/gateway/server.ts)
- *     -> ClickHouse ReplacingMergeTree(loaded_at) (001_tables.sql)
- *     -> incremental daily_anchor_rollups refreshers (rollups.py, 006_rollups.sql)
+ *     -> ClickHouse ReplacingMergeTree(loaded_at) (packages/facts/sql/001_tables.sql)
+ *     -> incremental daily_anchor_rollups refreshers (packages/facts/rollups.ts, packages/facts/rollups-ddl.ts, packages/facts/sql/006_rollups.sql)
  *
  * Verified invariants:
  *   - noRawSecretOrPathEgress
@@ -23,7 +23,7 @@ module relay_spool_and_rollups {
   pure val MAX_EVENTS: int = 8
   pure val DAYS: Set[int] = Set(1, 2, 3)
   pure val COSTS: Set[int] = Set(1, 2, 5)
-  // Mirrors ROLLUP_TODAY_DAYS = 2 in src/agent_introspection/facts/rollups.py
+  // Mirrors ROLLUP_TODAY_DAYS = 2 in packages/facts/rollups-ddl.ts
   pure val ROLLUP_TODAY_WINDOW: int = 2
 
   // ---------------------------------------------------------------------------
