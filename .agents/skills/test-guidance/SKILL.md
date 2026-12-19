@@ -5,12 +5,12 @@ description: Write and maintain deterministic Agent Introspection tests and run 
 
 # Test guidance
 
-| Tier          | Selection                                                                                                                                                                                                    | Resources                                            |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
-| T1            | `bun test packages/ migration/ checks/` (pure offline unit, property, and golden-corpus parity tests), `bun run --cwd dashboard test` (≥74% fn / ≥84% line LCOV, incl. `fast-check`), plus syntax pre-checks | Fake adapters, temp dirs, in-process only            |
-| T2 (headless) | `bun test telemetry/`, CLI bundle & boundary tests (`dist/agent-introspection.mjs` on Node.js ≥18), plus offline `clickhouse-local` SQL smoke (`checks/clickhouse_local_smoke.ts`)                           | Local builds, subprocesses, sockets, loopback HTTP   |
-| T2 (browser)  | `bun run --cwd dashboard test:ui-properties` (Bombadil; `:deep` / `:live` in `dashboard/package.json`)                                                                                                       | Synthetic loopback dashboard server, headless Chrome |
-| T3            | `*.deferred.ts` ClickHouse-backed tests (`dashboard/**/*.deferred.ts`, `packages/**/*.deferred.ts`) and `lever` ([sandbox](../../../tests/sandbox/README.md))                                                | Docker-backed ClickHouse (`install` or `lever`)      |
+| Tier          | Selection                                                                                                                                                                                   | Resources                                            |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| T1            | `bun test packages/ migration/ checks/` (pure offline unit, property, and golden-corpus regression tests) and `bun run --cwd dashboard test` (≥74% fn / ≥84% line LCOV, incl. `fast-check`) | Fake adapters, temp dirs, in-process only            |
+| T2 (headless) | `bun test telemetry/`, CLI bundle & boundary tests (`dist/agent-introspection.mjs` on Node.js ≥18), plus offline `clickhouse-local` SQL smoke (`checks/clickhouse_local_smoke.ts`)          | Local builds, subprocesses, sockets, loopback HTTP   |
+| T2 (browser)  | `bun run --cwd dashboard test:ui-properties` (Bombadil; `:deep` / `:live` in `dashboard/package.json`)                                                                                      | Synthetic loopback dashboard server, headless Chrome |
+| T3            | `*.deferred.ts` ClickHouse-backed tests (`dashboard/**/*.deferred.ts`, `packages/**/*.deferred.ts`) and `lever` ([sandbox](../../../tests/sandbox/README.md))                               | Docker-backed ClickHouse (`install` or `lever`)      |
 
 ## Isolation rules
 

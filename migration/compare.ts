@@ -1,10 +1,3 @@
-/**
- * Structural JSON comparator with float tolerance, path normalizers, and explicit
- * known-drift tracking for Stage 1 Python-to-TypeScript differential testing.
- *
- * Pure ES2022 / Node >=18 compatible with zero third-party dependencies.
- */
-
 export interface KnownDrift {
   readonly id: string;
   readonly suite: string;

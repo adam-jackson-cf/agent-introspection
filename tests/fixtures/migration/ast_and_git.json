@@ -1,37 +1,4 @@
 {
-  "classify_comments": {
-    "expected": {
-      "doc_or_explanatory": 1,
-      "narration_boilerplate": 1,
-      "suppression_bypass": 1,
-      "todo_fixme_hack": 1
-    },
-    "language": "python",
-    "lines": [
-      "# type: ignore[assignment]",
-      "# TODO: revisit after migration",
-      "# Step 1: helper function to compute totals",
-      "# Preserve UTC midnight boundary for ClickHouse partition pruning"
-    ]
-  },
-  "classify_commit_kind": [
-    {
-      "kind": "revert",
-      "subject": "Revert \"feat: add thing\""
-    },
-    {
-      "kind": "fixup",
-      "subject": "fixup! add parser"
-    },
-    {
-      "kind": "fix",
-      "subject": "fix(facts): guard empty rollup"
-    },
-    {
-      "kind": "regular",
-      "subject": "feat: add golden corpus"
-    }
-  ],
   "detect_language": [
     {
       "is_test_file": false,
@@ -154,88 +121,6 @@
       "qualified_name": "compute"
     }
   ],
-  "fault_linkage": {
-    "entity_changes": [
-      {
-        "change_type": "modified",
-        "cognitive_delta": 3,
-        "commit_sha": "aaa111",
-        "commit_ts": "2026-09-01T10:00:00Z",
-        "file_path": "src/app.py",
-        "harness": "claude-code",
-        "model": "claude-opus-4-6",
-        "project_bucket": "repo:demo",
-        "qualified_name": "compute"
-      }
-    ],
-    "expected": [
-      {
-        "change_type": "modified",
-        "cognitive_delta": 3,
-        "commit_author_mode": "unmatched_commit",
-        "commit_sha": "aaa111",
-        "commit_ts": "2026-09-01T10:00:00Z",
-        "complexity_ratchet_streak": 0,
-        "effort": "",
-        "file_path": "src/app.py",
-        "harness": "claude-code",
-        "is_test_file": false,
-        "model": "claude-opus-4-6",
-        "net_complexity_delta_30d": 0,
-        "post_compaction": false,
-        "project_bucket": "repo:demo",
-        "qualified_name": "compute",
-        "session_id": "",
-        "sloc_delta": 0,
-        "test_maintenance_drag_30d": 0,
-        "test_maintenance_drag_7d": 0,
-        "window_24h": {
-          "build_errors": 0,
-          "distinct_sessions_to_stabilize": 0,
-          "followup_commits": 0,
-          "reverts_or_fixups": 0,
-          "rework_churn_lines": 0,
-          "tool_failures": 0,
-          "user_corrections": 0,
-          "verify_failures": 1
-        },
-        "window_30d": {
-          "build_errors": 0,
-          "distinct_sessions_to_stabilize": 0,
-          "followup_commits": 0,
-          "reverts_or_fixups": 0,
-          "rework_churn_lines": 0,
-          "tool_failures": 0,
-          "user_corrections": 1,
-          "verify_failures": 1
-        },
-        "window_7d": {
-          "build_errors": 0,
-          "distinct_sessions_to_stabilize": 0,
-          "followup_commits": 0,
-          "reverts_or_fixups": 0,
-          "rework_churn_lines": 0,
-          "tool_failures": 0,
-          "user_corrections": 1,
-          "verify_failures": 1
-        }
-      }
-    ],
-    "telemetry_events": [
-      {
-        "event_kind": "verify_failure",
-        "file_path": "src/app.py",
-        "project_bucket": "repo:demo",
-        "ts": "2026-09-01T14:00:00Z"
-      },
-      {
-        "event_kind": "user_correction",
-        "file_path": "src/app.py",
-        "project_bucket": "repo:demo",
-        "ts": "2026-09-05T10:00:00Z"
-      }
-    ]
-  },
   "forgotten_siblings": {
     "expected": [
       {
@@ -345,7 +230,7 @@
           "fixture_depth": 0,
           "in_test_control_flow": 0,
           "mock_count": 1,
-          "mock_to_assertion_ratio": 1.0,
+          "mock_to_assertion_ratio": 1,
           "private_symbol_imports": 0,
           "skip_xfail_count": 0,
           "sleep_wait_markers": 1,

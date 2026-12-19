@@ -42,7 +42,6 @@ const ALLOWED_HOST_ENV_KEYS: ReadonlySet<string> = new Set([
   "USER",
   "LOGNAME",
   "SHELL",
-  "VIRTUAL_ENV",
 ]);
 
 export function sanitizedEnv(
@@ -145,7 +144,7 @@ function seedTraceFile(tracePath: string, repoDir: string): void {
 }
 
 export function createSandboxWorld(clickhouseUrl?: string): SandboxWorld {
-  const rootDir = mkdtempSync(join(tmpdir(), "ai-oracle-diff-"));
+  const rootDir = mkdtempSync(join(tmpdir(), "ai-cli-sandbox-"));
   const homeDir = join(rootDir, "home");
   const reposRoot = join(rootDir, "repos");
   const repoDir = join(reposRoot, "demo-repo");

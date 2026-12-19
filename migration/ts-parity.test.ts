@@ -1,8 +1,3 @@
-/**
- * Cross-language golden parity suite: verifies existing TypeScript modules
- * against the Stage 1 golden fixture corpus generated from the Python oracle.
- */
-
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -28,7 +23,7 @@ import {
   redactCoreSecrets,
   redactHomePaths,
 } from "../telemetry/protocol/redact";
-import { compareJson, formatDiffs, type KnownDrift } from "./compare";
+import { compareJson, formatDiffs } from "./compare";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 const FIXTURES_DIR = join(REPO_ROOT, "tests", "fixtures");
@@ -37,10 +32,6 @@ const MIGRATION_DIR = join(FIXTURES_DIR, "migration");
 function loadJson<T>(path: string): T {
   return JSON.parse(readFileSync(path, "utf8")) as T;
 }
-
-const KNOWN_DRIFTS: readonly KnownDrift[] = loadJson<{
-  drifts: KnownDrift[];
-}>(join(import.meta.dir, "known-drifts.json")).drifts;
 
 function materializeParts(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(materializeParts);
@@ -58,7 +49,7 @@ function materializeParts(value: unknown): unknown {
   return value;
 }
 
-describe("Stage 1 TS-vs-Python golden fixture parity", () => {
+describe("Cross-module golden fixture regressions", () => {
   test("command_shape.json matches telemetry/protocol/command-shape.ts", () => {
     const cases = loadJson<
       Array<{
@@ -85,7 +76,6 @@ describe("Stage 1 TS-vs-Python golden fixture parity", () => {
     }));
     const cmp = compareJson(expected, actual, {
       suite: "command_shape",
-      knownDrifts: KNOWN_DRIFTS,
     });
     expect(cmp.matched, formatDiffs(cmp.diffs)).toBe(true);
   });
@@ -99,7 +89,6 @@ describe("Stage 1 TS-vs-Python golden fixture parity", () => {
           redact_core_secrets_with_emails: string;
           redact_core_secrets_no_emails: string;
           redact_home_paths: string;
-          detect_secret_kinds: string[];
           detect_exposure_kinds: string[];
           exposure_snippet: string;
           redact_error_text: string;
@@ -117,7 +106,6 @@ describe("Stage 1 TS-vs-Python golden fixture parity", () => {
         redact_core_secrets_with_emails: string;
         redact_core_secrets_no_emails: string;
         redact_home_paths: string;
-        detect_secret_kinds: string[];
         detect_exposure_kinds: string[];
         exposure_snippet: string;
         redact_error_text: string;
@@ -153,7 +141,6 @@ describe("Stage 1 TS-vs-Python golden fixture parity", () => {
 
     const textCmp = compareJson(expectedTexts, actualTexts, {
       suite: "redact_egress_text",
-      knownDrifts: KNOWN_DRIFTS,
     });
     expect(textCmp.matched, formatDiffs(textCmp.diffs)).toBe(true);
     // Verify TS detectSecretKinds still catches every high-confidence secret input.
@@ -174,7 +161,6 @@ describe("Stage 1 TS-vs-Python golden fixture parity", () => {
     }));
     const payloadCmp = compareJson(expectedPayloads, actualPayloads, {
       suite: "redact_egress_payload",
-      knownDrifts: KNOWN_DRIFTS,
     });
     expect(payloadCmp.matched, formatDiffs(payloadCmp.diffs)).toBe(true);
   });
@@ -230,7 +216,6 @@ describe("Stage 1 TS-vs-Python golden fixture parity", () => {
     const primCmp = compareJson(expectedPrimitives, actualPrimitives, {
       suite: "stats_primitives",
       floatEpsilon: 1e-6,
-      knownDrifts: KNOWN_DRIFTS,
     });
     expect(primCmp.matched, formatDiffs(primCmp.diffs)).toBe(true);
 
@@ -249,7 +234,6 @@ describe("Stage 1 TS-vs-Python golden fixture parity", () => {
     const trendCmp = compareJson(expectedTrends, actualTrends, {
       suite: "classify_trend",
       floatEpsilon: 1e-6,
-      knownDrifts: KNOWN_DRIFTS,
     });
     expect(trendCmp.matched, formatDiffs(trendCmp.diffs)).toBe(true);
   });

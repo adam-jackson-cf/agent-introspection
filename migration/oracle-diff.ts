@@ -1,31 +1,10 @@
-#!/usr/bin/env node
-/**
- * Black-box CLI differential oracle runner (`oracle-diff`).
- *
- * Runs an oracle CLI (known-good Python) and a candidate CLI (TypeScript port)
- * against identical isolated sandbox worlds and verifies exact parity on:
- *   1. Exit codes (`0`, `10`, `30`, `50`, `60`, `70`)
- *   2. Canonical JSON stdout (with path normalization & float epsilon)
- *   3. Stderr egress hygiene (no unredacted sandbox `$HOME` or canary leaks)
- *   4. Fake `$HOME` filesystem side effects
- *
- * Pure Node >=18 stdlib (`node:*` only).
- */
-
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { parseArgs } from "node:util";
 import {
   OFFLINE_CLI_SCENARIOS,
   type DifferentialScenario,
-  type MigrationPhase,
+  type ScenarioGroup,
 } from "./cli-matrix";
-import {
-  compareJson,
-  formatDiffs,
-  type DiffEntry,
-  type KnownDrift,
-} from "./compare";
+import { compareJson, type DiffEntry, type KnownDrift } from "./compare";
 import {
   createSandboxWorld,
   normalizeSandboxText,
@@ -49,7 +28,7 @@ export interface ExecutionOutput {
 
 export interface ScenarioResult {
   readonly id: string;
-  readonly phase: MigrationPhase;
+  readonly phase: ScenarioGroup;
   readonly passed: boolean;
   readonly oracleExitCode: number;
   readonly candidateExitCode: number;
@@ -275,56 +254,4 @@ export function runDifferentialSuite(options: RunSuiteOptions): SuiteReport {
     failedCount: results.length - passedCount,
     scenarios: results,
   };
-}
-
-function loadKnownDrifts(path: string | undefined): readonly KnownDrift[] {
-  if (!path) return [];
-  const parsed = JSON.parse(readFileSync(path, "utf8")) as {
-    drifts?: KnownDrift[];
-  };
-  return parsed.drifts ?? [];
-}
-
-function runCli(): void {
-  const defaultBin = "node dist/agent-introspection.mjs";
-  const parsed = parseArgs({
-    options: {
-      oracle: { type: "string", default: defaultBin },
-      candidate: { type: "string", default: defaultBin },
-      phase: { type: "string" },
-      drifts: { type: "string" },
-      json: { type: "boolean", default: false },
-    },
-  });
-  const phaseFilter = parsed.values.phase as MigrationPhase | undefined;
-  const scenarios = phaseFilter
-    ? OFFLINE_CLI_SCENARIOS.filter((s) => s.phase === phaseFilter)
-    : OFFLINE_CLI_SCENARIOS;
-  const report = runDifferentialSuite({
-    oracle: parseCommandSpec(parsed.values.oracle),
-    candidate: parseCommandSpec(parsed.values.candidate),
-    scenarios,
-    knownDrifts: loadKnownDrifts(parsed.values.drifts),
-  });
-  if (parsed.values.json) {
-    console.log(JSON.stringify(report, null, 2));
-  } else {
-    for (const item of report.scenarios) {
-      const tag = item.passed ? "PASS" : "FAIL";
-      console.log(
-        `[${tag}] ${item.id} (oracle=${item.oracleExitCode}, candidate=${item.candidateExitCode})`,
-      );
-      if (!item.passed) {
-        console.log(formatDiffs(item.diffs));
-      }
-    }
-    console.log(
-      `Summary: ${report.passedCount}/${report.total} passed, ${report.failedCount} failed`,
-    );
-  }
-  if (!report.passed) process.exitCode = 1;
-}
-
-if (import.meta.main) {
-  runCli();
 }

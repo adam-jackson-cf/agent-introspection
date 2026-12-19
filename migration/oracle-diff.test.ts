@@ -1,17 +1,5 @@
-/**
- * Unit tests for `compare.ts` and self-parity smoke verification of `oracle-diff.ts`
- * (running the built Node >=18 CLI bundle against itself across isolated sandbox worlds).
- */
-
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
-import { buildCliBundle } from "../packages/cli/build";
 import { compareJson } from "./compare";
-import { parseCommandSpec, runDifferentialSuite } from "./oracle-diff";
-
-const REPO_ROOT = resolve(import.meta.dir, "..");
-const CLI_BUNDLE = join(REPO_ROOT, "dist", "agent-introspection.mjs");
 
 describe("compareJson structural comparator", () => {
   test("respects float epsilon while enforcing exact integer equality", () => {
@@ -47,22 +35,4 @@ describe("compareJson structural comparator", () => {
     const paths = res.diffs.map((d) => `${d.path}:${d.kind}`);
     expect(paths).toEqual(["$.a:length", "$.b:missing", "$.c:extra"]);
   });
-});
-
-describe("oracle-diff CLI harness self-parity", () => {
-  test("Node CLI bundle matches itself across all 12 offline CLI scenarios", async () => {
-    if (!existsSync(CLI_BUNDLE)) {
-      await buildCliBundle({ repoRoot: REPO_ROOT });
-    }
-    const spec = parseCommandSpec(`node ${CLI_BUNDLE}`);
-    const report = runDifferentialSuite({
-      oracle: spec,
-      candidate: spec,
-    });
-    expect(report.failedCount, JSON.stringify(report.scenarios, null, 2)).toBe(
-      0,
-    );
-    expect(report.passed).toBe(true);
-    expect(report.total).toBe(12);
-  }, 60_000);
 });

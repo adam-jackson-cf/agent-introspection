@@ -2,72 +2,123 @@
   "positive_canaries": [
     {
       "name": "json_quoted_password",
-      "parts": ["error {\"password\": \"", "xK9mP2qR7vN4bL8zW1cF", "\"}"],
-      "forbidden_parts": ["xK9mP2qR7vN4bL8zW1cF"],
-      "python_kind": "kv_secret",
+      "parts": [
+        "error {\"password\": \"",
+        "xK9mP2qR7vN4bL8zW1cF",
+        "\"}"
+      ],
+      "forbidden_parts": [
+        "xK9mP2qR7vN4bL8zW1cF"
+      ],
       "exposure_kind": "kv_secret"
     },
     {
       "name": "json_quoted_password_low_entropy",
-      "parts": ["error {\"password\": \"", "Sup3rSecretJsonVal99", "\"}"],
-      "forbidden_parts": ["Sup3rSecretJsonVal99"],
-      "python_kind": "kv_secret",
+      "parts": [
+        "error {\"password\": \"",
+        "Sup3rSecretJsonVal99",
+        "\"}"
+      ],
+      "forbidden_parts": [
+        "Sup3rSecretJsonVal99"
+      ],
       "exposure_kind": null
     },
     {
       "name": "spaced_password",
-      "parts": ["error connect failed with password ", "my_spaced_secret_99", " on db"],
-      "forbidden_parts": ["my_spaced_secret_99"],
-      "python_kind": "kv_secret",
+      "parts": [
+        "error connect failed with password ",
+        "my_spaced_secret_99",
+        " on db"
+      ],
+      "forbidden_parts": [
+        "my_spaced_secret_99"
+      ],
       "exposure_kind": null
     },
     {
       "name": "uri_userinfo_password",
-      "parts": ["error connect postgres://admin:", "PgUriSecret99", "@db.internal:5432/app failed"],
-      "forbidden_parts": ["PgUriSecret99"],
-      "python_kind": "uri_password",
+      "parts": [
+        "error connect postgres://admin:",
+        "PgUriSecret99",
+        "@db.internal:5432/app failed"
+      ],
+      "forbidden_parts": [
+        "PgUriSecret99"
+      ],
       "exposure_kind": "uri_password"
     },
     {
       "name": "basic_auth_header",
-      "parts": ["error Authorization: Basic ", "dXNlcjpwYXNzMTIzNDU2Nzg5", " failed"],
-      "forbidden_parts": ["dXNlcjpwYXNzMTIzNDU2Nzg5"],
-      "python_kind": "kv_secret",
+      "parts": [
+        "error Authorization: Basic ",
+        "dXNlcjpwYXNzMTIzNDU2Nzg5",
+        " failed"
+      ],
+      "forbidden_parts": [
+        "dXNlcjpwYXNzMTIzNDU2Nzg5"
+      ],
       "exposure_kind": "auth_header"
     },
     {
       "name": "bearer_auth_header",
-      "parts": ["Authorization: Bearer ", "CanaryBearerToken987654321"],
-      "forbidden_parts": ["CanaryBearerToken987654321"],
-      "python_kind": "kv_secret",
+      "parts": [
+        "Authorization: Bearer ",
+        "CanaryBearerToken987654321"
+      ],
+      "forbidden_parts": [
+        "CanaryBearerToken987654321"
+      ],
       "exposure_kind": "auth_header"
     },
     {
       "name": "cli_basic_u",
-      "parts": ["curl -u admin:", "CliBasicPass99", " https://api.example.com"],
-      "forbidden_parts": ["CliBasicPass99"],
-      "python_kind": "cli_secret",
+      "parts": [
+        "curl -u admin:",
+        "CliBasicPass99",
+        " https://api.example.com"
+      ],
+      "forbidden_parts": [
+        "CliBasicPass99"
+      ],
       "exposure_kind": "cli_basic_auth"
     },
     {
       "name": "cli_basic_quoted",
-      "parts": ["curl --user \"admin:", "QuotedBasicPass99", "\" https://api.example.com"],
-      "forbidden_parts": ["QuotedBasicPass99"],
-      "python_kind": "cli_secret",
+      "parts": [
+        "curl --user \"admin:",
+        "QuotedBasicPass99",
+        "\" https://api.example.com"
+      ],
+      "forbidden_parts": [
+        "QuotedBasicPass99"
+      ],
       "exposure_kind": "cli_basic_auth"
     },
     {
       "name": "aws_asia_key",
-      "parts": ["error token ", "ASIA", "IOSFODNN7TESTKEY rejected"],
-      "forbidden_parts": ["ASIA", "IOSFODNN7TESTKEY"],
-      "python_kind": "prefixed_secret",
+      "parts": [
+        "error token ",
+        "ASIA",
+        "IOSFODNN7TESTKEY rejected"
+      ],
+      "forbidden_parts": [
+        "ASIA",
+        "IOSFODNN7TESTKEY"
+      ],
       "exposure_kind": "prefixed_key"
     },
     {
       "name": "slack_xoxb_token",
-      "parts": ["error token ", "xoxb-", "123456789012-1234567890123-k9Mp2qR7vN4bL8zW1cFhJ3tL rejected"],
-      "forbidden_parts": ["xoxb-", "123456789012-1234567890123-k9Mp2qR7vN4bL8zW1cFhJ3tL"],
-      "python_kind": "prefixed_secret",
+      "parts": [
+        "error token ",
+        "xoxb-",
+        "123456789012-1234567890123-k9Mp2qR7vN4bL8zW1cFhJ3tL rejected"
+      ],
+      "forbidden_parts": [
+        "xoxb-",
+        "123456789012-1234567890123-k9Mp2qR7vN4bL8zW1cFhJ3tL"
+      ],
       "exposure_kind": "prefixed_key"
     },
     {
@@ -79,15 +130,21 @@
         "T3BlbkFJ",
         "m8Np3rS6wV9yB2eG4kJ7uX1zC5fH9qM2vK4pL8nR3tW6yZ9bD2fG5hJ8kM failed"
       ],
-      "forbidden_parts": ["k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5m8Np3rS6wV9yB2eG4kJ7uX1zC"],
-      "python_kind": "prefixed_secret",
+      "forbidden_parts": [
+        "k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5m8Np3rS6wV9yB2eG4kJ7uX1zC"
+      ],
       "exposure_kind": "prefixed_key"
     },
     {
       "name": "github_ghp_token",
-      "parts": ["token ", "ghp_", "k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2 failed"],
-      "forbidden_parts": ["k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2"],
-      "python_kind": "prefixed_secret",
+      "parts": [
+        "token ",
+        "ghp_",
+        "k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2 failed"
+      ],
+      "forbidden_parts": [
+        "k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2"
+      ],
       "exposure_kind": "prefixed_key"
     },
     {
@@ -98,50 +155,80 @@
         "PRIVATE KEY-----\nMIIEpAIBAAKCAQEA9kLmNoPqRsTuVwXyZ0123456789\n-----END RSA ",
         "PRIVATE KEY-----"
       ],
-      "forbidden_parts": ["MIIEpAIBAAKCAQEA9kLmNoPqRsTuVwXyZ0123456789"],
-      "python_kind": "pem_private_key",
+      "forbidden_parts": [
+        "MIIEpAIBAAKCAQEA9kLmNoPqRsTuVwXyZ0123456789"
+      ],
       "exposure_kind": "pem_key"
     },
     {
       "name": "jwt_token",
-      "parts": ["eyJhbGciOiJIUzI1NiJ9.", "eyJzdWIiOiJjYW5hcnkxMjM0NTYifQ.", "CanaryJwtSignature1234567890"],
-      "forbidden_parts": ["CanaryJwtSignature1234567890"],
-      "python_kind": "opaque_token",
+      "parts": [
+        "eyJhbGciOiJIUzI1NiJ9.",
+        "eyJzdWIiOiJjYW5hcnkxMjM0NTYifQ.",
+        "CanaryJwtSignature1234567890"
+      ],
+      "forbidden_parts": [
+        "CanaryJwtSignature1234567890"
+      ],
       "exposure_kind": "jwt"
     },
     {
       "name": "opaque_mixed_token",
-      "parts": ["error rejected ", "K9mP2qR7vX4nB8zW1cF6hJ3tL5yN0aD8"],
-      "forbidden_parts": ["K9mP2qR7vX4nB8zW1cF6hJ3tL5yN0aD8"],
-      "python_kind": "opaque_token",
+      "parts": [
+        "error rejected ",
+        "K9mP2qR7vX4nB8zW1cF6hJ3tL5yN0aD8"
+      ],
+      "forbidden_parts": [
+        "K9mP2qR7vX4nB8zW1cF6hJ3tL5yN0aD8"
+      ],
       "exposure_kind": null
     },
     {
       "name": "posix_home_path",
-      "parts": ["error reading ", "/Users/alice", "/projects/app.toml failed"],
-      "forbidden_parts": ["/Users/alice"],
-      "python_kind": "home_path",
+      "parts": [
+        "error reading ",
+        "/Users/alice",
+        "/projects/app.toml failed"
+      ],
+      "forbidden_parts": [
+        "/Users/alice"
+      ],
       "exposure_kind": null
     },
     {
       "name": "private_posix_home_path",
-      "parts": ["error reading ", "/private/Users/alice", "/projects/app.toml failed"],
-      "forbidden_parts": ["/private/Users/alice"],
-      "python_kind": "home_path",
+      "parts": [
+        "error reading ",
+        "/private/Users/alice",
+        "/projects/app.toml failed"
+      ],
+      "forbidden_parts": [
+        "/private/Users/alice"
+      ],
       "exposure_kind": null
     },
     {
       "name": "windows_home_path",
-      "parts": ["error reading ", "C:\\Users\\alice", "\\projects\\app.toml failed"],
-      "forbidden_parts": ["C:\\Users\\alice"],
-      "python_kind": "home_path",
+      "parts": [
+        "error reading ",
+        "C:\\Users\\alice",
+        "\\projects\\app.toml failed"
+      ],
+      "forbidden_parts": [
+        "C:\\Users\\alice"
+      ],
       "exposure_kind": null
     },
     {
       "name": "email_address",
-      "parts": ["error contact ", "alice.smith@example.com", " for access"],
-      "forbidden_parts": ["alice.smith@example.com"],
-      "python_kind": "email",
+      "parts": [
+        "error contact ",
+        "alice.smith@example.com",
+        " for access"
+      ],
+      "forbidden_parts": [
+        "alice.smith@example.com"
+      ],
       "exposure_kind": "email"
     }
   ],
