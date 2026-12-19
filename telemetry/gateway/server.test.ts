@@ -2696,7 +2696,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       },
     });
     writeSpoolItem(cfg, "hook_event", {
-      schema: "agent_introspection.hook_event.v1",
+      schema: "agent-introspection.hook-event/1",
       harness: "claude-code",
       event_name: "PreToolUse",
       session_id: "ingest-split-hook",
@@ -3564,7 +3564,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
     const cfg = makeRelayConfig(dir, ingest.url, { mode: "gateway" });
     const opaqueHookCred = "opaque-hook-secret-value-445566";
     writeSpoolItem(cfg, "hook_event", {
-      schema: "agent_introspection.hook_event.v1",
+      schema: "agent-introspection.hook-event/1",
       event_id: "claude-call-ok",
       producer: "claude-code",
       session_id: "cl-tool-sess",
@@ -3579,7 +3579,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       },
     });
     writeSpoolItem(cfg, "hook_event", {
-      schema: "agent_introspection.hook_event.v1",
+      schema: "agent-introspection.hook-event/1",
       event_id: "claude-fail-hook",
       producer: "claude-code",
       session_id: "cl-tool-sess",
@@ -3703,7 +3703,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
     });
     const cfg = makeRelayConfig(dir, ingest.url, { mode: "gateway" });
     writeSpoolItem(cfg, "hook_event", {
-      schema: "agent_introspection.hook_event.v1",
+      schema: "agent-introspection.hook-event/1",
       event_id: "omp-call-ok",
       producer: "omp",
       session_id: "omp-tool-sess",
@@ -3716,7 +3716,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       },
     });
     writeSpoolItem(cfg, "hook_event", {
-      schema: "agent_introspection.hook_event.v1",
+      schema: "agent-introspection.hook-event/1",
       event_id: "omp-fail-hook",
       producer: "omp",
       session_id: "omp-tool-sess",
@@ -4094,7 +4094,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
     });
     const cfg = makeRelayConfig(dir, ingest.url, { mode: "gateway" });
     writeSpoolItem(cfg, "hook_event", {
-      schema: "agent_introspection.hook_event.v1",
+      schema: "agent-introspection.hook-event/1",
       event_id: "omp-pi-fail-hook",
       producer: "omp",
       session_id: "omp-pi-sess",

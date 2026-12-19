@@ -127,7 +127,7 @@ export function requireHost(config: AppConfig, need: string): void {
   if (config.machine.additional) {
     throw new ConfigurationError(
       `${need}, which this additional machine ([machine] role = "additional") does ` +
-        "not have: run the command on the host. Here, `agent-introspection spool sync` " +
+        "not have: run the command on the host. Here, `agent-introspection relay flush` " +
         "sends this machine's records and `agent-introspection doctor` checks its setup",
     );
   }

@@ -26,7 +26,7 @@ import {
 
 function legacyFix(state: DoctorState): string {
   return (
-    "reinstall the CLI (`uv tool install --force --reinstall .` in the repo), then " +
+    "update the CLI (`bun packages/cli/build.ts` or reinstall `@adam-jackson-cf/agent-introspection`), then " +
     `\`${doctorCmd(state.options, "facts schedule install")}\` retires the legacy job`
   );
 }

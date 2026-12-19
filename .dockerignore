@@ -4,16 +4,9 @@
 .agentrails
 .claude
 .enaible
-.hypothesis
-.mypy_cache
-.pytest_cache
 .qa
-.ruff_cache
 .tmp
 .ux-explore
-.venv
-__pycache__
-build
 checks
 dashboard/dist
 dashboard/node_modules
@@ -21,7 +14,6 @@ dist
 docs
 migration
 specs
-src
 tests
 *.sqlite3*
 HANDOFF.md

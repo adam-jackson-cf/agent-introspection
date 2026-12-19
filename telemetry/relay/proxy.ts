@@ -180,13 +180,12 @@ async function forwardOrSpool(params: {
   counters: ProxyCounters;
 }): Promise<void> {
   const upstreamBase = params.config.otlpProxy.upstream
-    .replace(/\/v1\/(?:logs|traces|metrics|ingest)$/, "")
+    .replace(/\/v1\/(?:logs|traces|metrics|events)$/, "")
     .replace(/\/+$/, "");
   const url = `${upstreamBase}/v1/${params.signal}`;
   const token = resolveAuthToken(params.config);
   const headers: Record<string, string> = {
     "X-Introspection-Host": params.config.hostId,
-    "X-Introspection-Edge-Proxy": TELEMETRY_VERSION,
   };
   if (token) headers["Authorization"] = `Bearer ${token}`;
 

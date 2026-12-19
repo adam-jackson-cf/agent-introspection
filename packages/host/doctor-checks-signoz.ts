@@ -275,7 +275,7 @@ export async function clickhouseRbacCheck(state: DoctorState): Promise<Check> {
       "warn",
       "configured ClickHouse user can SELECT from raw signoz_logs.distributed_logs_v2",
       "provision a read-only introspection_reader role " +
-        "(facts.reader_role_statements()) for diagnose and dashboard reads",
+        "(readerRoleStatements() in packages/facts/schema-snapshots.ts) for diagnose and dashboard reads",
     );
   }
   return check(

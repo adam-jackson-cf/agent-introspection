@@ -142,7 +142,7 @@ describe("HTTPS_PROXY end-to-end CONNECT tunneling", () => {
     delete process.env["NO_PROXY"];
     try {
       const resp = await httpPost({
-        url: "https://telemetry.connect.test:8443/v1/ingest",
+        url: "https://telemetry.connect.test:8443/v1/events",
         body: Buffer.from('{"hello":"via-connect"}', "utf8"),
         contentType: "application/json",
         timeoutMs: 4000,

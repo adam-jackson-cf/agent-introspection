@@ -221,7 +221,7 @@ describe("config.ts golden fixture parity and validation", () => {
       "https://signoz-host.example:4318/v1/logs",
     );
     expect(() => requireHost(additional, "facts")).toThrow(
-      /additional machine \(\[machine\] role = "additional"\)/,
+      /additional machine \(\[machine\] role = "additional"\).*relay flush/,
     );
     expect(
       retiredPaths({

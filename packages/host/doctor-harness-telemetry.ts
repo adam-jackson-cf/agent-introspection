@@ -105,8 +105,8 @@ function ompDivergenceCheck(
       "hook_otel_parity",
       "warn",
       `oh-my-pi emitted ${spans} spans in 24 h but 0 omp.user_prompt logs`,
-      "set AGENT_INTROSPECTION_OTLP_LOGS_ENDPOINT or [hooks] otlp_logs_endpoint " +
-        "and update the omp activity plugin",
+      "ensure AGENT_INTROSPECTION_OMP_PROMPT_EXPORT=1 is configured and rerun " +
+        `\`${cliCommand("harness configure omp", configPath)}\` to update the omp activity extension and relay`,
       { spans_24h: spans, hooks_24h: hooksN, prompts_24h: prompts },
     );
   }

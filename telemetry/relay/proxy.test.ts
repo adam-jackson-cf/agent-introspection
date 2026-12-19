@@ -12,7 +12,7 @@ import { getSpoolSummary } from "./spool";
 const tempDirs: string[] = [];
 
 function makeTempDir(): string {
-  const dir = mkdtempSync(`${tmpdir()}/edge-proxy-`);
+  const dir = mkdtempSync(`${tmpdir()}/relay-proxy-`);
   tempDirs.push(dir);
   return dir;
 }
@@ -57,7 +57,7 @@ afterEach(() => {
   }
 });
 
-describe("edge proxy fail-closed & offline resilience", () => {
+describe("relay proxy fail-closed & offline resilience", () => {
   test("drops corrupt payloads fail-closed, passes canary, and accepts Unix socket events", async () => {
     const dir = makeTempDir();
     const collector = await createStubCollector();
@@ -394,7 +394,55 @@ describe("edge proxy fail-closed & offline resilience", () => {
     }
   });
 
-  test("edge CLI exits nonzero on proxy startup errors while hooks remain passive", () => {
+  test("strips /v1/events suffix from configured upstream before forwarding OTLP signals", async () => {
+    const dir = makeTempDir();
+    const seenPaths: string[] = [];
+    const seenHeaders: Array<Record<string, string | null>> = [];
+    const upstream = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(req) {
+        seenPaths.push(new URL(req.url).pathname);
+        seenHeaders.push({
+          "x-introspection-edge-proxy": req.headers.get(
+            "x-introspection-edge-proxy",
+          ),
+        });
+        return new Response("{}", {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    });
+    const cfg = makeConfig(dir, {
+      otlpProxy: {
+        enabled: true,
+        listen: "127.0.0.1:0",
+        upstream: `http://127.0.0.1:${upstream.port}/v1/events`,
+        producers: ["codex"],
+        promptExport: false,
+        failClosed: true,
+        socketPath: `${dir}/relay.sock`,
+      },
+    });
+    const proxy = await startRelayProxy(cfg, { enableSocket: false });
+    try {
+      const resp = await httpPost({
+        url: `${proxy.url}/v1/logs`,
+        body: Buffer.from(JSON.stringify({ resourceLogs: [] }), "utf8"),
+        contentType: "application/json",
+        timeoutMs: 2000,
+      });
+      expect(resp.status).toBe(200);
+      expect(seenPaths).toEqual(["/v1/logs"]);
+      expect(seenHeaders[0]?.["x-introspection-edge-proxy"]).toBeNull();
+    } finally {
+      await proxy.close();
+      await upstream.stop(true);
+    }
+  });
+
+  test("relay CLI exits nonzero on proxy startup errors while hooks remain passive", () => {
     const cliPath = new URL("./cli.ts", import.meta.url).pathname;
     const tmp = makeTempDir();
     const env = {

@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * Telemetry Gateway (`agent-introspection-gateway`) — Anti-Corruption Layer in
  * front of SigNoz OTel Collector.
@@ -766,17 +765,4 @@ export function parseServerCli(
     i += applyCliArg(cfg, argv[i]!, argv[i + 1]);
   }
   return cfg;
-}
-
-if (import.meta.main) {
-  const cfg = parseServerCli(process.argv.slice(2));
-  const running = await startGatewayServer(cfg);
-  process.stdout.write(
-    `${JSON.stringify({ status: "listening", url: running.url, upstream: cfg.signozCollectorUrl })}\n`,
-  );
-  const shutdown = () => {
-    running.close().finally(() => process.exit(0));
-  };
-  process.on("SIGINT", shutdown);
-  process.on("SIGTERM", shutdown);
 }
