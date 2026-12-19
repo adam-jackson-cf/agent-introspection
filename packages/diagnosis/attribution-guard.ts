@@ -9,7 +9,7 @@ import {
   type SqlRow,
   asInt,
   harnessClause,
-  pyRound,
+  roundHalfEven,
   queryRows,
   validateDb,
 } from "./sql";
@@ -116,7 +116,7 @@ function summarizeAttributionRows(
         harness: hName,
         unattributed_tasks: unattr,
         total_tasks: tasks,
-        unattributed_share_pct: pyRound(100.0 * ratio, 1),
+        unattributed_share_pct: roundHalfEven(100.0 * ratio, 1),
       });
     }
   }
@@ -150,7 +150,7 @@ export function evaluateAttributionRows(
   if (totalTasks >= OVERALL_MIN_TASKS) {
     const overallRatio = unattributedTotal / totalTasks;
     if (overallRatio >= OVERALL_UNATTRIBUTED_WARN_RATIO) {
-      const sharePct = pyRound(100.0 * overallRatio, 1);
+      const sharePct = roundHalfEven(100.0 * overallRatio, 1);
       caveats.push({
         code: "high_unattributed_share",
         severity: "warning",

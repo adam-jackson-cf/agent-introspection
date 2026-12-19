@@ -9,7 +9,7 @@ import {
   type SqlRow,
   asInt,
   compareCodePoint,
-  pyRound,
+  roundHalfEven,
   queryRows,
 } from "./sql";
 import {
@@ -60,10 +60,10 @@ export async function auditToolCompleteness(
       ? String(row["project_bucket"])
       : "unattributed";
     const entry = (byBucket[name] ??= {});
-    entry["host_name_fill_rate"] = pyRound(filled / total, 4);
-    entry["output_length_null_rate"] = pyRound(nulls / total, 4);
+    entry["host_name_fill_rate"] = roundHalfEven(filled / total, 4);
+    entry["output_length_null_rate"] = roundHalfEven(nulls / total, 4);
     entry["output_length_truncation_rate"] =
-      nonNull > 0 ? pyRound(truncated / nonNull, 4) : null;
+      nonNull > 0 ? roundHalfEven(truncated / nonNull, 4) : null;
   }
 }
 
@@ -94,7 +94,7 @@ export async function auditHookOtelParity(
     entry["otel_sessions"] = otelN;
     entry["hook_otel_matched_sessions"] = matched;
     entry["hook_otel_parity_rate"] =
-      unionN > 0 ? pyRound(matched / unionN, 4) : null;
+      unionN > 0 ? roundHalfEven(matched / unionN, 4) : null;
   }
 }
 

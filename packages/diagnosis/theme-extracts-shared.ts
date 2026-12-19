@@ -45,18 +45,18 @@ export function isSequence(value: unknown): value is readonly unknown[] {
   return Array.isArray(value);
 }
 
-export function pyGetStr(
+export function getStringField(
   obj: ExtractRecord,
   key: string,
   fallback = "",
 ): string {
   if (!Object.hasOwn(obj, key)) return fallback;
   const val = obj[key];
-  if (val === null || val === undefined) return "None";
+  if (val === null || val === undefined) return fallback;
   return String(val);
 }
 
-export function pyTruthyStr(
+export function getTruthyString(
   obj: ExtractRecord,
   key: string,
   fallback = "",
@@ -128,7 +128,7 @@ export function recordFutureSha(
 ): void {
   if (!isRecord(entry)) return;
   if (!isAfterObservationDate(itemTs(entry), observationDate)) return;
-  const sha = pyTruthyStr(entry, "commit_sha", "").trim();
+  const sha = getTruthyString(entry, "commit_sha", "").trim();
   if (!sha) return;
   out.add(sha);
   out.add(sha.slice(0, 12));

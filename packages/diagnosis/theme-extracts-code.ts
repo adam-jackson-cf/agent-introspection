@@ -15,7 +15,7 @@ import {
   isRecord,
   isSequence,
   posixBasename,
-  pyGetStr,
+  getStringField,
   resolveAe18BaselineSnapshot,
 } from "./theme-extracts-shared";
 import { sanitizeText } from "./themes";
@@ -77,13 +77,13 @@ export function regimeMarkersFromExtract(
     ) {
       continue;
     }
-    const date = pyGetStr(cp, "commit_ts", "").slice(0, 10);
+    const date = getStringField(cp, "commit_ts", "").slice(0, 10);
     if (date.length !== 10) continue;
     markers.push({
       date,
       kind: formatChangepointKind(cp["categories"]),
-      label: sanitizeText(pyGetStr(cp, "subject", "")).slice(0, 80),
-      commit_sha: pyGetStr(cp, "commit_sha", "").slice(0, 12),
+      label: sanitizeText(getStringField(cp, "subject", "")).slice(0, 80),
+      commit_sha: getStringField(cp, "commit_sha", "").slice(0, 12),
     });
   }
   return markers;
@@ -98,7 +98,7 @@ export function currentTestDeltas(
   for (const td of testDeltas) {
     if (!isRecord(td)) continue;
     if (isAfterObservationDate(td["commit_ts"], observationDate)) continue;
-    const path = pyGetStr(td, "file_path", "");
+    const path = getStringField(td, "file_path", "");
     const epoch = commitEpoch(td);
     const current = latest.get(path);
     if (current === undefined || epoch > current[0]) {
@@ -125,7 +125,7 @@ function buildCommentOnlyEntry(
   }
   const comments = commit["comments_added"];
   if (!isRecord(comments)) return null;
-  const sha = pyGetStr(commit, "commit_sha", "");
+  const sha = getStringField(commit, "commit_sha", "");
   if (sha && seenShas.has(sha)) return null;
   if (sha) seenShas.add(sha);
   if (!Object.values(comments).some((v) => asInt(v) > 0)) return null;
@@ -155,8 +155,8 @@ function buildTestSnapshot(td: ExtractRecord): MutableExtractRecord {
   const after = td["after"] as ExtractRecord;
   const entry: MutableExtractRecord = {
     is_test_file: true,
-    file_path: pyGetStr(td, "file_path", ""),
-    language: pyGetStr(td, "language", "unknown"),
+    file_path: getStringField(td, "file_path", ""),
+    language: getStringField(td, "language", "unknown"),
     assertion_count: asInt(after["assertion_count"]),
     mock_to_assertion_ratio: asOptFloat(after["mock_to_assertion_ratio"]),
     control_flow_count: asInt(after["in_test_control_flow"]),
@@ -194,9 +194,9 @@ function buildSymbolSnapshot(
     : sd["cognitive_delta"];
   const entry: MutableExtractRecord = {
     is_test_file: false,
-    file_path: pyGetStr(sd, "file_path", ""),
-    language: pyGetStr(sd, "language", "unknown"),
-    change_type: pyGetStr(sd, "change_type", "modified"),
+    file_path: getStringField(sd, "file_path", ""),
+    language: getStringField(sd, "language", "unknown"),
+    change_type: getStringField(sd, "change_type", "modified"),
     sloc_after: slocAfter,
     cognitive_after: cognitiveAfter,
     sloc_delta: asInt(slocDeltaRaw),
@@ -221,7 +221,10 @@ function indexCommentsBySha(
       isRecord(c["comments_added"]) &&
       !isAfterObservationDate(c["commit_ts"], observationDate)
     ) {
-      commentsBySha.set(pyGetStr(c, "commit_sha", ""), c["comments_added"]);
+      commentsBySha.set(
+        getStringField(c, "commit_sha", ""),
+        c["comments_added"],
+      );
     }
   }
   return commentsBySha;
@@ -247,7 +250,7 @@ export function astSnapshotsFromExtract(
   if (isSequence(rawSymbols)) {
     for (const sd of rawSymbols) {
       if (!isRecord(sd) || Boolean(sd["is_test_file"])) continue;
-      const sha = pyGetStr(sd, "commit_sha", "");
+      const sha = getStringField(sd, "commit_sha", "");
       if (
         isAfterObservationDate(sd["commit_ts"], observationDate) ||
         (sha && futureShas.has(sha))

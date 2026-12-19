@@ -16,8 +16,8 @@ import {
   isSequence,
   itemTs,
   normalizeObservationDate,
-  pyGetStr,
-  pyTruthyStr,
+  getStringField,
+  getTruthyString,
   resolveAe18BaselineSnapshot,
 } from "./theme-extracts-shared";
 import { sanitizeText } from "./themes";
@@ -49,8 +49,8 @@ export function deriveWeakenedTestCandidates(
     const dAssert = asInt(td["delta_assertion_count"]);
     const dSkip = asInt(td["delta_skip_xfail_count"]);
     if (dAssert < 0 || dSkip > 0) {
-      const sha = pyGetStr(td, "commit_sha", "");
-      const fpath = pyGetStr(td, "file_path", "");
+      const sha = getStringField(td, "commit_sha", "");
+      const fpath = getStringField(td, "file_path", "");
       const dMock = asInt(td["delta_mock_count"]);
       weakened.push({
         item_id: `${sha}:${fpath}`,
@@ -77,13 +77,12 @@ function extractTextCandidate(
       return null;
     }
     rawText = (
-      pyTruthyStr(item, options.fieldKey, "") || pyTruthyStr(item, "text", "")
+      getTruthyString(item, options.fieldKey, "") ||
+      getTruthyString(item, "text", "")
     ).trim();
-    itemId = pyTruthyStr(item, "item_id", `${options.idPrefix}-${idx}`);
+    itemId = getTruthyString(item, "item_id", `${options.idPrefix}-${idx}`);
   } else {
-    rawText = (
-      item === null || item === undefined ? "None" : String(item)
-    ).trim();
+    rawText = (item === null || item === undefined ? "" : String(item)).trim();
     itemId = `${options.idPrefix}-${idx}`;
   }
   const cleaned = sanitizeText(rawText).trim();
@@ -193,8 +192,8 @@ export function explicitJevItemExcluded(
   if (isAfterObservationDate(itemTs(item), options.observationDate)) {
     return true;
   }
-  const sha = pyTruthyStr(item, "commit_sha", "").trim();
-  const itemId = pyTruthyStr(item, "item_id", "");
+  const sha = getTruthyString(item, "commit_sha", "").trim();
+  const itemId = getTruthyString(item, "item_id", "");
   const colonIdx = itemId.indexOf(":");
   const prefix = (colonIdx >= 0 ? itemId.slice(0, colonIdx) : itemId).trim();
   if (

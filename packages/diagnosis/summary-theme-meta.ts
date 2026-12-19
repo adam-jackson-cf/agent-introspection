@@ -4,7 +4,7 @@
  * Parity port of metadata and pair helpers in `src/agent_introspection/diagnosis/theme_rollups.py`.
  */
 
-import { type SqlRow, asInt, pyRound } from "./sql";
+import { type SqlRow, asInt, roundHalfEven } from "./sql";
 
 export type PortfolioThemeMeta = readonly [string, string, string, boolean];
 
@@ -128,16 +128,20 @@ function th07Pair(d: RollupTotals): readonly [number, number, number] {
     return [
       numVal(d, "v2_assistant_correction_next_tasks"),
       v2Den,
-      pyRound(v2Den, 0),
+      roundHalfEven(v2Den, 0),
     ];
   }
   const den = numVal(d, "corrected_next_den");
-  return [numVal(d, "assistant_correction_next_tasks"), den, pyRound(den, 0)];
+  return [
+    numVal(d, "assistant_correction_next_tasks"),
+    den,
+    roundHalfEven(den, 0),
+  ];
 }
 
 function th09Pair(d: RollupTotals): readonly [number, number, number] {
   const totTok = numVal(d, "input_tokens") + numVal(d, "output_tokens");
-  const tasksN = pyRound(numVal(d, "tasks"), 0);
+  const tasksN = roundHalfEven(numVal(d, "tasks"), 0);
   if (totTok > 0.0) return [numVal(d, "errored_tokens"), totTok, tasksN];
   return [numVal(d, "errored_cost_usd"), numVal(d, "cost_usd"), tasksN];
 }
@@ -161,7 +165,7 @@ export function portfolioThemePair(
   themeId: string,
 ): readonly [number, number, number] {
   const tasks = numVal(d, "tasks");
-  const tasksN = pyRound(tasks, 0);
+  const tasksN = roundHalfEven(tasks, 0);
   if (themeId === "TH-13") return th13Pair(d, tasksN);
   const corrDen = numVal(d, "corrected_next_den");
   const delTasks = numVal(d, "delegated_tasks");
@@ -171,7 +175,7 @@ export function portfolioThemePair(
     "TH-02": [
       numVal(d, "ignored_instruction_tasks"),
       corrDen,
-      pyRound(corrDen, 0),
+      roundHalfEven(corrDen, 0),
     ],
     "TH-03": [
       numVal(d, "failed_tool_calls"),
@@ -183,7 +187,7 @@ export function portfolioThemePair(
     "TH-06": [
       numVal(d, "delegated_errored_tasks"),
       delTasks,
-      pyRound(delTasks, 0),
+      roundHalfEven(delTasks, 0),
     ],
     "TH-07": th07Pair(d),
     "TH-09": th09Pair(d),
@@ -192,7 +196,7 @@ export function portfolioThemePair(
     "TH-12": [
       numVal(d, "unclassified_correction_tasks"),
       corrTasks,
-      pyRound(corrTasks, 0),
+      roundHalfEven(corrTasks, 0),
     ],
   };
   const pair = pairs[themeId];

@@ -15,7 +15,7 @@ import {
   NON_INTERACTIVE_BUCKET_CLASSES,
   evalSessionsExclusion,
   harnessClause,
-  pyRound,
+  roundHalfEven,
 } from "./sql";
 
 export interface FilterSpec {
@@ -132,14 +132,14 @@ export function roundOpt(
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return null;
   }
-  return pyRound(value, digits);
+  return roundHalfEven(value, digits);
 }
 
 export function pct(numerator: number, denominator: number): number | null {
   if (denominator <= 0) {
     return null;
   }
-  return pyRound((100.0 * numerator) / denominator, 2);
+  return roundHalfEven((100.0 * numerator) / denominator, 2);
 }
 
 export function defaultHygiene(options: DefaultHygieneOptions = {}): string {

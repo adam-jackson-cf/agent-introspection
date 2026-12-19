@@ -7,8 +7,12 @@
 
 import { SAFE_EXACT_KEYS, sanitizeFieldValue } from "../core/egress";
 import { sanitizeText } from "./jev-actions";
+import {
+  compareCodePoint as compareStrings,
+  roundHalfEven as roundTo,
+} from "./sql";
 
-export { sanitizeText };
+export { compareStrings, roundTo, sanitizeText };
 
 const FORBIDDEN_RAW_KEYS: ReadonlySet<string> = new Set([
   "prompt",
@@ -36,29 +40,6 @@ export type ThemeBuilderResult = [
   MutableRow[],
   Record<string, unknown>[],
 ];
-
-/** Python-compatible round-half-to-even rounding. */
-export function roundTo(value: number, digits = 0): number {
-  const factor = 10 ** digits;
-  const scaled = value * factor;
-  const floored = Math.floor(scaled);
-  const diff = scaled - floored;
-  const rounded =
-    diff === 0.5
-      ? floored % 2 === 0
-        ? floored
-        : floored + 1
-      : Math.round(scaled);
-  const result = rounded / factor;
-  return Object.is(result, -0) ? 0 : result;
-}
-
-/** Lexicographic code-point comparison matching Python string ordering. */
-export function compareStrings(a: string, b: string): number {
-  if (a < b) return -1;
-  if (a > b) return 1;
-  return 0;
-}
 
 /** Lexicographic comparison of equal-length string tuples. */
 export function compareStringTuples(

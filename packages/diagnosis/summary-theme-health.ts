@@ -10,7 +10,7 @@ import {
   type TrendWindowMode,
   classifyTrendWithRegimes,
 } from "../core/trends";
-import { type SqlRow, pyRound } from "./sql";
+import { type SqlRow, roundHalfEven } from "./sql";
 import { type SafetyDailyCaveat } from "./summary-safety-daily";
 import {
   POCKET_MIN_DEN,
@@ -137,7 +137,7 @@ function buildPortfolioEntry(
       (sum, pt) => sum + Math.trunc(Number(pt.tasks ?? 0)),
       0,
     ),
-    recent_den: pyRound(
+    recent_den: roundHalfEven(
       recentWin.reduce((sum, pt) => sum + Number(pt.denominator ?? 0), 0),
       4,
     ),
@@ -179,7 +179,7 @@ function buildUnavailableTh13Entry(
       (s, pt) => s + Math.trunc(Number(pt.tasks ?? 0)),
       0,
     ),
-    recent_den: pyRound(
+    recent_den: roundHalfEven(
       recentWin.reduce((s, pt) => s + Number(pt.denominator ?? 0), 0),
       4,
     ),

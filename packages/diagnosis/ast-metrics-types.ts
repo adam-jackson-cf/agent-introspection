@@ -7,6 +7,9 @@
 
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
+import { roundHalfEven } from "./sql";
+
+export { roundHalfEven };
 
 export interface SymbolMetrics {
   readonly qualified_name: string;
@@ -159,20 +162,6 @@ export function isTestFile(filePath: string): boolean {
     return lowerName.endsWith("_test.go");
   }
   return false;
-}
-
-export function roundHalfEven(value: number, decimals: number): number {
-  const factor = 10 ** decimals;
-  const scaled = value * factor;
-  const floored = Math.floor(scaled);
-  const diff = scaled - floored;
-  const rounded =
-    Math.abs(diff - 0.5) < 1e-12
-      ? floored % 2 === 0
-        ? floored
-        : floored + 1
-      : Math.round(scaled);
-  return rounded / factor;
 }
 
 export function mockRatio(mockCount: number, assertionCount: number): number {

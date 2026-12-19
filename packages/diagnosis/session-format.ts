@@ -17,7 +17,7 @@ import {
   type SessionUsageEntry,
   type UnassignedSection,
 } from "./session-types";
-import { type SqlRow, asInt, asOptFloat, pyRound } from "./sql";
+import { type SqlRow, asInt, asOptFloat, roundHalfEven } from "./sql";
 
 export * from "./session-types";
 
@@ -251,10 +251,10 @@ export function buildSessionSummary(
     0,
   );
   return {
-    total_duration_s: pyRound(durSum, 2),
-    total_wasted_post_error_s: pyRound(errSum, 2),
-    total_cost_usd: pyRound(costSum, 6),
-    total_subagent_cost_usd: pyRound(subCostSum, 6),
+    total_duration_s: roundHalfEven(durSum, 2),
+    total_wasted_post_error_s: roundHalfEven(errSum, 2),
+    total_cost_usd: roundHalfEven(costSum, 6),
+    total_subagent_cost_usd: roundHalfEven(subCostSum, 6),
     input_tokens: tokenTotals.input_tokens,
     output_tokens: tokenTotals.output_tokens,
     cached_input: tokenTotals.cached_input,

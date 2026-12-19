@@ -25,6 +25,7 @@ import {
   type ActionFramingDict,
   type JevActionSpec,
 } from "./jev-actions-specs";
+import { roundHalfEven } from "./sql";
 
 export * from "./jev-actions-specs";
 
@@ -98,23 +99,8 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-function roundBankers(value: number, digits: number): number {
-  const factor = 10 ** digits;
-  const scaled = value * factor;
-  const floored = Math.floor(scaled);
-  const diff = scaled - floored;
-  const rounded =
-    diff === 0.5
-      ? floored % 2 === 0
-        ? floored
-        : floored + 1
-      : Math.round(scaled);
-  const result = rounded / factor;
-  return Object.is(result, -0) ? 0 : result;
-}
-
 function elapsedMs(start: number, clock: Clock): number {
-  return Math.max(0, roundBankers((clock() - start) * 1000, 0));
+  return Math.max(0, roundHalfEven((clock() - start) * 1000, 0));
 }
 
 /** Build a minimal Q18/Q19/P5-compliant state containing only the action's single field. */
@@ -253,10 +239,10 @@ function resolveItemId(
   idx: number,
 ): string {
   const raw =
-    Object.hasOwn(item, "item_id") && item["item_id"] !== undefined
-      ? item["item_id"] === null
-        ? "None"
-        : String(item["item_id"])
+    Object.hasOwn(item, "item_id") &&
+    item["item_id"] !== undefined &&
+    item["item_id"] !== null
+      ? String(item["item_id"])
       : `item-${idx}`;
   return sanitizeText(raw);
 }
@@ -314,7 +300,7 @@ export async function evaluateFlaggedSlice(
     evaluated: evaluated.length,
     skipped,
     failed,
-    total_cost_usd: roundBankers(totalCost, 6),
+    total_cost_usd: roundHalfEven(totalCost, 6),
     results,
   };
 }

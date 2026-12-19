@@ -51,11 +51,11 @@ function compareWindowRows(a: RawRecord, b: RawRecord): number {
   const startB = b["start_ts"] ? String(b["start_ts"]) : "";
   const sessA =
     a["session_id"] === undefined || a["session_id"] === null
-      ? "None"
+      ? ""
       : String(a["session_id"]);
   const sessB =
     b["session_id"] === undefined || b["session_id"] === null
-      ? "None"
+      ? ""
       : String(b["session_id"]);
   return compareCodePoints(startA, startB) || compareCodePoints(sessA, sessB);
 }

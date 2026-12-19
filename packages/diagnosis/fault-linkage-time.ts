@@ -5,6 +5,10 @@
  * `src/agent_introspection/diagnosis/fault_linkage.py`.
  */
 
+import { compareCodePoint as compareCodePoints, roundHalfEven } from "./sql";
+
+export { compareCodePoints, roundHalfEven };
+
 export type WindowName = "24h" | "7d" | "30d";
 
 export type FailureEventKind =
@@ -239,28 +243,6 @@ export function coerceOptionalInt(value: unknown): number | null {
 export function coerceStr(value: unknown, defaultValue = ""): string {
   if (value === null || value === undefined) return defaultValue;
   return String(value).trim();
-}
-
-/** Python-parity banker's rounding (round half to even). */
-export function roundHalfEven(value: number, decimals: number): number {
-  const factor = 10 ** decimals;
-  const scaled = value * factor;
-  const floored = Math.floor(scaled);
-  const diff = scaled - floored;
-  const rounded =
-    Math.abs(diff - 0.5) < 1e-12
-      ? floored % 2 === 0
-        ? floored
-        : floored + 1
-      : Math.round(scaled);
-  return rounded / factor;
-}
-
-/** Code-point lexicographic comparator matching Python `str` ordering. */
-export function compareCodePoints(a: string, b: string): number {
-  if (a < b) return -1;
-  if (a > b) return 1;
-  return 0;
 }
 
 /** Collision-free composite Map key for string/boolean tuples. */

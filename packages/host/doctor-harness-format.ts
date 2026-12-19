@@ -92,7 +92,7 @@ export function shownText(text: string): string {
   return `${text.slice(0, SHOWN_CHARACTERS - 3)}...`;
 }
 
-function pythonStringRepr(text: string): string {
+function quoteShownText(text: string): string {
   const escaped = text
     .replaceAll("\\", "\\\\")
     .replaceAll("\n", "\\n")
@@ -119,12 +119,12 @@ function shownTable(table: Readonly<Record<string, unknown>>): string {
 export function shownValue(value: unknown): string {
   if (typeof value === "boolean") return value ? "true" : "false";
   if (typeof value === "number") {
-    return Number.isInteger(value) ? String(value) : "float";
+    return Number.isInteger(value) ? String(value) : "number";
   }
-  if (typeof value === "string") return pythonStringRepr(shownText(value));
+  if (typeof value === "string") return quoteShownText(shownText(value));
   if (isPlainRecord(value)) return shownTable(value);
-  if (Array.isArray(value)) return "list";
-  if (value === null) return "NoneType";
+  if (Array.isArray(value)) return "array";
+  if (value === null) return "null";
   return typeof value;
 }
 

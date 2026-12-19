@@ -4,7 +4,7 @@
  * Parity port of daily series helpers in `src/agent_introspection/diagnosis/theme_rollups.py`.
  */
 
-import { type SqlRow, compareCodePoint, pyRound } from "./sql";
+import { type SqlRow, compareCodePoint, roundHalfEven } from "./sql";
 import {
   type RollupTotals,
   emptyRollupAcc,
@@ -82,7 +82,7 @@ function th07SeriesTuple(
     return [
       valOf(d, "v2_assistant_correction_next_tasks"),
       v2Den,
-      pyRound(v2Den, 0),
+      roundHalfEven(v2Den, 0),
       false,
     ];
   }
@@ -90,7 +90,7 @@ function th07SeriesTuple(
   return [
     valOf(d, "assistant_correction_next_tasks"),
     corrDen,
-    pyRound(corrDen, 0),
+    roundHalfEven(corrDen, 0),
     false,
   ];
 }
@@ -111,7 +111,7 @@ function buildDayThemeSpecs(
   d: RollupTotals,
 ): readonly (readonly [string, readonly [number, number, number, boolean]])[] {
   const tasks = valOf(d, "tasks");
-  const tasksN = pyRound(tasks, 0);
+  const tasksN = roundHalfEven(tasks, 0);
   const corrDen = valOf(d, "corrected_next_den");
   const delTasks = valOf(d, "delegated_tasks");
   const unattrNum = bucketName === "unattributed" ? tasks : 0.0;
@@ -122,7 +122,7 @@ function buildDayThemeSpecs(
       [
         valOf(d, "ignored_instruction_tasks"),
         corrDen,
-        pyRound(corrDen, 0),
+        roundHalfEven(corrDen, 0),
         false,
       ],
     ],
@@ -142,7 +142,7 @@ function buildDayThemeSpecs(
       [
         valOf(d, "delegated_errored_tasks"),
         delTasks,
-        pyRound(delTasks, 0),
+        roundHalfEven(delTasks, 0),
         false,
       ],
     ],

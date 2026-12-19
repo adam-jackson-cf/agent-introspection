@@ -12,7 +12,13 @@ import {
 } from "../core/trends";
 import { type MultivariateAlert } from "./drift-multivariate";
 import { type FilterSpec, pct } from "./filters";
-import { type SqlRow, asFloat, asInt, compareCodePoint, pyRound } from "./sql";
+import {
+  type SqlRow,
+  asFloat,
+  asInt,
+  compareCodePoint,
+  roundHalfEven,
+} from "./sql";
 import { shiftIsoDate, toUtcIsoDate } from "./summary-theme-pockets";
 import {
   type SummaryBucketTrend,
@@ -239,19 +245,19 @@ export function summaryCostDrag(
     .slice(0, 25)
     .map(([bname, acc]) => ({
       project_bucket: bname,
-      tasks: pyRound(acc["tasks"]!, 0),
-      total_tokens: pyRound(acc["total_tokens"]!, 0),
-      errored_tokens: pyRound(acc["errored_tokens"]!, 0),
+      tasks: roundHalfEven(acc["tasks"]!, 0),
+      total_tokens: roundHalfEven(acc["total_tokens"]!, 0),
+      errored_tokens: roundHalfEven(acc["errored_tokens"]!, 0),
       errored_token_share_pct: pct(
         acc["errored_tokens"]!,
         acc["total_tokens"]!,
       ),
-      subagent_tokens: pyRound(acc["subagent_tokens"]!, 0),
+      subagent_tokens: roundHalfEven(acc["subagent_tokens"]!, 0),
       subagent_token_share_pct: pct(
         acc["subagent_tokens"]!,
         acc["total_tokens"]!,
       ),
-      recovery_tokens: pyRound(acc["failure_recovery_tokens"]!, 0),
+      recovery_tokens: roundHalfEven(acc["failure_recovery_tokens"]!, 0),
       recovery_time_share_pct: pct(
         acc["failure_recovery_seconds"]!,
         acc["duration_seconds"]!,

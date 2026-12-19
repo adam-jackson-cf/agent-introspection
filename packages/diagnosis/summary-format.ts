@@ -5,7 +5,7 @@
  */
 
 import { pct } from "./filters";
-import { type SqlRow, asFloat, asInt, pyRound } from "./sql";
+import { type SqlRow, asFloat, asInt, roundHalfEven } from "./sql";
 import { bucketTrendKey, resolveExplicitCalls } from "./summary-trends";
 import {
   type SummaryBucketRow,
@@ -73,10 +73,10 @@ export function summaryOverview(row: SqlRow): SummaryOverview {
     output_tokens: outputTokens,
     total_tokens: asInt(row["total_tokens"]) || inputTokens + outputTokens,
     subagent_tokens: asInt(row["subagent_tokens"]),
-    cost_usd: pyRound(asFloat(row["cost_usd"]), 4),
-    subagent_cost_usd: pyRound(asFloat(row["subagent_cost_usd"]), 4),
-    total_duration_s: pyRound(totalDur, 2),
-    failure_recovery_s: pyRound(recoveryS, 2),
+    cost_usd: roundHalfEven(asFloat(row["cost_usd"]), 4),
+    subagent_cost_usd: roundHalfEven(asFloat(row["subagent_cost_usd"]), 4),
+    total_duration_s: roundHalfEven(totalDur, 2),
+    failure_recovery_s: roundHalfEven(recoveryS, 2),
     failure_recovery_share_pct: pct(recoveryS, totalDur),
   };
 }
@@ -98,9 +98,9 @@ export function formatHarnessRow(row: SqlRow): SummaryHarnessRow {
     ),
     total_tokens: asInt(row["total_tokens"]),
     subagent_tokens: asInt(row["subagent_tokens"]),
-    cost_usd: pyRound(asFloat(row["cost_usd"]), 4),
-    total_duration_s: pyRound(asFloat(row["total_duration_s"]), 2),
-    failure_recovery_s: pyRound(asFloat(row["failure_recovery_s"]), 2),
+    cost_usd: roundHalfEven(asFloat(row["cost_usd"]), 4),
+    total_duration_s: roundHalfEven(asFloat(row["total_duration_s"]), 2),
+    failure_recovery_s: roundHalfEven(asFloat(row["failure_recovery_s"]), 2),
   };
 }
 
@@ -130,9 +130,9 @@ export function formatBucketRow(
     frustrated_pct: pct(asInt(row["frustrated_n"]), corrDen),
     total_tokens: asInt(row["total_tokens"]),
     subagent_tokens: asInt(row["subagent_tokens"]),
-    cost_usd: pyRound(asFloat(row["cost_usd"]), 4),
-    total_duration_s: pyRound(asFloat(row["total_duration_s"]), 2),
-    failure_recovery_s: pyRound(asFloat(row["failure_recovery_s"]), 2),
+    cost_usd: roundHalfEven(asFloat(row["cost_usd"]), 4),
+    total_duration_s: roundHalfEven(asFloat(row["total_duration_s"]), 2),
+    failure_recovery_s: roundHalfEven(asFloat(row["failure_recovery_s"]), 2),
     trend_state: trend ? trend.trend_state : "insufficient_history",
     priority_route: trend ? trend.priority_route : "hold_low_n",
     rate_ratio: trend ? trend.rate_ratio : null,

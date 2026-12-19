@@ -14,7 +14,7 @@ import {
   isRecord,
   isSequence,
   normalizeObservationDate,
-  pyGetStr,
+  getStringField,
 } from "./theme-extracts-shared";
 import { parseIsoUtc } from "./themes";
 
@@ -79,10 +79,10 @@ export function faultLinkagesFromExtract(
       const rawWin = rec["windows"];
       const windows: ExtractRecord = isRecord(rawWin) ? rawWin : {};
       out.push({
-        commit_sha: pyGetStr(rec, "commit_sha", ""),
-        commit_ts: pyGetStr(rec, "commit_ts", ""),
-        file_path: pyGetStr(rec, "file_path", ""),
-        qualified_name: pyGetStr(rec, "qualified_name", ""),
+        commit_sha: getStringField(rec, "commit_sha", ""),
+        commit_ts: getStringField(rec, "commit_ts", ""),
+        file_path: getStringField(rec, "file_path", ""),
+        qualified_name: getStringField(rec, "qualified_name", ""),
         fault_7d: windowHasFault(windows["7d"]),
         fault_30d: windowHasFault(windows["30d"]),
         monotonic_complexity_ratchet:

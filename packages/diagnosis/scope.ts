@@ -46,7 +46,7 @@ import {
 import {
   asFloat,
   asInt,
-  pyRound,
+  roundHalfEven,
   queryRows,
   validateDb,
   validatePositive,
@@ -128,7 +128,7 @@ function normalizeInventoryRow(raw: SqlRow): InventoryRow {
     tasks: asInt(raw["tasks"]),
     source_edit_tasks: asInt(raw["source_edit_tasks"]),
     verify_calls: asInt(raw["verify_calls"]),
-    cost_usd: pyRound(asFloat(raw["cost_usd"]), 4),
+    cost_usd: roundHalfEven(asFloat(raw["cost_usd"]), 4),
     harnesses,
     min_date: String(raw["min_date"] ?? ""),
     max_date: String(raw["max_date"] ?? ""),

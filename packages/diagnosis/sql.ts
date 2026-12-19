@@ -49,8 +49,7 @@ function decodeFloat64(value: number): {
   };
 }
 
-/** Exact IEEE-754 binary64 decimal round-half-to-even matching Python's `round(x, digits)`. */
-export function pyRound(value: number, digits = 0): number {
+export function roundHalfEven(value: number, digits = 0): number {
   if (!Number.isFinite(value)) return value;
   if (value === 0) return 0;
   const { neg, mant, exp2 } = decodeFloat64(value);
@@ -119,7 +118,7 @@ export function asOptFloat(value: unknown): number | null {
 
 export function asInt(value: unknown, defaultVal = 0): number {
   const numeric = asOptFloat(value);
-  return numeric === null ? defaultVal : pyRound(numeric, 0);
+  return numeric === null ? defaultVal : roundHalfEven(numeric, 0);
 }
 
 export function asFloat(value: unknown, defaultVal = 0.0): number {

@@ -9,7 +9,7 @@ import {
   type TrendWindowMode,
   selectActiveDayWindowsWithAsOf,
 } from "../core/trends";
-import { compareCodePoint, pyRound } from "./sql";
+import { compareCodePoint, roundHalfEven } from "./sql";
 import { type RollupTotals, portfolioThemePair } from "./summary-theme-meta";
 
 const DAY_MS = 86_400_000;
@@ -115,7 +115,7 @@ export function bucketPocketSummary(
     return {
       qualifying_projects: 1,
       best_bucket: best[0],
-      best_rate: pyRound(best[1], 6),
+      best_rate: roundHalfEven(best[1], 6),
       worst_bucket: null,
       worst_rate: null,
       spread_pp: 0.0,
@@ -128,7 +128,7 @@ export function bucketPocketSummary(
     return {
       qualifying_projects: qualified.length,
       best_bucket: best[0],
-      best_rate: pyRound(best[1], 6),
+      best_rate: roundHalfEven(best[1], 6),
       worst_bucket: null,
       worst_rate: null,
       spread_pp: 0.0,
@@ -137,10 +137,10 @@ export function bucketPocketSummary(
   return {
     qualifying_projects: qualified.length,
     best_bucket: best[0],
-    best_rate: pyRound(best[1], 6),
+    best_rate: roundHalfEven(best[1], 6),
     worst_bucket: worst[0],
-    worst_rate: pyRound(worst[1], 6),
-    spread_pp: pyRound(100.0 * (worst[1] - best[1]), 2),
+    worst_rate: roundHalfEven(worst[1], 6),
+    spread_pp: roundHalfEven(100.0 * (worst[1] - best[1]), 2),
   };
 }
 
@@ -177,7 +177,7 @@ export function portfolioThemeExtras(
     return {
       errored_spend_share:
         totUsd > 0.0
-          ? pyRound((pocketTotals["errored_cost_usd"] ?? 0.0) / totUsd, 6)
+          ? roundHalfEven((pocketTotals["errored_cost_usd"] ?? 0.0) / totUsd, 6)
           : null,
     };
   }
@@ -186,7 +186,10 @@ export function portfolioThemeExtras(
     return {
       unattributed_rate:
         totTasks > 0.0
-          ? pyRound((pocketTotals["_unattributed_tasks"] ?? 0.0) / totTasks, 6)
+          ? roundHalfEven(
+              (pocketTotals["_unattributed_tasks"] ?? 0.0) / totTasks,
+              6,
+            )
           : null,
     };
   }

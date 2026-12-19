@@ -17,14 +17,14 @@ import * as sqlMod from "./sql";
 import * as summaryMod from "./summary";
 
 describe("sql, filters, and attribution-guard", () => {
-  it("validates identifiers, rounds like Python, and paginates cursors", async () => {
+  it("validates identifiers, rounds half-to-even, and paginates cursors", async () => {
     expect(sqlMod.validateDb("introspection")).toBe("introspection");
     expect(() => sqlMod.validateDb("bad-db")).toThrow("invalid database");
     expect(() => sqlMod.validatePositive("days", 0)).toThrow("must be >= 1");
     expect(sqlMod.asInt(2.5)).toBe(2);
     expect(sqlMod.asInt(3.5)).toBe(4);
-    expect(sqlMod.pyRound(8.12345, 4)).toBe(8.1235);
-    expect(sqlMod.pyRound(1.005, 2)).toBe(1);
+    expect(sqlMod.roundHalfEven(8.12345, 4)).toBe(8.1235);
+    expect(sqlMod.roundHalfEven(1.005, 2)).toBe(1);
     expect(sqlMod.asInt("  ", 7)).toBe(7);
     expect(sqlMod.asOptFloat(Number.NaN)).toBeNull();
     expect(sqlMod.asFloat("1.25")).toBe(1.25);

@@ -5,7 +5,8 @@
  * Pure ES2022 / Node >=18 compatible with zero third-party dependencies.
  */
 
-import { roundHalfEven, splitLines } from "./ast-metrics-types";
+import { splitLines } from "./ast-metrics-types";
+import { compareCodePoint as compareCodePoints, roundHalfEven } from "./sql";
 
 export const COCHANGE_WINDOW_DAYS = 90;
 export const COCHANGE_WINDOW_SECONDS = COCHANGE_WINDOW_DAYS * 86_400;
@@ -45,10 +46,6 @@ export type GitRunner = (
 
 const COMMIT_PREFIX = "__COMMIT__";
 const INT_RE = /^[+-]?\d+$/;
-
-function compareCodePoints(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
 
 function normalizePath(raw: string): string {
   let cleaned = raw.trim().replaceAll("\\", "/");

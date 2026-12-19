@@ -25,7 +25,7 @@ import {
   type GateName,
   type RepoBaselineSnapshot,
 } from "./scope-baseline-classify";
-import { pyRound } from "./sql";
+import { roundHalfEven } from "./sql";
 
 export {
   GATE_NAMES,
@@ -161,7 +161,7 @@ export function sampleCheckpoints(
   const lastIndex = daily.length - 1;
   const indexSet = new Set<number>();
   for (let step = 0; step < maxCheckpoints; step += 1) {
-    indexSet.add(pyRound((step * lastIndex) / (maxCheckpoints - 1), 0));
+    indexSet.add(roundHalfEven((step * lastIndex) / (maxCheckpoints - 1), 0));
   }
   const indices = [...indexSet].sort((a, b) => a - b);
   return indices.map((idx) => daily[idx]!);

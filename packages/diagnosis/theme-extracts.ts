@@ -23,8 +23,8 @@ import {
   isRecord,
   isSequence,
   itemTs,
-  pyGetStr,
-  pyTruthyStr,
+  getStringField,
+  getTruthyString,
 } from "./theme-extracts-shared";
 
 export * from "./theme-extracts-code";
@@ -48,7 +48,7 @@ export function eventMatchesBucket(
   targetBucket: string,
   extractBucket: string,
 ): boolean {
-  const evBucket = pyTruthyStr(ev, "project_bucket", "").trim();
+  const evBucket = getTruthyString(ev, "project_bucket", "").trim();
   return evBucket ? evBucket === targetBucket : targetBucket === extractBucket;
 }
 
@@ -66,7 +66,7 @@ export function extractBridgeBuckets(
     if (!isSequence(events)) continue;
     for (const ev of events) {
       if (!isRecord(ev)) continue;
-      const evBucket = pyTruthyStr(ev, "project_bucket", "").trim();
+      const evBucket = getTruthyString(ev, "project_bucket", "").trim();
       if (evBucket) out.add(evBucket);
     }
   }
@@ -78,12 +78,12 @@ function normalizeBridgeEvent(
   bridgeName: string,
   isRails: boolean,
 ): MutableExtractRecord {
-  const dec = pyGetStr(ev, "decision", "").toLowerCase();
+  const dec = getStringField(ev, "decision", "").toLowerCase();
   const src = isRails
-    ? pyTruthyStr(ev, "rule_id", "") ||
-      pyTruthyStr(ev, "hook_event", "") ||
+    ? getTruthyString(ev, "rule_id", "") ||
+      getTruthyString(ev, "hook_event", "") ||
       "unknown"
-    : pyTruthyStr(ev, "policy", "") || "unknown";
+    : getTruthyString(ev, "policy", "") || "unknown";
   return {
     source: `${bridgeName}:${src}`,
     blocked: BLOCKED_DECISIONS.has(dec),
@@ -233,7 +233,9 @@ export function indexExtractInputs(
   }
   for (const [rawKey, payload] of entries) {
     if (!isRecord(payload)) continue;
-    const bName = (rawKey || pyTruthyStr(payload, "project_bucket", "")).trim();
+    const bName = (
+      rawKey || getTruthyString(payload, "project_bucket", "")
+    ).trim();
     if (bName) indexed[bName] = payload;
     if (!seenRefs.has(payload)) {
       seenRefs.add(payload);

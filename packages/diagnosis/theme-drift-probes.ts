@@ -4,7 +4,7 @@
  * Parity port of probe helpers in `src/agent_introspection/diagnosis/theme_drift.py`.
  */
 
-import { type SqlRow, asInt, asOptFloat, pyRound } from "./sql";
+import { type SqlRow, asInt, asOptFloat, roundHalfEven } from "./sql";
 
 export interface ProbeEntrySummary {
   probe_id: string;
@@ -48,7 +48,7 @@ export function strOr(value: unknown, fallback: string): string {
 }
 
 function optRound4(value: number | null): number | null {
-  return value !== null ? pyRound(value, 4) : null;
+  return value !== null ? roundHalfEven(value, 4) : null;
 }
 
 /** Resolve effective model name from `model` or `response_model`. */
@@ -75,7 +75,7 @@ export function formatProbeEntry(
   const baseRate = baseRuns > 0 ? asOptFloat(row["baseline_pass_rate"]) : null;
   const delta =
     recRate !== null && baseRate !== null
-      ? pyRound(recRate - baseRate, 4)
+      ? roundHalfEven(recRate - baseRate, 4)
       : null;
   const entry: ProbeEntrySummary = {
     probe_id: strOr(row["probe_id"], ""),
@@ -141,7 +141,9 @@ export function summarizeBucketProbes(
     total_runs: totalRuns,
     completed_runs: totalCompleted,
     pass_rate:
-      totalCompleted > 0 ? pyRound(weightedPass / totalCompleted, 4) : null,
+      totalCompleted > 0
+        ? roundHalfEven(weightedPass / totalCompleted, 4)
+        : null,
     probes: probesOut,
   };
 }

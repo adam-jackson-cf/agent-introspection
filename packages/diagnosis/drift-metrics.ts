@@ -34,7 +34,7 @@ import {
   asInt,
   asOptFloat,
   compareCodePoint,
-  pyRound,
+  roundHalfEven,
 } from "./sql";
 
 export * from "./drift-specs";
@@ -101,10 +101,11 @@ export function scalarDelta(
 ): ScalarDelta {
   const rVal = roundOpt(recent, 4);
   const bVal = roundOpt(baseline, 4);
-  const delta = rVal !== null && bVal !== null ? pyRound(rVal - bVal, 4) : null;
+  const delta =
+    rVal !== null && bVal !== null ? roundHalfEven(rVal - bVal, 4) : null;
   const pctChange =
     delta !== null && bVal !== null && bVal !== 0.0
-      ? pyRound((100.0 * delta) / bVal, 2)
+      ? roundHalfEven((100.0 * delta) / bVal, 2)
       : null;
   return { recent: rVal, baseline: bVal, delta, pct_change: pctChange };
 }
@@ -223,8 +224,8 @@ export function driftControlCharts(
       baselineStd: std,
     });
     charts[metric] = {
-      baseline_mean: baseVals.length > 0 ? pyRound(mean, 4) : null,
-      baseline_std: baseVals.length > 0 ? pyRound(std, 4) : null,
+      baseline_mean: baseVals.length > 0 ? roundHalfEven(mean, 4) : null,
+      baseline_std: baseVals.length > 0 ? roundHalfEven(std, 4) : null,
       baseline_days: baseVals.length,
       recent_days: recSeries.length,
       cusum,

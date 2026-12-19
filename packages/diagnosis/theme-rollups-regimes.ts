@@ -145,8 +145,7 @@ function markerKeyStr(
   key: string,
 ): string {
   const val = marker[key];
-  if (val === undefined) return "";
-  if (val === null) return "None";
+  if (val === undefined || val === null) return "";
   return String(val);
 }
 

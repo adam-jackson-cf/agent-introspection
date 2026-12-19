@@ -197,16 +197,24 @@ export function validateCollectorUrl(url: string, field: string): string {
   return url;
 }
 
-export const ALLOWED_ROOT_KEYS: ReadonlySet<string> = new Set([
+const ACTIVE_ROOT_KEYS = [
   "signoz",
   "harnesses",
   "labels",
   "machine",
   "dashboard",
+] as const;
+
+const IGNORED_RETIRED_ROOT_KEYS = [
   "database",
   "drafting",
   "experimental",
   "hooks",
+] as const;
+
+export const ALLOWED_ROOT_KEYS: ReadonlySet<string> = new Set([
+  ...ACTIVE_ROOT_KEYS,
+  ...IGNORED_RETIRED_ROOT_KEYS,
 ]);
 export const MACHINE_KEYS: ReadonlySet<string> = new Set([
   "role",
