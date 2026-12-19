@@ -2,18 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
 const TRAILING_COMMA_RE = /,(\s*[}\]])/g;
-const IGNORED_DIRS = new Set([
-  ".git",
-  ".mypy_cache",
-  ".pytest_cache",
-  ".ruff_cache",
-  ".tox",
-  ".venv",
-  "__pycache__",
-  "dist",
-  "node_modules",
-  "venv",
-]);
+const IGNORED_DIRS = new Set([".git", "dist", "node_modules"]);
 
 export class BunLockError extends Error {
   constructor(message: string) {

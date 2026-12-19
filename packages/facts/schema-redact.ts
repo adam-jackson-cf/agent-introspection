@@ -218,32 +218,6 @@ export function redactSqlParts(): Record<string, string> {
   ];
   const parts: Record<string, string> = {
     exposure_combined_pattern: sqlLit(combinedExposure),
-    exposure_fixture_marker_pattern: sqlLit(
-      redact.EXPOSURE_FIXTURE_MARKER_PATTERN,
-    ),
-    exposure_exclude_prefixed_key: sqlLit(redact.PREFIXED_KEY_EXCLUDE_PATTERN),
-    exposure_exclude_kv_secret: sqlLit(redact.KV_SECRET_EXCLUDE_PATTERN),
-    exposure_exclude_email_noreply: sqlLit(
-      redact.EMAIL_NOREPLY_EXCLUDE_PATTERN,
-    ),
-    exposure_exclude_email_git_header: sqlLit(
-      redact.EMAIL_GIT_HEADER_LINE_PATTERN,
-    ),
-    exposure_cli_strip_prefix_pattern: sqlLit(
-      redact.CLI_BASIC_AUTH_STRIP_PREFIX_PATTERN,
-    ),
-    exposure_cli_strip_non_dest_pattern: sqlLit(
-      redact.CLI_BASIC_AUTH_STRIP_NON_DEST_PATTERN,
-    ),
-    exposure_cli_bool_flag_pattern: sqlLit(
-      redact.CLI_BASIC_AUTH_BOOL_FLAG_PATTERN,
-    ),
-    exposure_cli_loopback_dest_pattern: sqlLit(
-      redact.CLI_BASIC_AUTH_LOOPBACK_DEST_PATTERN,
-    ),
-    exposure_cli_proxy_user_pattern: sqlLit(
-      redact.CLI_BASIC_AUTH_PROXY_USER_PATTERN,
-    ),
     exposure_scan_cli_basic_auth_logs: sqlCliBasicAuthScan("cli_exposure_text"),
     exposure_scan_cli_basic_auth_spans:
       sqlCliBasicAuthScan("raw_exposure_text"),
@@ -254,7 +228,6 @@ export function redactSqlParts(): Record<string, string> {
   };
   for (const [kind, pattern] of redact.EXPOSURE_KIND_PATTERNS) {
     const patternLit = sqlLit(pattern);
-    parts[`exposure_pattern_${kind}`] = patternLit;
     if (kind === "email") {
       parts["exposure_scan_email"] = sqlEmailScan(
         "raw_exposure_text",

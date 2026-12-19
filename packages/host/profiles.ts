@@ -39,8 +39,6 @@ import {
   expandConfigPath,
   exportContext,
   renderValue,
-  resolveConfigPaths,
-  transportContext,
   type ConfigFile,
   type Profile,
   type Setting,
@@ -56,7 +54,6 @@ import {
   EXPORTERS,
   FILE_FORMATS,
   HOOK_ADAPTERS,
-  PACKAGE,
   PROFILE_STATUSES,
   ROOT_MODES,
   SCHEMA,
@@ -74,7 +71,6 @@ export {
   OTLP_HTTP_PROTOCOL,
   OTLP_PORTS,
   OTLP_PROTOCOLS,
-  PACKAGE,
   PROFILE_STATUSES,
   ProfileError,
   ROOT_MODES,
@@ -96,10 +92,8 @@ export {
   parseProfile,
   registerProfileAssets,
   renderValue,
-  resolveConfigPaths,
   resolveProfileAssetDir,
   setProfileAssets,
-  transportContext,
   validateProfiles,
   type BinaryLocator,
   type ConfigFile,
@@ -163,8 +157,6 @@ export function resolveProfile(
   const names = known.flatMap((p) => p.aliases).join(", ");
   throw new ProfileError(`unknown harness profile ${name}; known: ${names}`);
 }
-
-export const profileFor = resolveProfile;
 
 export function listProfiles(
   enabled: readonly string[] | null = null,

@@ -150,7 +150,7 @@ run_install() {
   start_test_clickhouse
   scan tracked "${bun_deferred_globs[@]}"
   if ((${#scanned[@]} == 0)); then
-    echo 'No deferred dashboard tests found' >&2
+    echo 'No deferred tests found' >&2
     return 1
   fi
   bun test --timeout 180000 "${scanned[@]/#/./}"

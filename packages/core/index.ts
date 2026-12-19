@@ -17,7 +17,6 @@ export {
 } from "./command-shape";
 export * from "./config";
 export {
-  FORMATS,
   NEW_FILE_MODE,
   ConfigFileError,
   renderJson,
@@ -27,7 +26,6 @@ export {
   updateDotenv,
   readTable,
   updateTable,
-  updateText,
   backup,
   backupFile,
   atomicWrite,

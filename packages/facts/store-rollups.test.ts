@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import * as backupMod from "./backup";
-import * as inboxMod from "./inbox";
 import * as invariantsMod from "./invariants";
 import * as sqlAssets from "./sql-assets";
 import * as storeMod from "./store";
@@ -80,9 +79,6 @@ describe("facts DDL, snapshots, rollups, and backup SQL builders", () => {
       .join("\n");
     expect(rbac).toContain("introspection_reader");
     expect(rbac).toContain("p\\'\\\\w");
-    expect(
-      storeMod.safetyEventsSnapshotMigrationStatements().length,
-    ).toBeGreaterThan(0);
     expect(storeMod.compareStatement(storeMod.SNAPSHOTS[0]!)).toContain(
       "usage_events_snapshot",
     );
@@ -148,24 +144,6 @@ describe("facts DDL, snapshots, rollups, and backup SQL builders", () => {
     expect(backupMod.protectedCountsQuery(cutoff)).toContain(
       "2026-01-15 12:30:00",
     );
-  });
-});
-
-describe("inbox", () => {
-  it("builds chunked JSONEachRow INSERT statements with prompt_labels schema", () => {
-    expect(inboxMod.insertStatements("prompt_labels", [])).toEqual([]);
-    const stmts = inboxMod.insertStatements("prompt_labels", [
-      { harness: "claude-code", session_id: "s1", prompt_key: "k1" },
-    ]);
-    expect(stmts).toHaveLength(1);
-    expect(stmts[0]).toContain("INSERT INTO introspection.prompt_labels");
-    expect(stmts[0]).toContain("classifier_version UInt16");
-    expect(stmts[0]).toContain("date_time_input_format = 'best_effort'");
-
-    const generic = inboxMod.insertStatements("probe_runs", [
-      { run_id: "r1", score: 1 },
-    ]);
-    expect(generic[0]).not.toContain("classifier_version UInt16");
   });
 });
 

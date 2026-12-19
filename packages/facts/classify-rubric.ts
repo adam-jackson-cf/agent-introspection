@@ -7,8 +7,7 @@
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { resolve } from "node:path";
 
 import { canonicalJsonStringify } from "../core/egress";
 import {
@@ -70,12 +69,6 @@ export function questionVersion(questions: QuestionMap): string {
 }
 
 export const QUESTION_VERSION: string = questionVersion(QUESTIONS);
-
-const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
-export const THRESHOLDS_PATH: string = resolve(
-  MODULE_DIR,
-  "prompt_label_thresholds.json",
-);
 
 /** Load the enforced Jev threshold configuration table from overrides or disk. */
 export function loadThresholds(path?: string): ThresholdsTable {

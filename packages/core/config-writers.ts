@@ -45,7 +45,7 @@ export {
   type TableUpdate,
 };
 
-export const FORMATS = ["json", "toml", "dotenv"] as const;
+const FORMATS = ["json", "toml", "dotenv"] as const;
 export type ConfigFormat = (typeof FORMATS)[number];
 export const NEW_FILE_MODE = 0o600;
 
@@ -239,8 +239,6 @@ export function updateTable(
   }
   return updateToml(text, table, values);
 }
-
-export const updateText = updateTable;
 
 const pad2 = (n: number): string => String(n).padStart(2, "0");
 const pad3 = (n: number): string => String(n).padStart(3, "0");

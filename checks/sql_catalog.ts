@@ -25,7 +25,6 @@ export const FACTS_SQL_DIR = "packages/facts/sql";
 export const DDL_FILES = [
   "001_tables.sql",
   "002_registry.sql",
-  "002_snapshots.sql",
   "006_rollups.sql",
 ] as const;
 

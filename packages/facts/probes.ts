@@ -30,14 +30,13 @@ import {
   type ProbeRunConfig,
   type ProbeRunSummary,
 } from "./probes-exec";
-import { probeHistory, storeProbeRuns } from "./probes-history";
+import { storeProbeRuns } from "./probes-history";
 import { buildProbeRunRow, liveResultFromRow } from "./probes-rows";
 
 export * from "./probe-fixtures";
 export * from "./probes-exec";
 export * from "./probes-history";
 export { buildProbeRunRow } from "./probes-rows";
-export const history = probeHistory;
 
 export interface RunProbesOptions {
   readonly executor?: Executor | undefined;

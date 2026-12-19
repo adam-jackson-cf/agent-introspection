@@ -34,15 +34,6 @@ export function formatUtcDateTime(dt: Date): string {
   );
 }
 
-/** Render an arbitrary SQL asset with `{placeholder}` substitutions. */
-export function renderSql(
-  fileName: string,
-  values: Readonly<Record<string, string>> = {},
-): string {
-  const template = loadSqlAsset(fileName);
-  return Object.keys(values).length === 0 ? template : fill(template, values);
-}
-
 export function commandShapeSql(): string {
   return fill(loadSqlAsset("command_shape.sql"), commandShapeSqlParts());
 }

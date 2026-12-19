@@ -7,58 +7,23 @@
 import { insertChunks, sqlString } from "../core/clickhouse";
 import { MAX_ATTEMPTS } from "./classify-http";
 import { CLASSIFIER_VERSION, QUESTION_VERSION } from "./classify-rubric";
+import {
+  SERVICE_ALIASES,
+  canonicalServiceName,
+  canonicalServiceSql,
+  serviceNamesWithAliases,
+} from "./registry";
 
 export const DATABASE = "introspection";
 export const ATTEMPT_KEY_SEP = "#attempt:";
 const RAW_LOG_SERVICE_EXPR = "resource.`service.name`::String";
 
-export const SERVICE_ALIASES: Readonly<Record<string, string>> = {
-  "Codex Desktop": "codex-app-server",
+export {
+  SERVICE_ALIASES,
+  canonicalServiceName,
+  canonicalServiceSql,
+  serviceNamesWithAliases,
 };
-
-/** Map raw telemetry service names to their canonical harness identifier. */
-export function canonicalServiceName(serviceName: string): string {
-  return SERVICE_ALIASES[serviceName] ?? serviceName;
-}
-
-/** Build a ClickHouse SQL expression normalizing aliased service names. */
-export function canonicalServiceSql(expr: string): string {
-  const entries = Object.entries(SERVICE_ALIASES);
-  if (entries.length === 0) return expr;
-  if (entries.length === 1) {
-    const [raw, canonical] = entries[0] ?? ["", ""];
-    return `if((${expr}) = ${sqlString(raw)}, ${sqlString(canonical)}, (${expr}))`;
-  }
-  const arms = entries
-    .map(
-      ([raw, canonical]) =>
-        `(${expr}) = ${sqlString(raw)}, ${sqlString(canonical)}`,
-    )
-    .join(", ");
-  return `multiIf(${arms}, (${expr}))`;
-}
-
-/** Expand canonical service names to include any configured raw aliases. */
-export function serviceNamesWithAliases(
-  canonicalNames: readonly string[],
-): string[] {
-  const canonicalSet = new Set(canonicalNames);
-  const result: string[] = [];
-  const seen = new Set<string>();
-  for (const name of canonicalNames) {
-    if (!seen.has(name)) {
-      seen.add(name);
-      result.push(name);
-    }
-  }
-  for (const [raw, canonical] of Object.entries(SERVICE_ALIASES)) {
-    if (canonicalSet.has(canonical) && !seen.has(raw)) {
-      seen.add(raw);
-      result.push(raw);
-    }
-  }
-  return result;
-}
 
 /** Format a versioned attempt key used when a relabel fails so existing labels survive. */
 export function attemptPromptKey(
@@ -159,9 +124,6 @@ LIMIT {limit}
 FORMAT JSONEachRow
 `;
 }
-
-export const PENDING_QUERY: string = buildQueryTemplate(false);
-export const RELABEL_QUERY: string = buildQueryTemplate(true);
 
 export const PROMPT_LABELS_STRUCTURE =
   "harness String, session_id String, prompt_key String, prompt_id String, " +

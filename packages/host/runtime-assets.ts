@@ -191,6 +191,3 @@ export function loadRuntimeAsset(name: string): string {
     `runtime asset ${JSON.stringify(safeName)} not found in ${dirs.join(", ") || PRIMARY_REL_PATH}`,
   );
 }
-
-/** Alias matching Python `telemetry_install.packaged_bundle`. */
-export const packagedBundle = loadRuntimeAsset;

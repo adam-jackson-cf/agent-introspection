@@ -6,7 +6,7 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { packagedBundle } from "./runtime-assets";
+import { loadRuntimeAsset } from "./runtime-assets";
 import { RELAY_BUNDLE } from "./runtime-constants";
 import { resolveRelayConfigPath } from "./telemetry-install-config";
 import {
@@ -202,7 +202,7 @@ export function installRelayBundle(
   options: RelayInstallOptions,
 ): ManagedFileResult {
   const target = join(options.home, RELAY_REL_PATH);
-  return writeManagedFile(target, packagedBundle(RELAY_BUNDLE), 0o755, {
+  return writeManagedFile(target, loadRuntimeAsset(RELAY_BUNDLE), 0o755, {
     dryRun: options.dryRun,
   });
 }
@@ -301,7 +301,7 @@ export function installGatewayBundle(
   const target = join(opts.home, GATEWAY_REL_PATH);
   const bundleRes = writeManagedFile(
     target,
-    packagedBundle("gateway.mjs"),
+    loadRuntimeAsset("gateway.mjs"),
     0o755,
     { dryRun: opts.dryRun },
   );

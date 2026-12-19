@@ -47,7 +47,7 @@ async function terminateGroup(
 }
 
 function formatSeconds(seconds: number): string {
-  return Number.isInteger(seconds) ? String(seconds) : String(seconds);
+  return String(seconds);
 }
 
 interface WaitResult {

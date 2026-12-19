@@ -16,7 +16,6 @@ import {
 } from "./profiles-paths";
 
 export const SCHEMA = "agent-introspection.harness-profile/1";
-export const PACKAGE = "agent_introspection.host.harness_profiles";
 export const PROFILE_STATUSES = ["registered", "candidate"] as const;
 export const EXPORTERS = ["agy-otel"] as const;
 export const HOOK_ADAPTERS = ["claude-code", "omp"] as const;

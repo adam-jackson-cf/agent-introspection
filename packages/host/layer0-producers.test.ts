@@ -80,8 +80,8 @@ describe("profiles parity & contracts", () => {
         "omp",
         "opencode",
       ]);
-      expect(profiles.profileFor("oh-my-pi", all).key).toBe("omp");
-      expect(() => profiles.profileFor("nope", all)).toThrow(
+      expect(profiles.resolveProfile("oh-my-pi", all).key).toBe("omp");
+      expect(() => profiles.resolveProfile("nope", all)).toThrow(
         profiles.ProfileError,
       );
     } finally {
@@ -96,8 +96,8 @@ describe("profiles parity & contracts", () => {
     );
     expect(profiles.expandConfigPath("$EMPTY/a", env, "/h")).toBeNull();
 
-    const codex = profiles.profileFor("codex");
-    const ctx = profiles.transportContext(codex, "http://studio.example:4318/");
+    const codex = profiles.resolveProfile("codex");
+    const ctx = profiles.exportContext(codex, "http://studio.example:4318/");
     const exp = codex.settings.find((s) => s.key === "exporter")!;
     const grpc = {
       exporter: { "otlp-grpc": { endpoint: "http://Studio.example:4317" } },
@@ -120,7 +120,7 @@ describe("profiles parity & contracts", () => {
         "Library/Application Support/orca/codex-accounts/a/home",
       );
       mkdirSync(orca, { recursive: true });
-      const paths = profiles.resolveConfigPaths(codex.configFiles[0]!, {}, tmp);
+      const paths = profiles.configPaths(codex.configFiles[0]!, {}, tmp);
       expect(paths).toEqual([
         join(tmp, ".codex/config.toml"),
         join(orca, "config.toml"),

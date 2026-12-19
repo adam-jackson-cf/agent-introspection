@@ -199,29 +199,6 @@ export function readerRoleStatements(
   return statements;
 }
 
-export function safetyEventsSnapshotMigrationStatements(
-  database = DATABASE,
-): string[] {
-  const safeDb = validateIdentifier(database, "database");
-  const tables = ["safety_events_history", "safety_events_recent"] as const;
-  const columns = [
-    "snippet String DEFAULT ''",
-    "targets Array(String) DEFAULT []",
-    "exposure_tier LowCardinality(String) DEFAULT 'compromise'",
-    "call_id String DEFAULT ''",
-    "rule_id String DEFAULT ''",
-  ] as const;
-  const statements: string[] = [];
-  for (const table of tables) {
-    for (const column of columns) {
-      statements.push(
-        `ALTER TABLE IF EXISTS ${safeDb}.${table} ADD COLUMN IF NOT EXISTS ${column}`,
-      );
-    }
-  }
-  return statements;
-}
-
 export function compareStatement(snapshot: Snapshot): string {
   const base = `${DATABASE}.${snapshot.view}`;
   const column = snapshot.time_column;

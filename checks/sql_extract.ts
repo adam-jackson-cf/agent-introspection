@@ -170,33 +170,6 @@ function readStringChain(
   };
 }
 
-export function extractTsTemplates(text: string): [number, string][] {
-  const templates: [number, string][] = [];
-  let idx = 0;
-  let prev = "";
-  while (idx < text.length) {
-    const ch = text[idx]!;
-    if (isCommentStart(text, idx)) {
-      idx = skipComment(text, idx);
-    } else if (ch === "/" && REGEX_PREV_TOKENS.has(prev)) {
-      idx = skipRegex(text, idx);
-      prev = "/";
-    } else if (ch === '"' || ch === "'") {
-      idx = skipQuoted(text, idx);
-      prev = ch;
-    } else if (ch === "`") {
-      const [body, nextIdx] = scanTsTemplate(text, idx);
-      templates.push([lineNumberAt(text, idx), body]);
-      idx = nextIdx;
-      prev = "`";
-    } else {
-      if (!/\s/.test(ch)) prev = ch;
-      idx += 1;
-    }
-  }
-  return templates;
-}
-
 function skipWsAndComments(text: string, start: number): number {
   let idx = start;
   while (idx < text.length) {

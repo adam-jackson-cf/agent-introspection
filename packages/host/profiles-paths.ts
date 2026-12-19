@@ -206,8 +206,6 @@ export function configPaths(
   return [...base, ...globHomes(configFile, home), ...extras];
 }
 
-export const resolveConfigPaths = configPaths;
-
 export function renderValue(
   value: SettingValue,
   context: Readonly<Record<string, string>>,
@@ -243,5 +241,3 @@ export function exportContext(
     service_name: profile.serviceNames[0]!,
   };
 }
-
-export const transportContext = exportContext;

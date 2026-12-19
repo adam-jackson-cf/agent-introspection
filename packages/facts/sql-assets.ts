@@ -123,8 +123,6 @@ export function loadSqlAsset(name: string): string {
   return content;
 }
 
-export const readSqlAsset = loadSqlAsset;
-
 /** List available `.sql` asset filenames from overrides or disk. */
 export function listSqlAssets(): string[] {
   const names = new Set<string>();

@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { packagedBundle } from "./runtime-assets";
+import { loadRuntimeAsset } from "./runtime-assets";
 import {
   AGY_OTEL_FIX,
   agyOtelProblems,
@@ -142,13 +142,13 @@ export function wireOmpExtension(
   const filesRes = [
     writeManagedFile(
       join(managedDir, "activity.ts"),
-      packagedBundle("omp/activity.ts"),
+      loadRuntimeAsset("omp/activity.ts"),
       0o644,
       { dryRun },
     ),
     writeManagedFile(
       join(managedDir, "package.json"),
-      packagedBundle("omp/package.json"),
+      loadRuntimeAsset("omp/package.json"),
       0o644,
       { dryRun },
     ),

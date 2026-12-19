@@ -136,9 +136,7 @@ function isIncludedRuntimeAsset(
   }
   if (rel.startsWith("omp/")) {
     const base = rel.slice(rel.lastIndexOf("/") + 1);
-    return (
-      !base.startsWith(".") && !base.endsWith(".map") && !base.endsWith(".pyc")
-    );
+    return !base.startsWith(".") && !base.endsWith(".map");
   }
   return false;
 }
@@ -174,7 +172,7 @@ function collectRuntimeTree(
   const dir = relPrefix ? join(baseDir, relPrefix) : baseDir;
   if (!isDirectory(dir)) return;
   for (const entry of [...readdirSync(dir)].sort()) {
-    if (entry === "__pycache__" || entry.startsWith(".")) continue;
+    if (entry.startsWith(".")) continue;
     const rel = relPrefix ? `${relPrefix}/${entry}` : entry;
     visitRuntimeEntry(baseDir, rel, target, embedTelemetryBundles);
   }

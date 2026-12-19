@@ -333,4 +333,3 @@ export function snapshotRefreshers(
 
 export const RULE_ID_TOKEN_PATTERN = "^[A-Za-z0-9_.:/-]{1,64}$";
 export const READER_ROLE = "introspection_reader";
-export const READER_USER = "introspection_reader";

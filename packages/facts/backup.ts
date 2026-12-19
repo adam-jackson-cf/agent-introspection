@@ -165,6 +165,3 @@ export async function restoreFacts(
     total_rows: totalRows,
   };
 }
-
-export const backup = backupFacts;
-export const restore = restoreFacts;
