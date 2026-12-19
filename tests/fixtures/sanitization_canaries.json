@@ -8,6 +8,13 @@
       "exposure_kind": "kv_secret"
     },
     {
+      "name": "json_quoted_password_low_entropy",
+      "parts": ["error {\"password\": \"", "Sup3rSecretJsonVal99", "\"}"],
+      "forbidden_parts": ["Sup3rSecretJsonVal99"],
+      "python_kind": "kv_secret",
+      "exposure_kind": null
+    },
+    {
       "name": "spaced_password",
       "parts": ["error connect failed with password ", "my_spaced_secret_99", " on db"],
       "forbidden_parts": ["my_spaced_secret_99"],

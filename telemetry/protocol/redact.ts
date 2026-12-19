@@ -188,6 +188,23 @@ export const CREDENTIAL_FLAG_ARG_RE = new RegExp(
   "i",
 );
 
+const KV_SECRET_REDACT_RE = new RegExp(
+  `((?<![A-Za-z0-9_.-])(?![A-Za-z0-9_.-]*(?:error|exception)(?:\\\\?["'])?\\s*[=:])[A-Za-z0-9_.-]*${CRED_KEYWORD}[A-Za-z0-9_.-]*(?:\\\\?["'])?\\s*(?:[=:]|\\bis\\b)\\s*(?:(?:Bearer|Basic)\\s+)?)(${CRED_VALUE})`,
+  "gi",
+);
+
+// Keeps the scheme and the value's outer quotes; only the secret body is replaced.
+function redactKvSecretMatch(
+  _match: string,
+  prefix: string,
+  value: string,
+): string {
+  const quote = /^\\?["']/.exec(value)?.[0] ?? "";
+  const close =
+    quote && value.length > quote.length && value.endsWith(quote) ? quote : "";
+  return prefix + quote + "[REDACTED]" + close;
+}
+
 const PROSE_IS_SECRET_REDACT_RE = new RegExp(
   `((?<![A-Za-z0-9_.-])(?![A-Za-z0-9_.-]*(?:error|exception)(?:\\\\?["'])?\\s+is\\b)[A-Za-z0-9_.-]*${CRED_KEYWORD}[A-Za-z0-9_.-]*(?:\\\\?["'])?\\s+is\\s+)(?:(?:Bearer|Basic)\\s+)?${CRED_VALUE}`,
   "gi",
@@ -264,6 +281,7 @@ export function redactCoreSecrets(text: string, includeEmails = false): string {
   out = out.replace(PROSE_IS_SECRET_REDACT_RE, "$1[REDACTED]");
   out = out.replace(BEARER_REDACT_RE, "$1[REDACTED]");
   out = out.replace(SPACED_SECRET_REDACT_RE, "$1[REDACTED]");
+  out = out.replace(KV_SECRET_REDACT_RE, redactKvSecretMatch);
   if (includeEmails) out = out.replace(EMAIL_REDACT_RE, "[REDACTED]");
   return out;
 }
