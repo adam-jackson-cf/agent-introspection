@@ -1223,7 +1223,7 @@
               <circle cx="28" cy="92" r="7" fill="var(--det)"/>
               <text x="18" y="64" class="t-hd">0 · Edit Loop</text>
               <text x="18" y="116" class="t-sm">checks/run.sh --tier edit</text>
-              <text x="18" y="132" class="t-xs">18 static + T1 (120s)</text>
+              <text x="18" y="132" class="t-xs">16 static + T1 (120s)</text>
               <text x="18" y="146" class="t-xs">autofix via checks/fix.sh</text>
             </g>
 
@@ -1317,19 +1317,19 @@
                 </thead>
                 <tbody>
                   <tr class="data-row" tabindex="0" data-node-id="ver-static">
-                    <td><div class="row-title">18 Static &amp; Schema Gates</div><div class="node-meta">checks/static_gates.sh</div></td>
+                    <td><div class="row-title">16 Static &amp; Schema Gates</div><div class="node-meta">checks/static_gates.sh</div></td>
                     <td>Blocks toolchain drift, complexity rot, type errors, layer inversions, SQL typos/anti-patterns, stale bundles, and UI/CSS contract leaks before tests run.</td>
-                    <td><code>lock_parity</code>, <code>ruff</code> (complexity ≤10), <code>mypy --strict</code>, <code>architecture</code> 5-tier DAG, <code>sql_lint</code>, <span class="tip" tabindex="0" data-tip="sqlglot"><code>sql_schema</code></span> (sqlglot), <code>signal_refs</code>, <code>render_harnesses</code>, <code>telemetry_bundles</code>, <code>oxlint</code>, <code>tsc --strict</code>, <code>markdownlint</code>, <code>prettier</code>, <code>shellcheck</code>, <code>shfmt</code>, <code>dashboard_build</code>.</td>
+                    <td><code>lock_parity</code>, <code>architecture</code> 5-tier DAG, <code>sql_lint</code>, <span class="tip" tabindex="0" data-tip="sql-schema"><code>sql_schema</code></span> (TS AST), <code>signal_refs</code>, <code>render_harnesses</code>, <code>telemetry_bundles</code>, <code>cli_bundle</code>, <code>oxlint</code>, <code>tsc --noEmit</code>, <code>markdownlint</code>, <code>prettier</code>, <code>shellcheck</code>, <code>shfmt</code>, <code>dashboard_build</code>.</td>
                     <td>
                       <div class="stage-tags"><span class="stage-tag">Edit</span><span class="stage-tag">Commit</span><span class="stage-tag">CI</span></div>
-                      <div class="meter-note">0 warnings · 18 gates</div>
+                      <div class="meter-note">0 warnings · 16 gates</div>
                     </td>
                   </tr>
 
                   <tr class="data-row" tabindex="0" data-node-id="ver-t1">
-                    <td><div class="row-title">Deterministic T1 + Isolation Guards</div><div class="node-meta">Pytest + Bun + audit hooks</div></td>
+                    <td><div class="row-title">Deterministic T1 + Isolation Guards</div><div class="node-meta">Bun test + t1-guard.ts</div></td>
                     <td>Fast hermetic regression net that cannot flake on live sockets/subprocesses or accidentally mutate real developer dotfiles.</td>
-                    <td><strong>1,714</strong> Pytest T1 (≥85% line cov) + <strong>~507</strong> Dashboard Bun tests (≥74% fn / ≥84% line LCOV) + deferred syntax pre-check; <span class="tip" tabindex="0" data-tip="audit-hook"><code>tier_guard</code> &amp; <code>home_guard</code></span> + <code>t1-guard.ts</code> fail even caught I/O escapes.</td>
+                    <td>Pure offline Bun T1 suites across <code>packages/</code>, <code>migration/</code>, <code>checks/</code> + <strong>~539</strong> Dashboard Bun tests (≥74% fn / ≥84% line LCOV); <span class="tip" tabindex="0" data-tip="audit-hook"><code>t1-guard.ts</code></span> fails even caught I/O or socket escapes.</td>
                     <td>
                       <div class="stage-tags"><span class="stage-tag">Edit</span><span class="stage-tag">Commit</span><span class="stage-tag">CI</span></div>
                       <div class="meter-note">120s hard wall budget</div>
@@ -1337,9 +1337,9 @@
                   </tr>
 
                   <tr class="data-row" tabindex="0" data-node-id="ver-prop">
-                    <td><div class="row-title">Property-Based &amp; Stateful Suites</div><div class="node-meta">Hypothesis + fast-check</div></td>
-                    <td>Explores adversarial inputs hand-written examples miss — secret/path redaction bypasses, JSON↔Protobuf drift, NaN stats, and incremental rollup conservation bugs.</td>
-                    <td><strong>7</strong> seeded suites (<strong>26</strong> properties + <strong>1</strong> <code>RuleBasedStateMachine</code>): egress redaction, command-shape bypasses, filter/model/stats finiteness, OTLP scrubbing parity, and straddle-day ReplacingMergeTree rollup oracle parity.</td>
+                    <td><div class="row-title">Property-Based Suites</div><div class="node-meta">fast-check (seeded)</div></td>
+                    <td>Explores adversarial inputs hand-written examples miss — secret/path redaction bypasses, JSON↔Protobuf drift, NaN stats, and filter/model edge cases.</td>
+                    <td>Deterministic seeded <code>fast-check</code> suites across <code>dashboard/</code> and <code>telemetry/</code>: egress redaction, command-shape bypasses, filter/model/stats finiteness, and OTLP scrubbing parity.</td>
                     <td>
                       <div class="stage-tags"><span class="stage-tag">T1</span><span class="stage-tag">T2</span><span class="stage-tag">CI</span></div>
                       <div class="meter-note">fixed seeds · deterministic</div>
@@ -1347,7 +1347,7 @@
                   </tr>
 
                   <tr class="data-row" tabindex="0" data-node-id="ver-ch-local">
-                    <td><div class="row-title">Offline ClickHouse SQL Smoke</div><div class="node-meta">checks/clickhouse_local_smoke.py</div></td>
+                    <td><div class="row-title">Offline ClickHouse SQL Smoke</div><div class="node-meta">checks/clickhouse_local_smoke.ts</div></td>
                     <td>Catches ClickHouse-dialect analyzer errors (e.g. <code>ILLEGAL_AGGREGATION</code>, missing columns, invalid types) that static AST parsers cannot detect — without Docker.</td>
                     <td>Runs <span class="tip" tabindex="0" data-tip="clickhouse-local"><code>clickhouse local</code></span> over full <code>introspection</code> DDL + seeded 4-harness rows, executing <code>EXPLAIN</code> + <code>FORMAT Null</code> across every SQL view, exported dashboard query, and diagnosis builder.</td>
                     <td>
@@ -1359,7 +1359,7 @@
                   <tr class="data-row" tabindex="0" data-node-id="ver-t2">
                     <td><div class="row-title">T2 Headless Boundary Suites</div><div class="node-meta">Subprocesses · Loopback · Hooks</div></td>
                     <td>Verifies real OS boundaries: Node-only enterprise laptop install, git worktree hooks, loopback OTLP proxy/gateway auth, spool crash recovery, and multiprocess parity.</td>
-                    <td><strong>64</strong> Pytest <code>@pytest.mark.boundary</code> tests + <strong>15</strong> Telemetry Bun suites (<strong>115</strong> tests) covering relay spool/proxy/CONNECT/scrubber, gateway enrichment, and Node-only producer journeys.</td>
+                    <td><strong>17</strong> Telemetry Bun suites (<strong>124</strong> tests) + Node.js ≥18 CLI bundle boundary suites covering relay spool/proxy/CONNECT/scrubber, gateway enrichment, and Node-only producer journeys.</td>
                     <td>
                       <div class="stage-tags"><span class="stage-tag">Commit</span><span class="stage-tag">T2</span><span class="stage-tag">CI</span></div>
                       <div class="meter-note">affected on commit · full in CI</div>
@@ -1377,7 +1377,7 @@
                   </tr>
 
                   <tr class="data-row" tabindex="0" data-node-id="ver-quint">
-                    <td><div class="row-title">Quint Formal TLA+ Specifications</div><div class="node-meta">specs/*.qnt + test_formal_specs.py</div></td>
+                    <td><div class="row-title">Quint Formal TLA+ Specifications</div><div class="node-meta">specs/*.qnt + checks/checks.test.ts</div></td>
                     <td>Proves concurrent protocol safety independent of code: zero secret egress across crashes, exact 4-hop subagent cost conservation, and non-poisoning trunk merge queues.</td>
                     <td><strong>3</strong> executable <span class="tip" tabindex="0" data-tip="quint">Quint</span> modules (<code>relay_spool_and_rollups</code>, <code>subagent_cost_conservation</code>, <code>land_gate_trunk_queue</code>) with <strong>12</strong> invariants + <strong>5</strong> scenario runs; T1 verifies spec/doc structure.</td>
                     <td>
@@ -1407,7 +1407,7 @@
                   <tr class="data-row" tabindex="0" data-node-id="ver-t3">
                     <td><div class="row-title">T3 Docker ClickHouse &amp; Sandbox Lever</div><div class="node-meta">checks/run.sh install · lever</div></td>
                     <td>Proves clean-machine install, real ClickHouse 25.8 DDL/rollup reconciliation, all 10 live API views, doctor health, uninstall, and zero leftover host processes/ports/files.</td>
-                    <td><code>install</code> runs <strong>19</strong> Pytest T3 + <strong>11</strong> deferred dashboard tests against ClickHouse 25.8; <code>lever</code> clones <code>HEAD</code> into an isolated <code>HOME</code> with stubbed services and verifies clean teardown (plus negative Docker-down doctor check).</td>
+                    <td><code>install</code> runs all <code>*.deferred.ts</code> ClickHouse-backed suites (<code>packages/</code> + <code>dashboard/</code>) against ClickHouse 25.8; <code>lever</code> clones <code>HEAD</code> into an isolated <code>HOME</code> with stubbed services and verifies clean teardown (plus negative Docker-down doctor check).</td>
                     <td>
                       <div class="stage-tags"><span class="stage-tag">T3 Local</span><span class="stage-tag">Manual GHA</span></div>
                       <div class="meter-note">180s deferred · 25m lever</div>
@@ -1478,31 +1478,31 @@
                   <tr>
                     <td><div class="row-title"><code>--tier edit</code></div><div class="node-meta">checks/run.sh --tier edit</div></td>
                     <td>Manual · Local</td>
-                    <td>Offline lock verify + all 18 static gates + Pytest T1 (1,714) + Dashboard Bun T1 (~507) + deferred syntax check.</td>
-                    <td><strong>120s</strong> T1 budget · ≥85% Py line · ≥74% fn / ≥84% line TS</td>
+                    <td>Offline lock verify + all 16 static gates + Bun T1 (<code>packages/</code>, <code>migration/</code>, <code>checks/</code>) + Dashboard Bun T1 (~539).</td>
+                    <td><strong>120s</strong> T1 budget · ≥74% fn / ≥84% line TS</td>
                   </tr>
                   <tr>
                     <td><div class="row-title"><code>--tier commit</code></div><div class="node-meta">.githooks/pre-commit</div></td>
                     <td>Auto on <code>git commit</code> · Local</td>
-                    <td>Staged-only tree check + all 18 static gates + budgeted T1 + affected headless T2 (full headless T2 for non-doc/non-isolated-test changes).</td>
+                    <td>Staged-only tree check + all 16 static gates + budgeted T1 + affected headless T2 (full headless T2 for non-doc changes).</td>
                     <td><strong>120s</strong> T1 budget · 0 unstaged/untracked drift</td>
                   </tr>
                   <tr>
                     <td><div class="row-title"><code>t2</code> &amp; <code>test:ui-properties</code></div><div class="node-meta">checks/run.sh t2</div></td>
                     <td>Manual · Local</td>
-                    <td>64 Pytest boundary tests (incl. <code>clickhouse_local_smoke</code>) + 15 Telemetry Bun suites (115 tests) + Bombadil headless Chrome fuzzing (27 invariants).</td>
+                    <td>17 Telemetry Bun suites (124 tests) + Bombadil headless Chrome fuzzing (27 invariants).</td>
                     <td>Bombadil <strong>30s</strong> default · <strong>3m</strong> deep · <strong>60s</strong> live</td>
                   </tr>
                   <tr>
                     <td><div class="row-title"><code>install</code> &amp; <code>lever</code> (T3)</div><div class="node-meta">checks/run.sh install|lever</div></td>
                     <td>Manual · Local Docker / GHA</td>
-                    <td>ClickHouse 25.8 deferred Pytest (19) &amp; Bun (11) suites + full clean-machine sandbox install/verify/teardown isolation proof.</td>
+                    <td>ClickHouse 25.8 deferred Bun suites (<code>packages/**/*.deferred.ts</code> &amp; <code>dashboard/**/*.deferred.ts</code>) + full clean-machine sandbox install/verify/teardown isolation proof.</td>
                     <td><strong>180s</strong> Bun deferred · <strong>25m</strong> lever · 0 leftover ports/procs</td>
                   </tr>
                   <tr>
                     <td><div class="row-title"><code>--tier ci</code> (<code>nuc-ci</code>)</div><div class="node-meta">land-gate → ci-gate</div></td>
                     <td>Auto on land · NUC</td>
-                    <td>18 static gates + full T1 &amp; headless T2 (1,778 Py + ~622 Bun) + offline <code>clickhouse-local</code> SQL smoke + <code>uv audit</code> &amp; <code>bun audit</code>.</td>
+                    <td>16 static gates + full T1 &amp; headless T2 (Bun + Node.js ≥18 CLI bundle) + offline <code>clickhouse-local</code> SQL smoke + <code>bun audit</code>.</td>
                     <td><strong>300s</strong> hard process-group budget · exact rebased SHA</td>
                   </tr>
                   <tr>
@@ -1530,21 +1530,21 @@
                 <span class="prin-num">02</span>
                 <div class="prin-body">
                   <h3>Runtime-enforced T1 hermeticity</h3>
-                  <p>Python <code>sys.addaudithook</code> (<code>tier_guard</code>, <code>home_guard</code>) and Bun <code>t1-guard.ts</code> fail tests on hidden subprocess, socket, or <code>$HOME</code> escapes — even when code catches exceptions.</p>
+                  <p>Bun <code>t1-guard.ts</code> and hermetic temp-dir/fake-adapter test harnesses fail tests on hidden subprocess, socket, or <code>$HOME</code> escapes — even when code catches exceptions.</p>
                 </div>
               </div>
               <div class="prin-row">
                 <span class="prin-num">03</span>
                 <div class="prin-body">
                   <h3>Layered SQL verification without Docker tax</h3>
-                  <p>Regex/AST <code>sql_lint</code> + <code>sqlglot</code> catalog validation catch column drift in milliseconds, while offline <code>clickhouse-local</code> runs real ClickHouse <code>EXPLAIN</code> + queries inside <code>--tier ci</code>.</p>
+                  <p>Regex/AST <code>sql_lint</code> + TypeScript <code>sql_schema</code> catalog validation catch column drift in milliseconds, while offline <code>clickhouse-local</code> runs real ClickHouse <code>EXPLAIN</code> + queries inside <code>--tier ci</code>.</p>
                 </div>
               </div>
               <div class="prin-row">
                 <span class="prin-num">04</span>
                 <div class="prin-body">
                   <h3>Seeded property &amp; formal protocol proofs</h3>
-                  <p>Deterministic Hypothesis/<code>fast-check</code> suites stress redaction, stats, and rollup invariants on every run, backed by executable Quint/TLA+ models for the three trickiest concurrent protocols.</p>
+                  <p>Deterministic <code>fast-check</code> suites stress redaction, command-shape, and dashboard invariants on every run, backed by executable Quint/TLA+ models for the three trickiest concurrent protocols.</p>
                 </div>
               </div>
               <div class="prin-row">
@@ -1652,7 +1652,7 @@
     'fail-closed': {
       title: 'Fail-Closed Security Gate',
       body: 'When a payload cannot be parsed or a secret pattern survives redaction, the gate drops or aborts the payload rather than allowing unredacted data through.',
-      impl: 'Enforced at the edge proxy (fail_closed = true) and on CLI/Dashboard read egress (egress.py, egress-redact.ts).'
+      impl: 'Enforced at the relay proxy (fail_closed = true) and on CLI/Dashboard read egress (packages/core/egress.ts, dashboard/server/egress-redact.ts).'
     },
     'fail-open': {
       title: 'Fail-Open Agent Isolation',
@@ -1662,7 +1662,7 @@
     egress: {
       title: 'Read-Time Egress Redaction Gate',
       body: 'A final check on every JSON CLI print and dashboard HTTP response that scrubs and verifies no residual credential patterns appear in output.',
-      impl: 'Shared regex suite across telemetry/protocol/redact.ts, egress-redact.ts (HTTP 500 on leak), and foundation/egress.py (exit 70).'
+      impl: 'Shared detector suite across telemetry/protocol/redact.ts, dashboard/server/egress-redact.ts (HTTP 500 on leak), and packages/core/egress.ts (exit 70).'
     },
     enrichment: {
       title: 'Server-Side Classification & Enrichment',
@@ -1682,7 +1682,7 @@
     'dual-read': {
       title: 'Additive Storage & Backward-Compatible Views',
       body: 'Canonical event tables sit alongside raw signal tables without dropping prior history, and SQL views query across schema versions cleanly.',
-      impl: 'ClickHouse ReplacingMergeTree tables + version-tolerant views in facts/sql/003_views.sql..006_rollups.sql.'
+      impl: 'ClickHouse ReplacingMergeTree tables + version-tolerant views in packages/facts/sql/003_views.sql..006_rollups.sql.'
     },
     'trend-gate': {
       title: '14-Day vs 42-Day Longitudinal Trend Gate',
@@ -1692,22 +1692,22 @@
     cohort: {
       title: 'Canonical Repository Cohort',
       body: 'Groups telemetry by normalized repository and activity class (interactive engineering repo vs automated, scratch, or eval traffic) so comparisons stay fair.',
-      impl: 'Computed via facts/project_buckets.py and bucket_class filters in dashboard and CLI.'
+      impl: 'Computed via packages/facts/project-buckets.ts and bucket_class filters in dashboard and CLI.'
     },
     tier1: {
       title: 'Tier 1 · Deterministic SQL & Code Analysis',
       body: 'All counts, rates, rework windows, cache metrics, and trend classifications are computed deterministically—reproducible and independent of LLM variability.',
-      impl: 'ClickHouse Facts v2 views, daily rollups, and Python/AST extractors.'
+      impl: 'ClickHouse Facts v2 views, daily rollups, and pure-TypeScript AST extractors (packages/diagnosis/ast-metrics*.ts).'
     },
     nlp: {
       title: 'Tier 1.5 · Local Error Clustering',
       body: 'Fast local text similarity groups recurring tool failure messages into clusters after stripping credentials, URIs, and home paths—no external model needed.',
-      impl: 'Deterministic TF-IDF and MinHash clustering in src/agent_introspection/facts/error_clustering.py.'
+      impl: 'Deterministic TF-IDF and MinHash clustering in packages/facts/error-clustering.ts.'
     },
     'decision-model': {
       title: 'Tier 2 · Opt-In Bounded Decision Model',
       body: 'An optional small classification model that labels opted-in user prompts into fixed categories (task type, correction kind, friction target) without storing raw prompt text.',
-      impl: 'Pinned v3 Jev classifier (jev-1.14.0) in facts/classify_rubric.py & facts/classify.py writing enums to introspection.prompt_labels.'
+      impl: 'Pinned v3 Jev classifier (jev-1.14.0) in packages/facts/classify-rubric.ts & packages/facts/classify.ts writing enums to introspection.prompt_labels.'
     },
     tier3: {
       title: 'Tier 3 · On-Demand LLM Synthesis',
@@ -1752,7 +1752,7 @@
     'prop-tests': {
       title: 'Seeded Property-Based & Stateful Tests',
       body: 'Generates hundreds of randomized adversarial inputs and stateful action sequences under fixed seeds to verify universal invariants rather than isolated hand-picked examples.',
-      impl: 'Hypothesis (derandomize=True) in tests/{diagnosis,facts,foundation}/ + fast-check (seed: 20261216) in dashboard/ & telemetry/.'
+      impl: 'fast-check (seed: 20261216) in dashboard/ & telemetry/.'
     },
     quint: {
       title: 'Quint Formal Verification (TLA+)',
@@ -1764,20 +1764,20 @@
       body: 'Two-stage trunk queue separating parallel Stage-1 code review and CI from a serialized Stage-2 rebase onto origin/main with exact-SHA re-qualification before fast-forward merge.',
       impl: 'Configured in .agentrails/config.json (workflow: trunk, runner: ci-gate / nuc-ci) and formally modeled in specs/land_gate_trunk_queue.qnt.'
     },
-    sqlglot: {
-      title: 'Static ClickHouse Schema Catalog (sqlglot)',
-      body: 'Parses DDL and view SQL into an authoritative column catalog and AST-validates every embedded SQL query in TypeScript and Python before ClickHouse ever runs.',
-      impl: 'checks/sql_schema.py validates dashboard/server/{views,pipeline}.ts and src/agent_introspection/diagnosis/*.py on every edit/commit/CI run.'
+    'sql-schema': {
+      title: 'Static ClickHouse Schema Catalog (TS AST)',
+      body: 'Parses DDL and view SQL into an authoritative column catalog and AST-validates every embedded SQL query in TypeScript before ClickHouse ever runs.',
+      impl: 'checks/sql_schema.ts validates dashboard/server/{views,pipeline}.ts and packages/{facts,diagnosis,host}/*.ts on every edit/commit/CI run.'
     },
     'audit-hook': {
       title: 'Runtime T1 OS Isolation Guards',
-      body: 'Kernel-level Python audit hooks and Bun runtime monkey-patches prevent unit tests from spawning subprocesses, opening sockets, or writing to real developer home/XDG directories.',
-      impl: 'tests/support/tier_guard.py + home_guard.py (sys.addaudithook) and dashboard/t1-guard.ts fail tests even if code catches the error.'
+      body: 'Bun runtime monkey-patches prevent unit tests from spawning subprocesses, opening sockets, or writing to real developer home/XDG directories.',
+      impl: 'dashboard/t1-guard.ts and isolated temp-dir harnesses fail tests even if code catches the error.'
     },
     'clickhouse-local': {
       title: 'Offline clickhouse-local SQL Smoke',
       body: 'Runs a zero-Docker, zero-daemon ClickHouse engine in a temp directory to EXPLAIN and execute every view, dashboard query, and diagnosis SQL builder against seeded multi-harness rows.',
-      impl: 'checks/clickhouse_local_smoke.py + clickhouse_local_seeds.py run automatically in T2 and --tier ci.'
+      impl: 'checks/clickhouse_local_smoke.ts + clickhouse_local_seeds.ts run automatically in T2 and --tier ci.'
     },
     bombadil: {
       title: 'Bombadil Headless Browser Property Fuzzing',
@@ -1950,28 +1950,28 @@
       problem: ['Raw observability collectors age out telemetry on short retention windows, breaking longitudinal trends, while schema upgrades risk losing historical data.'],
       choice: ['Keep SigNoz as the single OTel bus while syncing sanitized facts every minute (+ hourly 3-day raw sweeps, 20m/daily snapshots, hourly 2d/89d rollups, and idempotent historical `facts import`) into additive ReplacingMergeTree tables with 5 RBAC health views.'],
       payoff: ['Raw signal tables, historical trace imports, and Canonical Spec tables query side-by-side so long-range trend charts stay continuous across schema upgrades.'],
-      chips: ['facts/sql/001_tables.sql', 'facts/rollups.py', 'facts/trace_import.py', 'signal_support.toml']
+      chips: ['packages/facts/sql/001_tables.sql', 'packages/facts/rollups.ts', 'packages/facts/trace-import.ts', 'signal_support.toml']
     },
     'ent-dash': {
       crumb: 'Enterprise › Consumers', title: 'Web Dashboard & JSON CLI', container: 'ent-out',
       problem: ['Browser-only analytics exclude coding agents from diagnosing their own failures, and read APIs still need a last line of defence against residual secret patterns.'],
       choice: ['Serve identical sanitized ClickHouse snapshots over both the React dashboard (10 analytical/health views + Session & Glossary; strict CSP, no-store) and a structured JSON CLI, both gated by shared fail-closed read-time egress redaction.'],
       payoff: ['Engineers and coding agents inspect one shared source of truth; any surviving secret pattern aborts fail-closed rather than leaking.'],
-      chips: ['dashboard/server.ts', 'egress-redact.ts', 'cli/app.py', 'foundation/egress.py']
+      chips: ['dashboard/server.ts', 'egress-redact.ts', 'packages/cli/app.ts', 'packages/core/egress.ts']
     },
     'ent-model': {
       crumb: 'Enterprise › Optional Models', title: 'Opt-In Decision Model & Reasoning LLM', container: 'ent-out',
       problem: ['Deterministic counts cannot always tell why a developer intervened (e.g., ignored instruction vs wrong scope), yet running a general LLM over bulk telemetry is expensive and non-deterministic.'],
       choice: ['Keep deterministic SQL and local NLP first; optionally run a fast, pinned v3 bounded decision model on opted-in prompts (storing enum labels only—never raw text) and reserve reasoning LLMs strictly for compact diagnostic slices.'],
       payoff: ['Can be disabled completely per organization or host (prompt_export = false) with zero effect on deterministic metrics or facts storage.'],
-      chips: ['facts/classify.py', 'facts/classify_rubric.py (v3)', 'opt-in per host', 'labels only']
+      chips: ['packages/facts/classify.ts', 'packages/facts/classify-rubric.ts (v3)', 'opt-in per host', 'labels only']
     },
     'loc-agents': {
       crumb: 'Local Dev › Workstation', title: 'Local Coding Agents', container: 'loc-prod',
       problem: ['Hand-editing configuration files across multiple agent harnesses is fragile and risks overwriting existing user hooks.'],
       choice: ['Idempotent setup and relay-install commands automatically create timestamped backups before wiring hooks and loopback OTLP settings.'],
       payoff: ['Single-command onboarding with safe rollback and zero disruption to existing workflows.'],
-      chips: ['host/telemetry_install.py', 'host/setup.py']
+      chips: ['packages/host/telemetry-install.ts', 'packages/host/setup.ts']
     },
     'loc-edge': {
       crumb: 'Local Dev › Workstation', title: 'Local Relay Layer (relay.mjs)', container: 'loc-prod',
@@ -1985,7 +1985,7 @@
       problem: ['Local users want complete data privacy with all telemetry staying strictly on their own workstation.'],
       choice: ['Self-hosted SigNoz and ClickHouse run strictly on loopback (127.0.0.1) using the exact same schemas, minute loaders, rollups, and historical trace importer as the enterprise host.'],
       payoff: ['Everything verified locally translates 1:1 to a shared enterprise deployment.'],
-      chips: ['127.0.0.1 loopback', 'facts/schema.py', 'facts/trace_import.py']
+      chips: ['127.0.0.1 loopback', 'packages/facts/schema.ts', 'packages/facts/trace-import.ts']
     },
     'loc-ui': {
       crumb: 'Local Dev › Workstation', title: 'Local Dashboard & JSON CLI', container: 'loc-stack',
@@ -2016,28 +2016,28 @@
       problem: ['Raw observability collectors expire data quickly, and evolving to a canonical schema must never orphan months of historical telemetry.'],
       choice: ['Sync every minute (+ hourly 3-day sweeps) into additive, never-dropped ReplacingMergeTree tables with dual-read views and a declarative capability registry.'],
       payoff: ['Long-range trend rollups stay continuous across schema upgrades while hiding unsupported cross-harness metrics honestly.'],
-      chips: ['facts/sql/001_tables.sql', 'select_canonical_events.sql', 'signal_support.toml']
+      chips: ['packages/facts/sql/001_tables.sql', 'select_canonical_events.sql', 'signal_support.toml']
     },
     'stage-4': {
       crumb: 'Pipeline › Stage 4', title: '4 · Bounded Decision Model (Opt-In)', container: 'flow-sec',
       problem: ['Deterministic telemetry cannot distinguish routine follow-ups from user corrections, yet bulk LLM labeling is expensive and inconsistent.'],
       choice: ['When a host opts into prompt export, a fast pinned v3 Jev decision model scores each prompt into structured task, correction, and friction enums—persisting labels only and never raw prompt text.'],
       payoff: ['Can be toggled off cleanly for strict privacy environments with zero impact on deterministic facts.'],
-      chips: ['facts/classify.py', 'facts/classify_rubric.py (v3)', 'labels-only storage']
+      chips: ['packages/facts/classify.ts', 'packages/facts/classify-rubric.ts (v3)', 'labels-only storage']
     },
     'stage-5': {
       crumb: 'Pipeline › Stage 5', title: '5 · Trend Diagnostics, Clustering & Probes', container: 'flow-sec',
       problem: ['Lifetime totals highlight already-solved issues and confound repo types when comparing models or harnesses.'],
       choice: ['Follow a strict hierarchy: deterministic SQL baselines (recent 14d vs prior 42d) stratified by repo cohort > local NLP error clustering > bounded decision model labels > optional LLM synthesis on compact slices, plus synthetic drift probes.'],
       payoff: ['Pinpoints active regressions and silent model drift reproducibly without relying on non-deterministic LLM counting.'],
-      chips: ['diagnosis/summary.py', 'facts/error_clustering.py', 'facts/probes.py', 'docs/analysis-themes.md']
+      chips: ['packages/diagnosis/summary.ts', 'packages/facts/error-clustering.ts', 'packages/facts/probes.ts', 'docs/analysis-themes.md']
     },
     'stage-6': {
       crumb: 'Pipeline › Stage 6', title: '6 · Web Dashboard & JSON CLI', container: 'flow-sec',
       problem: ['Browser-only tools shut out coding agents, and any read interface needs a final guard against unexpected secret leakage.'],
       choice: ['One shared query contract powers both the 10-view interactive React dashboard (strict CSP) and the structured JSON CLI, wrapped in shared fail-closed egress sanitization.'],
       payoff: ['Humans and agents read identical figures; any surviving secret pattern aborts fail-closed.'],
-      chips: ['dashboard/server.ts', 'egress-redact.ts', 'cli/app.py', 'egress.py']
+      chips: ['dashboard/server.ts', 'egress-redact.ts', 'packages/cli/app.ts', 'packages/core/egress.ts']
     },
     'h-codex': {
       crumb: 'Guardrails › Harnesses', title: 'Codex (Native OTLP Only)', container: 'policy-sec',
@@ -2072,7 +2072,7 @@
       problem: ['Without a central translation layer, every new coding agent forces ClickHouse SQL rewrites, new laptop toolchains, and dashboard changes.'],
       choice: ['Map the new vendor format into Canonical Spec v1 inside one golden-tested Telemetry Gateway normalizer and declare capabilities in the signal registry.'],
       payoff: ['Zero SQL rewrites, zero dashboard forks, and automatic drift warnings if vendor fields change later.'],
-      chips: ['telemetry/gateway/normalizers/', 'signal_support.toml', 'host/harness_profiles/']
+      chips: ['telemetry/gateway/normalizers/', 'signal_support.toml', 'packages/host/harness_profiles/']
     },
     'e-audit': {
       crumb: 'Guardrails › Enterprise', title: 'Security Code Audit & Node.js ≥18 Single-File Approach', container: 'policy-sec',
@@ -2086,7 +2086,7 @@
       problem: ['Credentials, source edits, tool output, and non-opted-in prompts must never leave developer laptops or leak through dashboards/CLIs.'],
       choice: ['Layer 1: Fail-closed laptop scrubber + loopback proxy verified by synthetic canary. Layer 2: Central Bearer/mTLS auth (401) + defense-in-depth scrubbing. Layer 3: Fail-closed read egress gates on CLI and Dashboard.'],
       payoff: ['Zero raw secret bytes cross the network or reach stored facts; tokens load via command/Keychain and are never hardcoded.'],
-      chips: ['telemetry/protocol/otlp-scrub.ts', 'telemetry/gateway/server.ts', 'egress-redact.ts', 'foundation/egress.py']
+      chips: ['telemetry/protocol/otlp-scrub.ts', 'telemetry/gateway/server.ts', 'egress-redact.ts', 'packages/core/egress.ts']
     },
     'e-fault': {
       crumb: 'Guardrails › Enterprise', title: 'Non-Blocking Fault Tolerance & Scale', container: 'policy-sec',
@@ -2105,14 +2105,14 @@
     'dev-stage-edit': {
       crumb: 'Dev Pipeline › Stage 0', title: '0 · Fast Local Edit Loop (--tier edit)', container: 'pipe-flow',
       problem: ['Waiting for heavy Docker suites or remote CI on every edit slows iteration, while skipping static/schema checks lets drift pile up before commit.'],
-      choice: ['Run checks/run.sh --tier edit: offline lock verification + all 18 static gates (ruff, mypy, oxlint, tsc, architecture, sql_lint, sql_schema, signal_refs, bundles) + 120s-budgeted T1 unit & property tests.'],
-      payoff: ['Catches type, complexity, layer, SQL column, and unit regressions in ~40s locally; checks/fix.sh auto-formats Python and TS in one command.'],
+      choice: ['Run checks/run.sh --tier edit: offline lock verification + all 16 static gates (lock_parity, architecture, sql_lint, sql_schema, signal_refs, bundles, oxlint, tsc, markdownlint, prettier, shellcheck, shfmt) + 120s-budgeted T1 unit & property tests.'],
+      payoff: ['Catches type, complexity, layer, SQL column, and unit regressions in ~35s locally; checks/fix.sh auto-formats TS, Markdown, and Shell in one command.'],
       chips: ['checks/run.sh --tier edit', 'checks/fix.sh', '120s T1 budget']
     },
     'dev-stage-commit': {
       crumb: 'Dev Pipeline › Stage 1', title: '1 · Staged-Only Pre-Commit Hook (--tier commit)', container: 'pipe-flow',
       problem: ['Commit hooks that test unstaged working-tree edits routinely pass locally while committing broken index snapshots, and skipping boundary tests pushes OS/hook bugs to CI.'],
-      choice: ['Enforce a strict staged-only tree (zero unstaged or untracked files) inside .githooks/pre-commit, then run all 18 static gates, 120s-budgeted T1, and affected headless T2 (full T2 for non-doc/non-isolated-test edits).'],
+      choice: ['Enforce a strict staged-only tree (zero unstaged or untracked files) inside .githooks/pre-commit, then run all 16 static gates, 120s-budgeted T1, and affected headless T2 (full T2 for non-doc edits).'],
       payoff: ['Every commit entering git history is guaranteed to match the exact tree verified by static, T1, and boundary suites.'],
       chips: ['.githooks/pre-commit', 'checks/run.sh --tier commit', 'staged-only guard']
     },
@@ -2126,9 +2126,9 @@
     'dev-stage-s1': {
       crumb: 'Dev Pipeline › Stage 3', title: '3 · Land-Gate Stage-1 Parallel Qualification', container: 'pipe-flow',
       problem: ['Sequential review-then-CI pipelines waste wall time, while uncached reruns or transient network glitches stall landing queues.'],
-      choice: ['Run bounded automated code review (0 blocking findings required) in parallel with nuc-ci (bash checks/run.sh --tier ci, 300s hard budget, including offline clickhouse-local SQL smoke and uv/bun CVE audits) backed by a SHA-keyed cache.'],
+      choice: ['Run bounded automated code review (0 blocking findings required) in parallel with nuc-ci (bash checks/run.sh --tier ci, 300s hard budget, including offline clickhouse-local SQL smoke and bun CVE audit) backed by a SHA-keyed cache.'],
       payoff: ['Fast parallel qualification; deterministic code failures trigger up to 3 bounded repair rounds, while transient infra faults retry up to 2× without poisoning the SHA cache.'],
-      chips: ['agentrails_land_pr', 'nuc-ci (--tier ci)', 'checks/audit.sh', '300s budget']
+      chips: ['agentrails_land', 'nuc-ci (--tier ci)', 'checks/audit.sh', '300s budget']
     },
     'dev-stage-s2': {
       crumb: 'Dev Pipeline › Stage 4', title: '4 · Land-Gate Stage-2 Serialized Rebase & Exact-SHA Proof', container: 'pipe-flow',
@@ -2145,39 +2145,39 @@
       chips: ['fast-forward main', '.github/workflows/ci-quality-gates.yml', 'ui-properties.yml']
     },
     'ver-static': {
-      crumb: 'Verification › Static', title: '18 Static, Architecture & SQL Schema Gates', container: 'pipe-systems',
+      crumb: 'Verification › Static', title: '16 Static, Architecture & SQL Schema Gates', container: 'pipe-systems',
       problem: ['Manual code review cannot reliably catch lockfile drift, complexity creep, layer inversions, raw CLI print bypasses, SQL column typos, or stale telemetry bundles.'],
-      choice: ['Run 18 fast zero-runtime checks on every edit/commit/CI: lock_parity, ruff (complexity ≤10), mypy --strict, architecture 5-tier DAG, sql_lint, sqlglot sql_schema, signal_refs, render_harnesses, telemetry_bundles, oxlint, tsc --strict, markdownlint, prettier, shellcheck, shfmt, and dashboard_build.'],
+      choice: ['Run 16 fast zero-runtime checks on every edit/commit/CI: lock_parity, architecture 5-tier DAG, sql_lint, sql_schema (TS AST), signal_refs, render_harnesses, telemetry_bundles, cli_bundle, oxlint, tsc --noEmit, markdownlint, prettier, shellcheck, shfmt, and dashboard_build.'],
       payoff: ['Zero-warning structural enforcement in seconds before a single test process starts.'],
-      chips: ['checks/static_gates.sh', 'checks/architecture.py', 'checks/sql_schema.py', 'checks/signal_refs.py']
+      chips: ['checks/static_gates.sh', 'checks/architecture.ts', 'checks/sql_schema.ts', 'checks/signal_refs.ts']
     },
     'ver-t1': {
       crumb: 'Verification › Unit', title: 'Deterministic T1 Suites & Runtime OS Isolation Guards', container: 'pipe-systems',
       problem: ['Unit tests that secretly spawn subprocesses, hit localhost sockets, or touch real $HOME configs create flaky CI and corrupt developer workstations.'],
-      choice: ['Run 1,714 Pytest T1 (≥85% line cov) + ~507 Dashboard Bun tests (≥74% fn / ≥84% line LCOV) under a 120s budget, wrapped in Python sys.addaudithook (tier_guard, home_guard) and Bun t1-guard.ts that fail tests even if code catches the escape.'],
+      choice: ['Run pure offline Bun T1 suites across packages/, migration/, checks/ + ~539 Dashboard Bun tests (≥74% fn / ≥84% line LCOV) under a 120s budget, wrapped in Bun t1-guard.ts that fails tests even if code catches an I/O escape.'],
       payoff: ['Guaranteed hermetic, offline feedback loop that runs identically on laptops and headless containers.'],
-      chips: ['tests/support/tier_guard.py', 'tests/support/home_guard.py', 'dashboard/t1-guard.ts']
+      chips: ['bun test packages/ migration/ checks/', 'dashboard/t1-guard.ts']
     },
     'ver-prop': {
-      crumb: 'Verification › Properties', title: 'Seeded Property-Based & Stateful Suites', container: 'pipe-systems',
-      problem: ['Hand-written example tests miss edge cases like nested secret-redaction bypasses, JSON↔Protobuf scrubbing divergence, NaN/Inf math explosions, and straddle-day rollup double-counting.'],
-      choice: ['Maintain 7 deterministic property suites (26 properties + 1 RuleBasedStateMachine) using Hypothesis (derandomize=True) and fast-check (seed: 20261216) covering redaction, command shapes, stats, URL filters, and incremental ReplacingMergeTree rollups.'],
+      crumb: 'Verification › Properties', title: 'Seeded Property-Based Suites', container: 'pipe-systems',
+      problem: ['Hand-written example tests miss edge cases like nested secret-redaction bypasses, JSON↔Protobuf scrubbing divergence, NaN/Inf math explosions, and filter round-trip bugs.'],
+      choice: ['Maintain deterministic seeded fast-check suites (seed: 20261216) in dashboard/ and telemetry/ covering egress redaction, command shapes, stats, URL filters, and OTLP scrubbing parity.'],
       payoff: ['Stress-tests thousands of adversarial inputs deterministically on every T1/T2/CI run with zero flakiness.'],
-      chips: ['test_rollup_state_machine.py', 'test_egress_redaction_properties.py', 'scrub-properties.test.ts']
+      chips: ['egress-redact-properties.test.ts', 'command-shape-properties.test.ts', 'scrub-properties.test.ts']
     },
     'ver-ch-local': {
       crumb: 'Verification › SQL Smoke', title: 'Offline clickhouse-local SQL Smoke', container: 'pipe-systems',
       problem: ['Static AST validators cannot catch ClickHouse-specific analyzer rules (e.g., ILLEGAL_AGGREGATION when referencing an argMax alias in WHERE), yet Docker is too heavy for every headless CI run.'],
       choice: ['Initialize the full introspection DDL inside a temp directory via clickhouse local, seed synthetic rows for all 4 harnesses (including subagents and safety events), and execute EXPLAIN + FORMAT Null over every SQL view, dashboard query, and diagnosis builder.'],
       payoff: ['Real ClickHouse engine verification inside --tier ci with zero Docker daemon overhead.'],
-      chips: ['checks/clickhouse_local_smoke.py', 'checks/clickhouse_local_seeds.py', 'clickhouse local']
+      chips: ['checks/clickhouse_local_smoke.ts', 'checks/clickhouse_local_seeds.ts', 'clickhouse local']
     },
     'ver-t2': {
       crumb: 'Verification › Boundary', title: 'T2 Headless Boundary & Process Resilience Suites', container: 'pipe-systems',
       problem: ['Pure mocks cannot prove real Node.js ESM execution, git worktree hook wiring, loopback HTTP auth/scrubbing, or multiprocess spool lock recovery under crashes.'],
-      choice: ['Execute 64 @pytest.mark.boundary tests (including the Node-only zero-Python enterprise producer journey) plus 15 Telemetry Bun suites (115 tests) over real subprocesses and loopback sockets.'],
+      choice: ['Execute 17 Telemetry Bun suites (124 tests) plus Node.js ≥18 CLI bundle boundary suites over real subprocesses and loopback sockets.'],
       payoff: ['Validates every OS and wire boundary in seconds without needing Docker or a browser.'],
-      chips: ['tests/journeys/test_producer_node_only_journey.py', 'bun test telemetry/', 'pytest -m boundary']
+      chips: ['bun test telemetry/', 'packages/cli/cli-app-bundle.test.ts']
     },
     'ver-bombadil': {
       crumb: 'Verification › UI Fuzz', title: 'Bombadil Headless Browser UI Property Fuzzing', container: 'pipe-systems',
@@ -2196,7 +2196,7 @@
     'ver-t3': {
       crumb: 'Verification › T3 Docker', title: 'T3 Docker ClickHouse & Sandbox Lever Isolation', container: 'pipe-systems',
       problem: ['Clean-machine onboarding, real ClickHouse 25.8 materialized refreshers, and host-safe teardown can only be proved end-to-end against a real database and isolated HOME.'],
-      choice: ['Run install (19 Pytest T3 + 11 deferred Bun dashboard reconciliation tests) and lever (cloning HEAD into an empty HOME, running full setup → hook ingest → 10-view dashboard → doctor → uninstall → asserting zero leftover dirs, processes, or ports).'],
+      choice: ['Run install (deferred Bun suites across packages/ and dashboard/ against ClickHouse 25.8) and lever (cloning HEAD into an empty HOME, running full setup → hook ingest → 10-view dashboard → doctor → uninstall → asserting zero leftover dirs, processes, or ports).'],
       payoff: ['End-to-end proof that installing and removing Agent Introspection works cleanly on a fresh machine with zero host pollution.'],
       chips: ['checks/run.sh install', 'checks/run.sh lever', 'tests/sandbox/control.sh']
     },
@@ -2210,9 +2210,9 @@
     'ver-landgate': {
       crumb: 'Verification › Merge Gate', title: 'Agent Rails Land-Gate & NUC CI Exact-SHA Integration', container: 'pipe-systems',
       problem: ['Direct pushes to main or unserialized PR merges allow unreviewed diffs, stale-base regressions, or CVE-laden dependencies into trunk.'],
-      choice: ['Route every change through agentrails_land_pr (workflow: trunk): Stage-1 parallel code review + nuc-ci (--tier ci + uv/bun audit), Stage-2 single-writer rebase + exact-SHA re-qualification, bounded repair rounds (≤3), and non-poisoning transient retries (≤2).'],
+      choice: ['Route every change through agentrails_land (workflow: trunk): Stage-1 parallel code review + nuc-ci (--tier ci + bun audit), Stage-2 single-writer rebase + exact-SHA re-qualification, bounded repair rounds (≤3), and non-poisoning transient retries (≤2).'],
       payoff: ['Every commit on origin/main is guaranteed reviewed, exact-SHA CI-verified, and fast-forwarded cleanly.'],
-      chips: ['.agentrails/config.json', 'agentrails_land_pr', 'ci-gate (nuc-ci)']
+      chips: ['.agentrails/config.json', 'agentrails_land', 'ci-gate (nuc-ci)']
     },
     'ver-gha': {
       crumb: 'Verification › Clean Room', title: 'Manual GitHub Actions Clean-Room Sweeps', container: 'pipe-systems',

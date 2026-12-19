@@ -1,16 +1,16 @@
 # Analysis Themes
 
-This document defines the structured Stage 2 **Analysis Themes** (`TH-01`–`TH-13`), the Stage 0 project-bucketing prerequisite, and the Stage 3 open exploratory pass. Authoritative implementation lives in `src/agent_introspection/diagnosis/` (`themes.py`, `trends.py`, `jev_actions.py`, `theme_builders*.py`, `theme_rollups.py`, `theme_queries.py`, `drift.py`, `theme_drift.py`, `summary.py`) and `dashboard/server/` (`views.ts`, `pipeline.ts`, `trend-classifier.ts`, `theme-pockets.ts`).
+This document defines the structured Stage 2 **Analysis Themes** (`TH-01`–`TH-13`), the Stage 0 project-bucketing prerequisite, and the Stage 3 open exploratory pass. Authoritative implementation lives in `packages/diagnosis/` (`themes.ts`, `jev-actions.ts`, `theme-builders*.ts`, `theme-rollups*.ts`, `theme-queries*.ts`, `drift*.ts`, `theme-drift*.ts`, `summary*.ts`), `packages/core/trends.ts`, and `dashboard/server/` (`views.ts`, `pipeline.ts`, `trend-classifier.ts`, `theme-pockets.ts`).
 
 Every theme follows the strict execution hierarchy:
 
 > **Deterministic Process** `>` **Local Statistical / NLP** `>` **Jev Action** `>` **LLM**
 
-- **Deterministic Process (Tier 1 — Default):** SQL, Python, AST, and git calculations over [Anchor Events (`AE-01`–`AE-20`)](./anchor-events.md). All counts, rates, durations, rework windows, complexity deltas, time-series trends, and cohort stratifications live here.
-- **Local Statistical / NLP (Tier 1.5):** Deterministic local NLP (`facts/error_clustering.py`: 64-hash/16-band MinHash LSH + smooth TF-IDF cosine greedy medoid clustering at threshold `0.55`) and statistical drift detection (`diagnosis/drift.py`: 8-feature per-task `PCA Q + MEWMA`, two-sided `CUSUM`, `EWMA`, mix-adjusted Wilson CIs, and stop-hook side-channel latency z-scores; `diagnosis/theme_drift.py`: 7-feature daily-mean `PCA Q + MEWMA` + `probe_runs` canary regressions).
+- **Deterministic Process (Tier 1 — Default):** SQL, TypeScript, AST, and git calculations over [Anchor Events (`AE-01`–`AE-20`)](./anchor-events.md). All counts, rates, durations, rework windows, complexity deltas, time-series trends, and cohort stratifications live here.
+- **Local Statistical / NLP (Tier 1.5):** Deterministic local NLP (`packages/facts/error-clustering.ts`: 64-hash/16-band MinHash LSH + smooth TF-IDF cosine greedy medoid clustering at threshold `0.55`) and statistical drift detection (`packages/diagnosis/drift.ts`: 8-feature per-task `PCA Q + MEWMA`, two-sided `CUSUM`, `EWMA`, mix-adjusted Wilson CIs, and stop-hook side-channel latency z-scores; `packages/diagnosis/theme-drift.ts`: 7-feature daily-mean `PCA Q + MEWMA` + `probe_runs` canary regressions).
 - **Jev Action (Tier 2 — Bounded Semantic Classification):** Pinned single-unit TypeSafe AI Jev primitives (`jev-1.14.0` via `https://api.typesafe.ai/v1/systemone`, fail-closed model pin check, `[labels] typesafe_key_command`) used **only** when a single bounded text unit requires semantic judgment that regex, AST, or local NLP cannot capture reliably:
-  - Per-prompt `prompt_labels` v3 (`facts/classify_rubric.py` / `facts/classify.py`, `CLASSIFIER_VERSION = 3`, `QUESTION_VERSION = "1797bd6ea1360d94"`, calibrated thresholds in `prompt_label_thresholds.json`, `has_friction` gate at `0.6`, and 8 `COMMON_QUESTIONS` / 4 `FOLLOWUP_ONLY_QUESTIONS` split): `task_type`, `sentiment`, `handoff_intent`, `handoff_any_fits`, `prompt_specificity`, `complexity`, `has_friction`, `friction_target`, `correction`, `correction_kind`, `proactive_gap`, `rework_severity`.
-  - Three optional Stage 2 W3 actions (`jev_actions.py`, P5-redacted via `redact.redact_egress`, `ACTION_CHAR_LIMIT = 4_000`, `DEFAULT_MAX_SLICE_ITEMS = 25`, `framing.mode = "shadow"`): `test_assertion_weakened` (`noul`, `TH-01`), `rule_mechanizable` (`noul`, `TH-02`), and `comment_value` (`choice`: `boilerplate_narration` | `explanatory_why` | `suppression_or_todo`, `TH-08`).
+  - Per-prompt `prompt_labels` v3 (`packages/facts/classify-rubric.ts` / `packages/facts/classify.ts`, `CLASSIFIER_VERSION = 3`, `QUESTION_VERSION = "1797bd6ea1360d94"`, calibrated thresholds in `prompt_label_thresholds.json`, `has_friction` gate at `0.6`, and 8 `COMMON_QUESTIONS` / 4 `FOLLOWUP_ONLY_QUESTIONS` split): `task_type`, `sentiment`, `handoff_intent`, `handoff_any_fits`, `prompt_specificity`, `complexity`, `has_friction`, `friction_target`, `correction`, `correction_kind`, `proactive_gap`, `rework_severity`.
+  - Three optional Stage 2 W3 actions (`packages/diagnosis/jev-actions.ts`, P5-redacted via `packages/core/redact.ts` `redactEgress`, `ACTION_CHAR_LIMIT = 4_000`, `DEFAULT_MAX_SLICE_ITEMS = 25`, `framing.mode = "shadow"`): `test_assertion_weakened` (`noul`, `TH-01`), `rule_mechanizable` (`noul`, `TH-02`), and `comment_value` (`choice`: `boilerplate_narration` | `explanatory_why` | `suppression_or_todo`, `TH-08`).
 - **LLM (Tier 3 — Cross-Anchor Synthesis Only):** Operates strictly on deterministic tables, statistical/NLP outputs, Jev distributions, and redacted anchor slices to explain root causes, compare matched project buckets, and propose concrete fixes. Never used to count rows or label bulk telemetry.
 
 ## End-to-End Study Structure
@@ -22,17 +22,17 @@ Every theme follows the strict execution hierarchy:
 
 ## Universal Longitudinal Trend & Priority Gate (`AE-19`)
 
-Frequency alone is insufficient: a high multi-month count can reflect an already-solved problem, while a smaller count in the last two weeks can signal a live regression. Every theme (`TH-01`–`TH-13`, all `lower_is_better = True`) applies `diagnosis/trends.py` / `dashboard/server/trend-classifier.ts`:
+Frequency alone is insufficient: a high multi-month count can reflect an already-solved problem, while a smaller count in the last two weeks can signal a live regression. Every theme (`TH-01`–`TH-13`, all `lower_is_better = true`) applies `packages/core/trends.ts` / `dashboard/server/trend-classifier.ts`:
 
 1. **Measure trajectory (`14d vs. prior 42d`):** Compare normalized rates in the recent `14d` window against the prior `42d` baseline (optional manual sensitivity via `--recent-days 30 --prior-days 60`; supports `calendar` and `active_days` modes — HTTP/CLI alias `active`, defaulting to `calendar` in CLI/summary; floors `MIN_TREND_TASKS = 20`, `MIN_TREND_ACTIVE_DAYS = 14`; uses 95% Wilson CI for `weight_kind = "counts"` and 95% weighted ratio CI for `weight_kind = "continuous"` on `TH-09`). Classify each series into one of the 6 `TREND_STATES`: `improving_resolved`, `improving_partial`, `persistent_flat`, `worsening_emerging`, `episodic_spike`, or `insufficient_history` (CLI/portfolio `TH-13` overrides to `unavailable` when daily safety queries fail; dashboard `toTrendState` coerces unknown states to `insufficient_history`).
-2. **Attribute inflections to regime shifts:** Align step-changes against `AE-19` regime markers — model/harness/effort shifts (`AE-09`), verifier/CI additions (`AE-18`), instruction/hook edits (`AE-06`, `AE-12`), and classifier version transitions (`AE-17`). _(Note: `regime_markers` are attached by Python `trends.py`, not `dashboard/server/trend-classifier.ts`.)_
-3. **Route priority (`PRIORITY_ROUTES` & `NOT_APPLICABLE_ROUTE` in `trends.py`):**
+2. **Attribute inflections to regime shifts:** Align step-changes against `AE-19` regime markers — model/harness/effort shifts (`AE-09`), verifier/CI additions (`AE-18`), instruction/hook edits (`AE-06`, `AE-12`), and classifier version transitions (`AE-17`). _(Note: `regime_markers` are attached by CLI `packages/core/trends.ts` + `packages/diagnosis/theme-rollups-regimes.ts`, not `dashboard/server/trend-classifier.ts`.)_
+3. **Route priority (`PRIORITY_ROUTES` & `NOT_APPLICABLE_ROUTE` in `packages/core/trends.ts`):**
    - `improving_resolved` -> `replicate_lever`: record the verified cause and check whether to replicate the lever to sibling buckets still in `persistent_flat`.
    - `improving_partial` -> `monitor_rollout`: verify whether the lever is still rolling out or has plateaued.
    - `persistent_flat` or `worsening_emerging` -> `active_gap`: primary intervention target.
    - `episodic_spike` -> `incident_guard`: treat as an incident/regression guard rather than permanent workflow overhead.
    - `insufficient_history` (and CLI/portfolio `TH-13` `unavailable`) -> `hold_low_n` (and surface pipeline error when `unavailable`).
-   - Non-code buckets (Tier C or `bucket_class NOT IN ('code_repo', 'config_tooling')`) on code-scoped themes (`TH-01`, `TH-08`, `TH-10`) -> `not_applicable` (`tables["applicable"] = False`).
+   - Non-code buckets (Tier C or `bucket_class NOT IN ('code_repo', 'config_tooling')`) on code-scoped themes (`TH-01`, `TH-08`, `TH-10`) -> `not_applicable` (`tables["applicable"] = false`).
 
 ---
 
@@ -69,7 +69,7 @@ Frequency alone is insufficient: a high multi-month count can reflect an already
   - Where do repeat-target retries, edit-mismatch full overwrites, `<60s` error bursts, multi-segment shell chains (`segments >= 3`), or oversized payloads degrade reliability or caching?
   - Which repeated bash patterns should be promoted into dedicated CLI/MCP tools?
 - **Tiers:**
-  - **Deterministic + Local NLP:** Per-tool/MCP failure & latency pareto, `error_clustering.py` MinHash LSH + TF-IDF cosine clusters (top 10 in CLI packet), window-detected retry/burst/cascade/workaround pathologies, and repeated bash `(command_head, command_sub)` n-grams.
+  - **Deterministic + Local NLP:** Per-tool/MCP failure & latency pareto, `packages/facts/error-clustering.ts` MinHash LSH + TF-IDF cosine clusters (top 10 in CLI packet), window-detected retry/burst/cascade/workaround pathologies, and repeated bash `(command_head, command_sub)` n-grams.
   - **Jev:** None required (optional `AE-03` `correction`/`sentiment` weighting).
   - **LLM:** Diagnose top failure clusters and bash sequences to specify tool fixes, exclusions, or wrappers.
 
@@ -81,7 +81,7 @@ Frequency alone is insufficient: a high multi-month count can reflect an already
   - How do 1st vs. 2nd/3rd+ compactions, session duration bands (`<30m`, `30–60m`, `>=60m`), and Turn-1 errors affect reliability?
   - Do daily model behavior vectors or canary `probe_runs` exhibit longitudinal drift?
 - **Tiers:**
-  - **Deterministic + Statistical:** Root-only (`is_subagent = 0`) stratified reliability/latency tables, compaction-index and duration hazard curves, `theme_drift.py` (7-feature daily-mean `PCA Q + MEWMA` + `probe_runs` regressions at `pass_rate_delta <= -0.15`), and `diagnose drift` (8-feature per-task `PCA Q + MEWMA`, two-sided `CUSUM`, `EWMA`, mix-adjusted Wilson CIs, and stop-hook side-channel latency z-scores).
+  - **Deterministic + Statistical:** Root-only (`is_subagent = 0`) stratified reliability/latency tables, compaction-index and duration hazard curves, `packages/diagnosis/theme-drift.ts` (7-feature daily-mean `PCA Q + MEWMA` + `probe_runs` regressions at `pass_rate_delta <= -0.15`), and `diagnose drift` (8-feature per-task `PCA Q + MEWMA`, two-sided `CUSUM`, `EWMA`, mix-adjusted Wilson CIs, and stop-hook side-channel latency z-scores).
   - **Jev:** `prompt_labels` v3 `task_type`, `complexity`, `correction`, `correction_kind`, `rework_severity`, `sentiment`.
   - **LLM:** Synthesize cross-project model failure fingerprints, routing/effort defaults, and flagged drift windows.
 
@@ -103,7 +103,7 @@ Frequency alone is insufficient: a high multi-month count can reflect an already
   - How do single-agent, flat fan-out, and deep/recursive delegation (`depth >= 3` or `task -> task` self-loops) compare on failure rate, wall-clock time, cache efficiency, and total trace token/spend footprint?
   - Are subagents routed to appropriate models, efforts, and service tiers?
 - **Tiers:**
-  - **Deterministic:** Reconstruct delegation DAGs via `delegation_topology` / `delegation_events` (`max_depth`, `max_concurrent_children`, `has_self_loop`, per-worker role/model/effort/tokens/cost) from root tasks plus `edit_ping_pong` metrics. _(Note: concurrent-agent `file_collisions` telemetry is not currently collected and is hardcoded to `None` with caveat `file_collisions_unavailable`.)_
+  - **Deterministic:** Reconstruct delegation DAGs via `delegation_topology` / `delegation_events` (`max_depth`, `max_concurrent_children`, `has_self_loop`, per-worker role/model/effort/tokens/cost) from root tasks plus `edit_ping_pong` metrics. _(Note: concurrent-agent `file_collisions` telemetry is not currently collected and is hardcoded to `null` with caveat `file_collisions_unavailable`.)_
   - **Jev:** None required (optional `AE-03` `correction`/`rework_severity` cross-tab).
   - **LLM:** Review failing fan-out/deep-delegation traces to propose concurrency/depth limits and worker routing rules.
 
@@ -125,7 +125,7 @@ Frequency alone is insufficient: a high multi-month count can reflect an already
   - For newly created vs. modified symbols, what size, complexity, coupling, type-escape, and shortcut profiles predict `24h`/`7d`/`30d` faults, rework, and monotonic complexity ratcheting?
   - How do forgotten co-change siblings (`AE-10`) and missing paired tests affect downstream fault rates, and where do per-language SLOC/complexity thresholds inflect?
 - **Tiers:**
-  - **Deterministic:** `diagnose extract` per-language structural extractor (`ast_metrics.py`: Python stdlib `ast`; pure-Python lexical/regex brace analyzers for TS/JS & Go; lightweight section/heading SLOC for Shell/SQL/Markdown) + git co-change (`git_cochange.py`) + strictly-forward fault linkage (`fault_linkage.py`) across `created` vs. `modified` symbols and 4 comment subtypes (`suppression_bypass`, `todo_fixme_hack`, `narration_boilerplate`, `doc_or_explanatory`).
+  - **Deterministic:** `diagnose extract` per-language structural extractor (`packages/diagnosis/ast-metrics.ts`: pure-TypeScript Python 3.12 AST parser in `ast-metrics-python*.ts`, lexical/brace analyzers for TS/JS & Go in `ast-metrics-{ts,go}*.ts`, lightweight section/heading SLOC for Shell/SQL/Markdown in `ast-metrics-lightweight.ts`) + git co-change (`packages/diagnosis/git-cochange.ts`) + strictly-forward fault linkage (`packages/diagnosis/fault-linkage.ts`) across `created` vs. `modified` symbols and 4 comment subtypes (`suppression_bypass`, `todo_fixme_hack`, `narration_boilerplate`, `doc_or_explanatory`).
   - **Jev:** Optional W3 `comment_value` (`choice`: `boilerplate_narration` | `explanatory_why` | `suppression_or_todo`) on sampled added comments (`>=4` chars).
   - **LLM:** Diagnose high-fault symbols, complexity-ratcheting trajectories, and language inflection curves to recommend complexity gates or boundary checks.
 
@@ -136,7 +136,7 @@ Frequency alone is insufficient: a high multi-month count can reflect an already
   - Where do total token volume (`input_tokens + output_tokens`), subagent token share, long-tail sessions (`>=5M` tokens or `>=30m` / `1800s`), and errored-task waste concentrate per bucket?
   - On API-billed surfaces (CLI), where do priority billing tiers, `1h` vs. `5m` cache TTLs, or sidecar judges waste spend?
 - **Tiers:**
-  - **Deterministic:** Token-first dashboard/portfolio accounting (`errored_token_share`, `subagent_token_share`, cache mix, long-tail duration/tokens) plus CLI trace-level USD concentration (`gini_coefficient`, `top_10pct_spend_share`) and tier/TTL counterfactuals (`theme_builders_ops.py`).
+  - **Deterministic:** Token-first dashboard/portfolio accounting (`errored_token_share`, `subagent_token_share`, cache mix, long-tail duration/tokens) plus CLI trace-level USD concentration (`gini_coefficient`, `top_10pct_spend_share`) and tier/TTL counterfactuals (`packages/diagnosis/theme-builders-ops-cost.ts`).
   - **Jev:** None (optional `AE-03` `correction = 0` check on clean denominators).
   - **LLM:** Review outlier traces and counterfactuals to recommend guarded efficiency levers paired with quality/latency rails.
 
@@ -169,7 +169,7 @@ Frequency alone is insufficient: a high multi-month count can reflect an already
   - Where do host parity (`x.host_name`), hook-vs-OTel session gaps, payload truncation (`>= 2086`), or unattributed buckets distort downstream metrics?
   - Are Jev `prompt_labels` versioned and healthy, and what is the cost/yield of active sidecar LLM judges (`sidecar_judges`)?
 - **Tiers:**
-  - **Deterministic:** Automated parity audits (`pipeline_raw_*` RBAC views, `hook_otel_parity`, `otel_host_resource`, `attribution_guard.py`, spool gap detection), `prompt_labels` version/failure/head-disagreement checks, `sidecar_judges` aggregation (note `codex.guardian_probe_comparison` is excluded at load time in `select_logs.sql`), and `probe_runs` coverage.
+  - **Deterministic:** Automated parity audits (`pipeline_raw_*` RBAC views, `hook_otel_parity`, `otel_host_resource`, `packages/diagnosis/attribution-guard.ts`, spool gap detection), `prompt_labels` version/failure/head-disagreement checks, `sidecar_judges` aggregation (note `codex.guardian_probe_comparison` is excluded at load time in `select_logs.sql`), and `probe_runs` coverage.
   - **Jev:** None (Jev itself is audited deterministically).
   - **LLM:** Prioritize pipeline, schema, and sidecar-judge fixes so downstream themes rest on trustworthy data.
 
@@ -181,7 +181,7 @@ Frequency alone is insufficient: a high multi-month count can reflect an already
   - Which projects, harnesses, models, tools/commands, task types, or instruction regimes correlate with exposures, refusals, policy blocks, sandbox denials, sensitive file touches, or `env_dump` commands?
   - Are compromise rates or fixture-warning spikes worsening, persistent, or episodic?
 - **Tiers:**
-  - **Deterministic:** Query bounded 90d `introspection.safety_events_snapshot` exclusively (both CLI `_safety_source_exceeds_snapshot()` and dashboard `needsRetainedSafety()` return `false` to prevent ClickHouse OOMs), with `_theme_safety_daily_sql` (`ASOF LEFT JOIN task_diagnostics_snapshot`) for `AE-19` daily trends (`trend_state = "unavailable"` and `priority_route = "hold_low_n"` in CLI/portfolio if the daily query fails) and 14d-vs-42d `fixture_warning_spike` detection (requires `>=56d` baseline; worsening at `ratio >= 1.35` & delta `>= 2.0`, improving at `ratio <= 0.7` & delta `>= 2.0`). Strictly separates secrets (`compromise` vs. `test_fixture_warning`) from `email` PII and excludes routine `home_path` rewrites. Joins with `task_diagnostics_snapshot`, `prompt_labels`, and `instruction_loads`. All outputs pass fail-closed egress redaction (`egress.py`, `dashboard/server/egress-redact.ts`).
+  - **Deterministic:** Query bounded 90d `introspection.safety_events_snapshot` exclusively (preventing ClickHouse OOMs from live `safety_events`), with `packages/diagnosis/theme-queries-safety-daily.ts` (`ASOF LEFT JOIN task_diagnostics_snapshot`) for `AE-19` daily trends (`trend_state = "unavailable"` and `priority_route = "hold_low_n"` in CLI/portfolio if the daily query fails) and 14d-vs-42d `fixture_warning_spike` detection (requires `>=56d` baseline; worsening at `ratio >= 1.35` & delta `>= 2.0`, improving at `ratio <= 0.7` & delta `>= 2.0`). Strictly separates secrets (`compromise` vs. `test_fixture_warning`) from `email` PII and excludes routine `home_path` rewrites. Joins with `task_diagnostics_snapshot`, `prompt_labels`, and `instruction_loads`. All outputs pass fail-closed egress redaction (`packages/core/egress.ts`, `dashboard/server/egress-redact.ts`).
   - **Jev:** `prompt_labels` v3 `task_type`, `correction`, `correction_kind = 'ignored_instruction'`.
   - **LLM:** Review metadata-only exposure/refusal pockets (never raw secret values) to recommend pre-tool hooks, env-handling practices, or `AGENTS.md` guardrails.
 
