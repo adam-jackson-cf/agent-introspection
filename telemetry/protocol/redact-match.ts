@@ -1,25 +1,3 @@
-/**
- * High-precision secret/PII exposure matchers and Shannon-entropy filters
- * shared by `telemetry/protocol/redact.ts` and `packages/core/redact.ts`.
- */
-
-export const PREFIXED_KEY_PREFIXES =
-  "sk-|pk_live_|github_pat_|xox[a-z]-|AIza|glpat-|lin_api_|whsec_|gsk_|tskey-|sntrys_|SG\\.|dop_v1_";
-
-export const PREFIXED_STRICT_REDACT_PART =
-  "(?:npm|hf|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{12,}\\b|" +
-  "(?:AKIA|ASIA)[0-9A-Z]{16,}\\b|" +
-  "rk_(?:live|test)_[A-Za-z0-9]{12,}\\b|" +
-  "pplx-[A-Za-z0-9]{12,}\\b|" +
-  "pypi-(?:AgEI|AgEN)[A-Za-z0-9_-]{12,}\\b";
-
-export const PREFIXED_STRICT_EXPOSURE_PART =
-  "(?:npm|hf|ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{16,}\\b|" +
-  "(?:AKIA|ASIA)[0-9A-Z]{16,}\\b|" +
-  "rk_(?:live|test)_[A-Za-z0-9]{12,}\\b|" +
-  "pplx-[A-Za-z0-9]{16,}\\b|" +
-  "pypi-(?:AgEI|AgEN)[A-Za-z0-9_-]{16,}\\b";
-
 export interface ExposureDetector {
   kind: string;
   patterns: readonly RegExp[];
@@ -30,19 +8,18 @@ export interface ExposureMatchSpan {
   readonly end: number;
 }
 
-export const EXPOSURE_DETECTORS: readonly ExposureDetector[] = [
-  {
-    kind: "prefixed_key",
-    patterns: [
-      new RegExp(
-        `\\b(?:(?:${PREFIXED_KEY_PREFIXES})[A-Za-z0-9_.-]{8,}|${PREFIXED_STRICT_EXPOSURE_PART})`,
-      ),
-    ],
-  },
-  {
-    kind: "pem_key",
-    patterns: [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/i],
-  },
+export const CANONICAL_EXPOSURE_KINDS: readonly string[] = [
+  "prefixed_key",
+  "pem_key",
+  "uri_password",
+  "auth_header",
+  "cli_basic_auth",
+  "jwt",
+  "kv_secret",
+  "email",
+];
+
+export const TELEMETRY_SUPPLEMENT_DETECTORS: readonly ExposureDetector[] = [
   {
     kind: "uri_password",
     patterns: [
@@ -65,30 +42,11 @@ export const EXPOSURE_DETECTORS: readonly ExposureDetector[] = [
     ],
   },
   {
-    kind: "jwt",
-    patterns: [
-      /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{8,}\b/,
-    ],
-  },
-  {
-    kind: "kv_secret",
-    patterns: [
-      /(?:^|[^A-Za-z0-9])(?:password|passwd|secret|api[_-]?key|access[_-]?token|private[_-]?key)["']?\s*[=:]\s*(?:"[^"\s]{8,}"|'[^'\s]{8,}'|[A-Za-z0-9](?:[A-Za-z0-9_~+/=-]{0,3}[0-9+/=][A-Za-z0-9_~+/=-]{4,}|[A-Za-z0-9_~+/=-]{4,}[0-9+/=][A-Za-z0-9_~+/=-]{3,}|[A-Za-z0-9_~+/=-]{7,}[0-9+/=][A-Za-z0-9_~+/=-]*)(?:[\s,;})]|$))/i,
-    ],
-  },
-  {
     kind: "email",
     patterns: [/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/],
   },
 ];
 
-const PREFIXED_KEY_EXCLUDE_RE =
-  /(?:example|dummy|fake|xxxx|placeholder|redacted)/i;
-const PREFIXED_KEY_PREFIX_STRIP_RE = new RegExp(
-  `^(?:${PREFIXED_KEY_PREFIXES}|(?:npm|hf|ghp|gho|ghu|ghs|ghr)_|rk_(?:live|test)_|AKIA|ASIA|pplx-|pypi-)`,
-);
-const KV_SECRET_EXCLUDE_RE =
-  /[=:]\s*["']?(?:\[?redacted\]?|[A-Za-z0-9_.-]*(?:redacted|placeholder|example|dummy|fake|changeme|xxxx)[A-Za-z0-9_.-]*|(?:your[_-]|sample)[A-Za-z0-9_.-]*|(?:new|current)[_-]password|one[_-]time[_-]code|var\(--|(?:local|not)[_-](?:mlx|needed|applicable|set)|no[_-](?:key|auth|secret)|lm[_-]studio|ollama|(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|private[_-]?key|none|null|empty|todo)(?:["']|$)|(?:os\.environ|process\.env|settings\.|config\.|optional\b|getenv|environ\.get|env\.)|(?:~?\/|\.\.?\/))/i;
 const EMAIL_NOREPLY_EXCLUDE_RE =
   /(?:@(?:[A-Za-z0-9.-]+\.)?users\.noreply\.github\.com$|^noreply@anthropic\.com$|^git@(?:github\.com|gitlab\.com|bitbucket\.org)$|@github\.com$|@[A-Za-z0-9.-]+\.(?:ts\.net|local|lan|home\.arpa)$|@[^@\s]+\.(?:jpg|jpeg|png|gif|webp|avif|svg|ico|mjpg|mp4|mov|wav|mp3|pdf|md|txt|json|jsonl|ya?ml|toml|ts|tsx|js|mjs|cjs|py|go|rs|sh|css|html|sql|log|lock)$)/i;
 const EMAIL_GIT_HEADER_LINE_RE =
@@ -183,11 +141,6 @@ export function shannonEntropy(value: string): number {
   return entropy;
 }
 
-export function isLowEntropyPrefixedBody(matchText: string): boolean {
-  const body = matchText.replace(PREFIXED_KEY_PREFIX_STRIP_RE, "");
-  return body.length < 8 || shannonEntropy(body) < 2.2;
-}
-
 export function isSshOrRemoteEmailContext(
   text: string,
   start: number,
@@ -270,23 +223,10 @@ function findCliBasicAuthMatch(
   return null;
 }
 
-export function findFirstExposureMatch(
+export function findFirstSupplementMatch(
   detector: ExposureDetector,
   text: string,
 ): ExposureMatchSpan | null {
-  if (detector.kind === "prefixed_key") {
-    return findFilteredPatternMatch(
-      detector.patterns,
-      text,
-      (val) =>
-        PREFIXED_KEY_EXCLUDE_RE.test(val) || isLowEntropyPrefixedBody(val),
-    );
-  }
-  if (detector.kind === "kv_secret") {
-    return findFilteredPatternMatch(detector.patterns, text, (val) =>
-      KV_SECRET_EXCLUDE_RE.test(val),
-    );
-  }
   if (detector.kind === "email") {
     return findFilteredPatternMatch(
       detector.patterns,
@@ -306,10 +246,12 @@ export function findFirstExposureMatch(
   return null;
 }
 
-export function findEarliestExposure(text: string): ExposureMatchSpan | null {
+export function findEarliestSupplementExposure(
+  text: string,
+): ExposureMatchSpan | null {
   let earliest: ExposureMatchSpan | null = null;
-  for (const detector of EXPOSURE_DETECTORS) {
-    const match = findFirstExposureMatch(detector, text);
+  for (const detector of TELEMETRY_SUPPLEMENT_DETECTORS) {
+    const match = findFirstSupplementMatch(detector, text);
     if (match !== null && (earliest === null || match.start < earliest.start)) {
       earliest = match;
     }

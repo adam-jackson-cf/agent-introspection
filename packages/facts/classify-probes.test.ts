@@ -123,7 +123,7 @@ describe("classify labeling, gating, and mocked transport", () => {
     const ticks = [10.0, 10.2456];
     let tickIdx = 0;
     const result = await decide(
-      "<system-reminder>x</system-reminder>\nfix auth token=supersecret123",
+      "<system-reminder>x</system-reminder>\nfix auth token=xK9mP2qR7vN4bL8zW1cF",
       "sk-k",
       (body) => {
         sent.push(
@@ -139,7 +139,7 @@ describe("classify labeling, gating, and mocked transport", () => {
     for (const qid of Object.keys(FOLLOWUP_ONLY_QUESTIONS)) {
       expect(reqQ).not.toContain(qid);
     }
-    expect(JSON.stringify(req["state"])).not.toContain("supersecret123");
+    expect(JSON.stringify(req["state"])).not.toContain("xK9mP2qR7vN4bL8zW1cF");
     expect(result).toMatchObject({
       correction: 0.0,
       correction_kind: "",

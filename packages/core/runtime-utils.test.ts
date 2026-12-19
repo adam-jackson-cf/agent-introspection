@@ -70,9 +70,9 @@ interface MigrationShapeFixture {
 }
 
 describe("redact & egress parity", () => {
-  const fixture = readJson<RedactFixture>(
-    "tests/fixtures/migration/redact_egress.json",
-  );
+  const fixture = hydrateParts(
+    readJson<RedactFixture>("tests/fixtures/migration/redact_egress.json"),
+  ) as RedactFixture;
 
   it("matches every text_case in redact_egress.json", () => {
     for (const row of fixture.text_cases) {
@@ -82,8 +82,8 @@ describe("redact & egress parity", () => {
         rd.redactCoreSecrets(text, true),
         rd.redactHomePaths(text),
         rd.redactEgress(text),
-        rd.detectExposureKindsStrict(text),
-        rd.buildExposureSnippetStrict(text),
+        rd.detectExposureKinds(text),
+        rd.buildExposureSnippet(text),
         eg.redactErrorText(text),
       ]).toEqual([
         row.redact_core_secrets_no_emails,
@@ -124,7 +124,8 @@ describe("redact & egress parity", () => {
         { ok: "clean" },
         {
           warn: () => undefined,
-          dumps: () => `{"leaked":"${"ghp_"}CanaryForcedFailClosed123456"}`,
+          dumps: () =>
+            `{"leaked":"${"ghp_"}k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2"}`,
         },
       ),
     ).toThrow(eg.EgressSanitizationError);

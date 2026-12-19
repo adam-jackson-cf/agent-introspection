@@ -62,8 +62,7 @@ describe("jev-actions evaluation and validation", () => {
       ],
     };
     const stateSample = {
-      diff_summary:
-        "file=/Users/alice/repo/t.py token=supersecret123 sk-1234567890abcdef",
+      diff_summary: `file=/Users/alice/repo/t.py token=xK9mP2qR7vN4bL8zW1cF ${"sk-"}k9Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`,
       extra_field: "ignored",
     };
 
@@ -79,8 +78,12 @@ describe("jev-actions evaluation and validation", () => {
     const builtState = buildActionState("test_assertion_weakened", stateSample);
     expect(builtState["extra_field"]).toBeUndefined();
     expect(String(builtState["diff_summary"])).not.toContain("/Users/alice");
-    expect(String(builtState["diff_summary"])).not.toContain("supersecret123");
-    expect(String(builtState["diff_summary"])).not.toContain("sk-1234567890");
+    expect(String(builtState["diff_summary"])).not.toContain(
+      "xK9mP2qR7vN4bL8zW1cF",
+    );
+    expect(String(builtState["diff_summary"])).not.toContain(
+      "k9Mp2qR7vN4bL8zW1cFh",
+    );
 
     const weakRes = await evaluateFlaggedSlice(
       "test_assertion_weakened",

@@ -209,7 +209,7 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
         modelName: "gemini-4-neon",
         transcriptPath,
         cwd: "/Users/alice/Projects/app",
-        lastUserInput: "Check token sk-proj-AgyPromptCanary123456",
+        lastUserInput: `Check token ${"ghp_"}k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2`,
       },
       cfg,
       { eventOverride: "PreInvocation", serviceVersion: "2.0.0" },
@@ -264,7 +264,7 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
     );
     const joined = texts.join("\n");
     expect(joined).not.toContain("SecretAgyPass99");
-    expect(joined).not.toContain("AgyPromptCanary123456");
+    expect(joined).not.toContain("k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2");
     expect(joined).not.toContain("internal thought text");
     expect(joined).toContain("x.exposure_kinds");
     expect(joined).toContain("cli_basic_auth");

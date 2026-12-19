@@ -135,7 +135,12 @@ describe("credential-keys classification and cred_attr exposure gating", () => {
   });
 
   test("real secret value inside a _present key is still detected and redacted", () => {
-    const canary = ["sk", "proj", "RealSecretValue1234567890"].join("-");
+    const canary = [
+      "sk-",
+      "k9Mp2qR7vN4bL8zW1cFh",
+      "T3BlbkFJ",
+      "m8Np3rS6wV9yB2eG4kJ7",
+    ].join("");
     const payload = Buffer.from(
       JSON.stringify({
         resourceLogs: [

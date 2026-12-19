@@ -7,7 +7,7 @@
 import {
   HIGH_CONFIDENCE_SECRET_KINDS,
   SECRET_EXPOSURE_KINDS,
-  detectExposureKindsStrict,
+  detectExposureKinds,
   redactCoreSecrets,
   redactHomePaths,
   redactOpaqueTokens,
@@ -96,7 +96,7 @@ function defaultWarn(message: string): void {
 }
 
 function secretKinds(text: string, includeEmails: boolean): string[] {
-  const kinds = detectExposureKindsStrict(text);
+  const kinds = detectExposureKinds(text);
   return includeEmails
     ? kinds
     : kinds.filter((k) => SECRET_EXPOSURE_KINDS.has(k));
@@ -134,7 +134,7 @@ function sanitizeSafeKeyValue(
   text: string,
   includeEmails: boolean,
 ): [string, string[]] {
-  const high = detectExposureKindsStrict(text).filter((k) =>
+  const high = detectExposureKinds(text).filter((k) =>
     HIGH_CONFIDENCE_SECRET_KINDS.has(k),
   );
   const cleaned =

@@ -114,7 +114,7 @@ async function checkUpstream(config: RelayConfig): Promise<DoctorCheck> {
 }
 
 export function runInProcessProxyCanary(config: RelayConfig): DoctorCheck {
-  const canarySecret = "sk-proj-DoctorCanarySecret99887766";
+  const canarySecret = `${"ghp_"}d9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2`;
   const canaryRaw = JSON.stringify({
     cmd: `curl -H "Authorization: Bearer ${canarySecret}" https://example.com`,
     content: "RAW_SOURCE_CANARY_PAYLOAD_NEVER_LEAVE_LAPTOP",
@@ -229,7 +229,7 @@ export async function runLiveProxyCanary(
   },
 ): Promise<boolean> {
   const beforeCount = captureServer.captured.length;
-  const canarySecret = "ghp_LiveProxyCanarySecret1234567890";
+  const canarySecret = `${"ghp_"}k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2`;
   const body = Buffer.from(
     JSON.stringify({
       resourceLogs: [

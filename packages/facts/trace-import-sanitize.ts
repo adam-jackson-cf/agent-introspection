@@ -11,8 +11,8 @@ import {
 } from "../core/command-shape";
 import { canonicalJsonStringify } from "../core/egress";
 import {
-  buildExposureSnippetStrict,
-  detectExposureKindsStrict,
+  buildExposureSnippet,
+  detectExposureKinds,
   sanitizeTarget,
 } from "../core/redact";
 import {
@@ -96,9 +96,9 @@ export function detectExposure(
   surface: string,
 ): ExposureInfo | null {
   if (!text) return null;
-  const kinds = detectExposureKindsStrict(text);
+  const kinds = detectExposureKinds(text);
   if (kinds.length === 0) return null;
-  const rawSnippet = buildExposureSnippetStrict(text);
+  const rawSnippet = buildExposureSnippet(text);
   const snippet = rawSnippet
     ? rawSnippet.replace(HOME_FALLBACK_RE, "~").slice(0, 96)
     : "";

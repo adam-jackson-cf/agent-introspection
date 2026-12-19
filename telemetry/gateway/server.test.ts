@@ -186,8 +186,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
           tool_name: "Bash",
           cwd: "/Users/dev/Projects/app",
           tool_input: {
-            command:
-              "git add . && git commit --no-verify -m 'msg' # sk-proj-ClaudeCanary12345678",
+            command: `git add . && git commit --no-verify -m 'msg' # ${"sk-"}c1Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`,
           },
         },
         edgeCfg,
@@ -227,7 +226,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       expect(getSpoolSummary(dir).pending).toBe(0);
 
       // 5. Codex binary Protobuf (+ gzip) -> relay.mjs proxy -> Telemetry Gateway -> SigNoz
-      const codexSecret = "ghp_CodexProtoCanary9876543210";
+      const codexSecret = `${"ghp_"}d1Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2`;
       const codexProto = encodeExportLogsRequest({
         resourceLogs: [
           {
@@ -298,7 +297,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       // Verify ZERO secrets and ZERO command_preview across ALL traffic (legacy + canonical)
       for (const req of signoz.captured) {
         const text = req.body.toString("utf8");
-        expect(text).not.toContain("ClaudeCanary12345678");
+        expect(text).not.toContain("c1Mp2qR7vN4bL8zW1cFh");
         expect(text).not.toContain(codexSecret);
         expect(text).not.toContain("command_preview");
       }
@@ -1080,11 +1079,11 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         attrs: {
           tool_name: "Bash",
           tool_use_id: "tu-sec-1",
-          command_preview: "echo sk-proj-HookPreviewCanary12345",
+          command_preview: `echo ${"sk-"}h1Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`,
           arguments: "RAW_HOOK_ARGS_MUST_STRIP",
-          api_key: "sk-proj-HookApiKeyCanary12345678",
+          api_key: `${"sk-"}h2Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`,
           prompt: "RAW_HOOK_PROMPT_MUST_STRIP",
-          note: "leaked ghp_HookNoteCanary1234567890 in /Users/alice/repo",
+          note: `leaked ${"ghp_"}h3Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2 in /Users/alice/repo`,
         },
       });
       await flushSpool(cfg);
@@ -1092,11 +1091,11 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         .map((r) => r.body.toString("utf8"))
         .join("\n");
       expect(wire).not.toContain("TOP_LEVEL_SECRET_MUST_STRIP");
-      expect(wire).not.toContain("HookPreviewCanary12345");
+      expect(wire).not.toContain("h1Mp2qR7vN4bL8zW1cFh");
       expect(wire).not.toContain("RAW_HOOK_ARGS_MUST_STRIP");
-      expect(wire).not.toContain("HookApiKeyCanary12345678");
+      expect(wire).not.toContain("h2Mp2qR7vN4bL8zW1cFh");
       expect(wire).not.toContain("RAW_HOOK_PROMPT_MUST_STRIP");
-      expect(wire).not.toContain("HookNoteCanary1234567890");
+      expect(wire).not.toContain("h3Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2");
       expect(wire).not.toContain("/Users/alice");
       expect(wire).not.toContain("command_preview");
       expect(wire).toContain("central-hook-sec-1");
@@ -1144,7 +1143,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       expect(signoz.captured.length).toBe(0);
 
       // 2. Metrics secrets scrubbed both via /v1/metrics and replayed otlp_metrics
-      const metricSecret = "ghp_MetricsLeakCanary9876543210";
+      const metricSecret = `${"ghp_"}m1Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2`;
       const metricBody = Buffer.from(
         JSON.stringify({
           resourceMetrics: [
@@ -1367,7 +1366,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
     });
     try {
       const cfg = makeRelayConfig(dir, ingest.url, { mode: "gateway" });
-      const agySecret = "sk-proj-AgyCanonicalSecret987654";
+      const agySecret = `${"sk-"}a1Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`;
       const agyItem = {
         resource: {
           attributes: [
@@ -1739,10 +1738,10 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         attrs: {
           tool_name: "Bash",
           tool_use_id: "tu-1",
-          command_preview: "echo sk-proj-OtlpHookPreviewCanary12",
+          command_preview: `echo ${"sk-"}o1Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`,
           prompt: "RAW_OTLP_HOOK_PROMPT_MUST_STRIP",
           tool_input: { content: "RAW_TOOL_INPUT_CONTENT_MUST_STRIP" },
-          api_key: "sk-proj-OtlpHookApiKeyCanary1234",
+          api_key: `${"sk-"}o2Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`,
         },
       });
       const jsonHookResp = await httpPost({
@@ -1857,10 +1856,10 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       const wire = signoz.captured
         .map((r) => r.body.toString("utf8"))
         .join("\n");
-      expect(wire).not.toContain("OtlpHookPreviewCanary12");
+      expect(wire).not.toContain("o1Mp2qR7vN4bL8zW1cFh");
       expect(wire).not.toContain("RAW_OTLP_HOOK_PROMPT_MUST_STRIP");
       expect(wire).not.toContain("RAW_TOOL_INPUT_CONTENT_MUST_STRIP");
-      expect(wire).not.toContain("OtlpHookApiKeyCanary1234");
+      expect(wire).not.toContain("o2Mp2qR7vN4bL8zW1cFh");
       expect(wire).not.toContain("command_preview");
     } finally {
       await ingest.close();
@@ -1996,7 +1995,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       upstreamTimeoutMs: 3000,
     });
     try {
-      const pastedSecret = "sk-proj-CodexPromptCanarySecret77";
+      const pastedSecret = `${"sk-"}p1Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`;
       const resp = await httpPost({
         url: `${ingest.url}/v1/logs`,
         body: Buffer.from(
@@ -2764,7 +2763,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
   });
 
   test("scrubs AGY invoke_subagent Role credentials in ingest and direct_otlp modes", async () => {
-    const canary = "sk-proj-AgySubagentRoleCanary987654321";
+    const canary = `${"sk-"}r1Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`;
     for (const mode of ["gateway", "direct_otlp"] as const) {
       for (const promptExport of [false, true]) {
         const dir = makeTempDir();
@@ -3980,7 +3979,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         conversationId: "agy-prompt-canon-1",
         modelName: "gemini-3-pro",
         cwd: "/repo/agy",
-        lastUserInput: "Use token sk-proj-AgyPromptCanonCanary999999",
+        lastUserInput: `Use token ${"sk-"}u1Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`,
       },
       cfg,
       { eventOverride: "PreInvocation" },
@@ -4019,8 +4018,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
                               {
                                 key: "prompt",
                                 value: {
-                                  stringValue:
-                                    "Deploy with ghp_OmpPromptCanonCanary123456",
+                                  stringValue: `Deploy with ${"ghp_"}v1Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2`,
                                 },
                               },
                             ],
@@ -4598,7 +4596,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       emitCanonicalV1: true,
       upstreamTimeoutMs: 3000,
     });
-    const secretVal = "ghp_AgyPromptCanarySecret1234567890abcd";
+    const secretVal = `${"ghp_"}q1Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2`;
     const privateMemo = "super confidential quarterly roadmap memo";
     const secretPrompt = `deploy with ${secretVal}`;
     try {
@@ -4962,7 +4960,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       },
     });
     const proxy = await startRelayProxy(edgeCfg);
-    const spanSecret = "ghp_OmpSpanCanarySecret1234567890abcd";
+    const spanSecret = `${"ghp_"}s1Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2`;
     try {
       expect(
         (

@@ -91,7 +91,26 @@ describe("Stage 1 TS-vs-Python golden fixture parity", () => {
   });
 
   test("redact_egress.json matches telemetry/protocol/redact.ts and dashboard/server/egress-redact.ts", () => {
-    const fixture = loadJson<{
+    const fixture = materializeParts(
+      loadJson<{
+        text_cases: Array<{
+          name: string;
+          parts: string[];
+          redact_core_secrets_with_emails: string;
+          redact_core_secrets_no_emails: string;
+          redact_home_paths: string;
+          detect_secret_kinds: string[];
+          detect_exposure_kinds: string[];
+          exposure_snippet: string;
+          redact_error_text: string;
+        }>;
+        payload_cases: Array<{
+          name: string;
+          input: unknown;
+          sanitized: unknown;
+        }>;
+      }>(join(MIGRATION_DIR, "redact_egress.json")),
+    ) as {
       text_cases: Array<{
         name: string;
         parts: string[];
@@ -108,7 +127,7 @@ describe("Stage 1 TS-vs-Python golden fixture parity", () => {
         input: unknown;
         sanitized: unknown;
       }>;
-    }>(join(MIGRATION_DIR, "redact_egress.json"));
+    };
 
     const expectedTexts = fixture.text_cases.map((c) => ({
       name: c.name,

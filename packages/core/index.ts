@@ -42,9 +42,7 @@ export {
   redactLongTokens,
   detectSecretKinds,
   detectExposureKinds,
-  detectExposureKindsStrict,
   buildExposureSnippet,
-  buildExposureSnippetStrict,
   sqlParts as redactSqlParts,
 } from "./redact";
 export * from "./sqlite";

@@ -25,9 +25,9 @@ import {
   EXPOSURE_SNIPPET_MAX_CHARS,
   redactCoreSecrets,
   redactHomePaths,
+  shannonEntropy,
 } from "./redact";
 
-const SEED = 20261216;
 const RUNS = 100;
 const OPTS: OtlpScrubOptions = {
   hostId: "prop-host",
@@ -42,22 +42,54 @@ interface SecretCase {
 }
 
 const ALNUM = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-const UPPER_ALNUM = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const AWS_BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
 const tokenArb = (minLength: number, maxLength: number) =>
   fc
     .string({ unit: fc.constantFrom(...ALNUM), minLength, maxLength })
     .filter((s) => !/(?:example|dummy|fake|xxxx|redacted|changeme)/i.test(s));
 
+const HIGH_ENTROPY_SEED = "k9Mp2qR7vN4bL8zW";
+const KV_SECRET_ALPHABET = "BCDFGHJKLMNPQRSTVWXYZbcdfghjklmnpqrstvwxyz23456789";
+
+const kvSecretTok = (minLength: number, maxLength: number) =>
+  fc
+    .string({
+      unit: fc.constantFrom(...KV_SECRET_ALPHABET),
+      minLength: Math.max(4, minLength - HIGH_ENTROPY_SEED.length),
+      maxLength: Math.max(6, maxLength - HIGH_ENTROPY_SEED.length),
+    })
+    .map((rest) => `${HIGH_ENTROPY_SEED}${rest}`.slice(0, maxLength))
+    .filter((s) => s.length >= minLength && shannonEntropy(s) >= 3.7);
+
+const highEntropyTok = (exactLength: number) =>
+  fc
+    .string({
+      unit: fc.constantFrom(...ALNUM),
+      minLength: Math.max(4, exactLength - HIGH_ENTROPY_SEED.length),
+      maxLength: Math.max(4, exactLength - HIGH_ENTROPY_SEED.length),
+    })
+    .map((rest) => `${HIGH_ENTROPY_SEED}${rest}`.slice(0, exactLength))
+    .filter(
+      (s) =>
+        !/(?:example|dummy|fake|xxxx|redacted|changeme)/i.test(s) &&
+        shannonEntropy(s) >= 3.7,
+    );
+
 const mixedTok = (minLength: number, maxLength: number) =>
   fc
-    .tuple(
-      fc.constantFrom("A", "K", "Z"),
-      fc.constantFrom("b", "m", "q"),
-      fc.constantFrom("3", "7", "9"),
-      tokenArb(Math.max(4, minLength - 3), Math.max(6, maxLength - 3)),
-    )
-    .map(([u, l, d, r]) => `${u}${l}${d}${r}`);
+    .string({
+      unit: fc.constantFrom(...ALNUM),
+      minLength: Math.max(4, minLength - HIGH_ENTROPY_SEED.length),
+      maxLength: Math.max(6, maxLength - HIGH_ENTROPY_SEED.length),
+    })
+    .map((rest) => `${HIGH_ENTROPY_SEED}${rest}`.slice(0, maxLength))
+    .filter(
+      (s) =>
+        s.length >= minLength &&
+        !/(?:example|dummy|fake|xxxx|redacted|changeme)/i.test(s) &&
+        shannonEntropy(s) >= 3.7,
+    );
 
 const noiseArb = fc.string({
   unit: fc.constantFrom(
@@ -75,46 +107,67 @@ const safeKeyArb = fc
   })
   .map((s) => `custom.safe_${s}`);
 
-const prefixedCaseArb = fc
-  .tuple(
-    fc.constantFrom("sk-ant-api03-", "sk-", "ghp_", "github_pat_", "Bearer "),
-    mixedTok(16, 24),
-  )
-  .map(([p, t]): SecretCase => ({
-    embed: `${p}${t}`,
+const prefixedCaseArb: fc.Arbitrary<SecretCase> = fc.oneof(
+  highEntropyTok(93).map((t) => ({
+    embed: `sk-ant-api03-${t}AA`,
+    rawNeedle: t.slice(0, 24),
+    expectDetect: true,
+  })),
+  fc.tuple(highEntropyTok(20), highEntropyTok(20)).map(([a, b]) => ({
+    embed: `sk-${a}T3BlbkFJ${b}`,
+    rawNeedle: a,
+    expectDetect: true,
+  })),
+  highEntropyTok(36).map((t) => ({
+    embed: `ghp_${t}`,
     rawNeedle: t,
     expectDetect: true,
-  }));
+  })),
+  fc.tuple(highEntropyTok(22), highEntropyTok(59)).map(([a, b]) => ({
+    embed: `github_pat_${a}_${b}`,
+    rawNeedle: a,
+    expectDetect: true,
+  })),
+  mixedTok(16, 24).map((t) => ({
+    embed: `Bearer ${t}`,
+    rawNeedle: t,
+    expectDetect: true,
+  })),
+);
 
 const secretCaseArb: fc.Arbitrary<SecretCase> = fc.oneof(
   prefixedCaseArb,
   fc
     .string({
-      unit: fc.constantFrom(...UPPER_ALNUM),
-      minLength: 16,
-      maxLength: 16,
+      unit: fc.constantFrom(...AWS_BASE32),
+      minLength: 10,
+      maxLength: 10,
     })
-    .filter((s) => !/(?:EXAMPLE|DUMMY|FAKE|XXXX)/i.test(s))
+    .map((rest) => `W3M5N7${rest}`)
+    .filter(
+      (s) =>
+        !/(?:EXAMPLE|DUMMY|FAKE|XXXX)/i.test(s) && shannonEntropy(s) >= 3.1,
+    )
     .map((t) => ({
       embed: `AKIA${t}`,
       rawNeedle: `AKIA${t}`,
       expectDetect: true,
     })),
   fc
-    .tuple(mixedTok(12, 16), mixedTok(12, 16), mixedTok(10, 14))
+    .tuple(mixedTok(16, 20), mixedTok(16, 20), mixedTok(16, 20))
     .map(([h, p, s]) => ({
-      embed: `eyJ${h}.${p}.${s}`,
+      embed: `eyJ${h}.eyJ${p}.${s}`,
       rawNeedle: s,
       expectDetect: true,
     })),
   fc
-    .tuple(tokenArb(4, 8), mixedTok(10, 16), tokenArb(4, 8))
+    .tuple(tokenArb(4, 8), mixedTok(16, 20), tokenArb(4, 8))
     .map(([u, p, h]) => ({
       embed: `https://${u}:${p}@${h}.internal/api`,
       rawNeedle: p,
       expectDetect: true,
     })),
-  mixedTok(18, 28).map((b) => ({
+  highEntropyTok(56).map((b) => ({
     embed: `-----BEGIN RSA PRIVATE KEY-----\n${b}\n-----END RSA PRIVATE KEY-----`,
     rawNeedle: b,
     expectDetect: true,
@@ -122,17 +175,17 @@ const secretCaseArb: fc.Arbitrary<SecretCase> = fc.oneof(
   fc
     .tuple(
       fc.constantFrom("password", "api_key", "access_token"),
-      mixedTok(12, 18),
+      kvSecretTok(16, 22),
     )
     .map(([k, v]) => ({
       embed: `${k}=${v}`,
       rawNeedle: v,
       expectDetect: true,
     })),
-  mixedTok(12, 18).map((v) => ({
+  kvSecretTok(16, 22).map((v) => ({
     embed: `token=${v}`,
     rawNeedle: v,
-    expectDetect: false,
+    expectDetect: true,
   })),
 );
 
@@ -292,7 +345,7 @@ describe("telemetry/protocol scrubber fast-check properties", () => {
         safeKeyArb,
         assertSecretScrubbed,
       ),
-      { seed: SEED, numRuns: RUNS },
+      { seed: 20261216, numRuns: RUNS },
     );
   });
 
@@ -304,14 +357,14 @@ describe("telemetry/protocol scrubber fast-check properties", () => {
         fc.constantFrom("/Users/", "/home/", "/root/"),
         userArb,
         subPathArb,
-        mixedTok(16, 20),
+        highEntropyTok(36),
         (rootPrefix, user, subPath, tok) => {
           const homePath =
             rootPrefix === "/root/"
               ? `/root/${subPath}`
               : `${rootPrefix}${user}/${subPath}`;
           const forbidden = rootPrefix === "/root/" ? "/root/" : user;
-          const combined = `err at ${homePath} sk-${tok}`;
+          const combined = `err at ${homePath} ghp_${tok}`;
           expect(redactHomePaths(homePath)).not.toContain(forbidden);
           const trace = buildTraceBatch(
             `run ${homePath}`,
@@ -332,7 +385,7 @@ describe("telemetry/protocol scrubber fast-check properties", () => {
           }
         },
       ),
-      { seed: SEED, numRuns: RUNS },
+      { seed: 20261216, numRuns: RUNS },
     );
   });
 
@@ -394,7 +447,7 @@ describe("telemetry/protocol scrubber fast-check properties", () => {
           expect(pLog.body?.stringValue).toBe(jLog.body.stringValue);
         },
       ),
-      { seed: SEED, numRuns: RUNS },
+      { seed: 20261216, numRuns: RUNS },
     );
   });
 
@@ -424,7 +477,7 @@ describe("telemetry/protocol scrubber fast-check properties", () => {
         expect(l2.body.toString("utf8")).toBe(l1.body.toString("utf8"));
         expect(l2.stats.fieldsStripped).toBe(0);
       }),
-      { seed: SEED, numRuns: RUNS },
+      { seed: 20261216, numRuns: RUNS },
     );
   });
 
@@ -451,10 +504,10 @@ describe("telemetry/protocol scrubber fast-check properties", () => {
       fc.property(
         fKeyArb,
         longMsgArb,
-        mixedTok(14, 18),
+        highEntropyTok(36),
         (fKey, longMsg, tok) => {
-          const trace = buildTraceBatch("op", `Error: ${longMsg} sk-${tok}`, [
-            strAttr(fKey, `val sk-${tok}`),
+          const trace = buildTraceBatch("op", `Error: ${longMsg} ghp_${tok}`, [
+            strAttr(fKey, `val ghp_${tok}`),
             strAttr("error.message", `err ${longMsg}`),
           ]);
           const span = firstJsonSpan(
@@ -476,7 +529,7 @@ describe("telemetry/protocol scrubber fast-check properties", () => {
           expect(optIn.body.toString("utf8")).not.toContain(tok);
         },
       ),
-      { seed: SEED, numRuns: RUNS },
+      { seed: 20261216, numRuns: RUNS },
     );
   });
 
@@ -505,7 +558,7 @@ describe("telemetry/protocol scrubber fast-check properties", () => {
           expect(tj.body.toString("utf8")).not.toContain("x.exposure_kinds");
         },
       ),
-      { seed: SEED, numRuns: RUNS },
+      { seed: 20261216, numRuns: RUNS },
     );
   });
 });

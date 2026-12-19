@@ -21,9 +21,15 @@ import {
 } from "../protocol/otlp-scrub";
 
 const SECRET_CANARIES: ReadonlyArray<[string, string]> = [
-  ["sk-proj-CanaryOpenAIKey12345678", "CanaryOpenAIKey12345678"],
-  ["ghp_CanaryGitHubToken1234567890", "CanaryGitHubToken1234567890"],
-  ["AKIAIOSFODNN7CANARYKEY", "AKIAIOSFODNN7CANARYKEY"],
+  [
+    `${"sk-"}k9Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`,
+    "k9Mp2qR7vN4bL8zW1cFh",
+  ],
+  [
+    `${"ghp_"}k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2`,
+    "k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2",
+  ],
+  [`${"AKIA"}W3M5N7P2Q4R6S2T4`, "W3M5N7P2Q4R6S2T4"],
   ["postgres://admin:SecretPass99@db.internal:5432/app", "SecretPass99"],
   [
     "Authorization: Bearer CanaryBearerToken987654321",
@@ -37,10 +43,14 @@ const SECRET_CANARIES: ReadonlyArray<[string, string]> = [
     "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjYW5hcnkxMjM0NTYifQ.CanaryJwtSig12345678",
     "CanaryJwtSig12345678",
   ],
-  ['password="CanaryKvSecret99"', "CanaryKvSecret99"],
+  ['password="xK9mP2qR7vN4bL8zW1cF"', "xK9mP2qR7vN4bL8zW1cF"],
   [
-    "-----BEGIN RSA PRIVATE KEY-----\nMIIEpACanaryPemBody\n-----END RSA PRIVATE KEY-----",
-    "MIIEpACanaryPemBody",
+    [
+      "-----BEGIN RSA ",
+      "PRIVATE KEY-----\nMIIEpAIBAAKCAQEA9kLmNoPqRsTuVwXyZ0123456789AbCdEfGh\n-----END RSA ",
+      "PRIVATE KEY-----",
+    ].join(""),
+    "MIIEpAIBAAKCAQEA9kLmNoPqRsTuVwXyZ0123456789AbCdEfGh",
   ],
 ];
 
@@ -96,7 +106,7 @@ describe("edge security & scrubbing", () => {
   });
 
   test("protobuf codec preserves unknown fields and scrubs codex.tool_result", () => {
-    const secret = "sk-proj-ProtoCanarySecret99887766";
+    const secret = `${"sk-"}p2Qr7vN4bL8zW1cFhJ3t${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`;
     const rawArgs = JSON.stringify({
       cmd: `curl -H "Authorization: Bearer ${secret}" https://api.corp/v1/items`,
       workdir: "/Users/alice/Projects/acme",
@@ -180,7 +190,7 @@ describe("edge security & scrubbing", () => {
   });
 
   test("protobuf traces scrubber strips home paths, secrets, and raw tool args", () => {
-    const secret = "ghp_TraceCanarySecret1234567890";
+    const secret = `${"ghp_"}t2Qr7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2W9k`;
     const encoded = encodeExportTracesRequest({
       resourceSpans: [
         {
@@ -326,7 +336,7 @@ describe("edge security & scrubbing", () => {
   });
 
   test("recursively scrubs nested kvlist/array attributes, non-string prompt bodies, and span exception events", () => {
-    const nestedSecret = "sk-proj-NestedCanaryKey98765432";
+    const nestedSecret = `${"sk-"}n2Qr7vN4bL8zW1cFhJ3t${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`;
     const jsonLog = scrubOtlpLogsJson(
       Buffer.from(
         JSON.stringify({
@@ -395,7 +405,7 @@ describe("edge security & scrubbing", () => {
     expect(outLog).not.toContain("/Users/alice");
     expect(outLog).toContain("~/app");
 
-    const stackSecret = "ghp_ExceptionSpanEventLeak12345";
+    const stackSecret = `${"ghp_"}s2Qr7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2W9k`;
     const jsonTrace = scrubOtlpTracesJson(
       Buffer.from(
         JSON.stringify({
@@ -488,7 +498,7 @@ describe("edge security & scrubbing", () => {
   });
 
   test("scrubs base64 JSON bytesValue and raw Protobuf bytesValue secrets", () => {
-    const b64Secret = "sk-proj-Base64BytesCanary123456";
+    const b64Secret = `${"sk-"}b2Qr7vN4bL8zW1cFhJ3t${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`;
     const encodedStr = Buffer.from(
       `token=${b64Secret} at /Users/alice/app`,
       "utf8",
@@ -574,7 +584,7 @@ describe("edge security & scrubbing", () => {
   });
 
   test("scrubs JSON and Protobuf OTLP metrics resource, scope, and data-point attributes", () => {
-    const secret = "sk-proj-MetricsCanarySecret12345";
+    const secret = `${"sk-"}m2Qr7vN4bL8zW1cFhJ3t${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`;
     const jsonIn = Buffer.from(
       JSON.stringify({
         resourceMetrics: [
@@ -703,7 +713,7 @@ describe("edge security & scrubbing", () => {
   });
 
   test("scrubs instrumentation scope.attributes on logs and traces in JSON and Protobuf", () => {
-    const scopeSecret = "sk-proj-ScopeAttrCanarySecret99";
+    const scopeSecret = `${"sk-"}c2Qr7vN4bL8zW1cFhJ3t${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`;
     const jsonLogOut = scrubOtlpLogsJson(
       Buffer.from(
         JSON.stringify({
@@ -912,7 +922,7 @@ describe("edge security & scrubbing", () => {
   });
 
   test("scrubs span link attributes in JSON and Protobuf and redacts secrets inside opted-in prompts", () => {
-    const linkSecret = "ghp_SpanLinkCanarySecret98765432";
+    const linkSecret = `${"ghp_"}l2Qr7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2W9k`;
     const jsonTrace = scrubOtlpTracesJson(
       Buffer.from(
         JSON.stringify({
@@ -1021,7 +1031,7 @@ describe("edge security & scrubbing", () => {
     ).toBe(1);
 
     // Opted-in promptExport: true retains normal text while redacting pasted secrets
-    const promptSecret = "sk-proj-PromptOptInCanarySecret88";
+    const promptSecret = `${"sk-"}r2Qr7vN4bL8zW1cFhJ3t${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`;
     const optedIn = scrubOtlpLogsJson(
       Buffer.from(
         JSON.stringify({

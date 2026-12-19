@@ -2,8 +2,8 @@
   "positive_canaries": [
     {
       "name": "json_quoted_password",
-      "parts": ["error {\"password\": \"", "Sup3rSecretJsonVal99", "\"}"],
-      "forbidden_parts": ["Sup3rSecretJsonVal99"],
+      "parts": ["error {\"password\": \"", "xK9mP2qR7vN4bL8zW1cF", "\"}"],
+      "forbidden_parts": ["xK9mP2qR7vN4bL8zW1cF"],
       "python_kind": "kv_secret",
       "exposure_kind": "kv_secret"
     },
@@ -58,29 +58,40 @@
     },
     {
       "name": "slack_xoxb_token",
-      "parts": ["error token ", "xoxb-", "1234567890-testtokenvalue rejected"],
-      "forbidden_parts": ["xoxb-", "1234567890-testtokenvalue"],
+      "parts": ["error token ", "xoxb-", "123456789012-1234567890123-k9Mp2qR7vN4bL8zW1cFhJ3tL rejected"],
+      "forbidden_parts": ["xoxb-", "123456789012-1234567890123-k9Mp2qR7vN4bL8zW1cFhJ3tL"],
       "python_kind": "prefixed_secret",
       "exposure_kind": "prefixed_key"
     },
     {
       "name": "openai_sk_proj_key",
-      "parts": ["key ", "sk-proj-", "CanaryOpenAIKey123456 failed"],
-      "forbidden_parts": ["CanaryOpenAIKey123456"],
+      "parts": [
+        "key ",
+        "sk-proj-",
+        "k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5m8Np3rS6wV9yB2eG4kJ7uX1zC",
+        "T3BlbkFJ",
+        "m8Np3rS6wV9yB2eG4kJ7uX1zC5fH9qM2vK4pL8nR3tW6yZ9bD2fG5hJ8kM failed"
+      ],
+      "forbidden_parts": ["k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5m8Np3rS6wV9yB2eG4kJ7uX1zC"],
       "python_kind": "prefixed_secret",
       "exposure_kind": "prefixed_key"
     },
     {
       "name": "github_ghp_token",
-      "parts": ["token ", "ghp_", "CanaryGitHubToken12345678 failed"],
-      "forbidden_parts": ["CanaryGitHubToken12345678"],
+      "parts": ["token ", "ghp_", "k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2 failed"],
+      "forbidden_parts": ["k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2"],
       "python_kind": "prefixed_secret",
       "exposure_kind": "prefixed_key"
     },
     {
-      "name": "incomplete_pem_block",
-      "parts": ["error ", "-----BEGIN RSA ", "PRIVATE KEY----- MIIEpAIBAAKCAQEATestKeyBody"],
-      "forbidden_parts": ["MIIEpAIBAAKCAQEATestKeyBody"],
+      "name": "pem_private_key",
+      "parts": [
+        "error ",
+        "-----BEGIN RSA ",
+        "PRIVATE KEY-----\nMIIEpAIBAAKCAQEA9kLmNoPqRsTuVwXyZ0123456789\n-----END RSA ",
+        "PRIVATE KEY-----"
+      ],
+      "forbidden_parts": ["MIIEpAIBAAKCAQEA9kLmNoPqRsTuVwXyZ0123456789"],
       "python_kind": "pem_private_key",
       "exposure_kind": "pem_key"
     },

@@ -46,7 +46,7 @@ const GENERIC_LINE_RE =
 const DIGITS_RE = /[0-9a-f]{8,}|\d+/g;
 const QUOTED_LITERAL_RE =
   /(?<![A-Za-z0-9_])'((?:[^'\\]|\\.)*)'(?![A-Za-z0-9_])|"((?:[^"\\]|\\.)*)"|`((?:[^`\\]|\\.)*)`/g;
-const TRIVIAL_QUOTED_RE = /^[a-z][a-z0-9_.-]{0,11}$/;
+const TRIVIAL_QUOTED_RE = /^[a-z][a-z0-9N_.-]{0,11}$/;
 const ASSERTION_LINE_RE =
   /(?:assertion|\bassert\b|\bexpected\b|\breceived\b|\bactual\b)|==|!=/i;
 const STRUCTURED_TOKEN_RES: readonly RegExp[] = [

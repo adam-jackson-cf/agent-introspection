@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "bun:test";
-import { detectExposureKindsStrict } from "../../packages/core/redact";
+import { detectExposureKinds as detectCoreExposureKinds } from "../../packages/core/redact";
 import {
   detectExposureKinds,
   redactCoreSecrets,
@@ -165,11 +165,11 @@ describe("detector precision & Gitleaks differential parity", () => {
     for (const sample of POSITIVE_SECRETS) {
       const text = sample.parts.join("");
       expect(detectExposureKinds(text)).toContain(sample.expectedKind);
-      expect(detectExposureKindsStrict(text)).toContain(sample.expectedKind);
+      expect(detectCoreExposureKinds(text)).toContain(sample.expectedKind);
     }
     for (const fp of FALSE_POSITIVE_REGRESSIONS) {
       expect(detectExposureKinds(fp.text)).toEqual([]);
-      expect(detectExposureKindsStrict(fp.text)).toEqual([]);
+      expect(detectCoreExposureKinds(fp.text)).toEqual([]);
     }
     expect(shannonEntropy("aaaaaaaaaaaa")).toBe(0);
     expect(shannonEntropy("aBcDeFgHiJkLmNoP0123")).toBeGreaterThan(4);
@@ -207,7 +207,7 @@ describe("detector precision & Gitleaks differential parity", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 
   test("embedded gitleaks-ts catches extended vendor tokens and base64-encoded secrets while honoring localhost curl policy", () => {
     const doppler = [

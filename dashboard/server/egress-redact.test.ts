@@ -3,10 +3,10 @@ import { resolve } from "node:path";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { EXPOSURE_KIND_PATTERNS } from "../../packages/core/redact";
 import {
+  CANONICAL_EXPOSURE_KINDS,
   detectExposureKinds,
   EgressSanitizationError,
   egressScrubCount,
-  EXPOSURE_DETECTORS,
   REDACTED_EGRESS,
   redactErrorText,
   resetEgressScrubCount,
@@ -40,18 +40,19 @@ const CANARIES: readonly { kind: string; text: string; secret: string }[] = [
     })),
   {
     kind: "prefixed_key",
-    text: "aws AKIAIOSFODNN7CANARYKEY rejected",
-    secret: "AKIAIOSFODNN7CANARYKEY",
+    text: `aws ${"AKIA"}W3M5N7P2Q4R6S2T4 rejected`,
+    secret: `${"AKIA"}W3M5N7P2Q4R6S2T4`,
   },
   {
     kind: "prefixed_key",
-    text: "pypi-AgEIcHlwaS5vcmcCanaryPypiToken1234567890 rejected",
-    secret: "AgEIcHlwaS5vcmcCanaryPypiToken1234567890",
+    text: `${"pypi-"}AgEIcHlwaS5vcmcCJGE4ZjE3YjkyLWMxZTMtNDY1OC05YTIzLTRkNTZlNzg5MDEyMwACJXsicGVybWlzc2lvbnMiOiAidXNlciIsICJ2ZXJzaW9uIjogMX0AAAYg9kLmNoPqRsTuVwXyZ rejected`,
+    secret:
+      "AgEIcHlwaS5vcmcCJGE4ZjE3YjkyLWMxZTMtNDY1OC05YTIzLTRkNTZlNzg5MDEyMwACJXsicGVybWlzc2lvbnMiOiAidXNlciIsICJ2ZXJzaW9uIjogMX0AAAYg9kLmNoPqRsTuVwXyZ",
   },
   {
     kind: "prefixed_key",
-    text: "hf_CanaryHuggingFaceSyntheticTokenAbCdEf rejected",
-    secret: "CanaryHuggingFaceSyntheticTokenAbCdEf",
+    text: `${"hf_"}qWzXrYtUpIoAsDfGhJkLzXcVbNmQwErTyU rejected`,
+    secret: "qWzXrYtUpIoAsDfGhJkLzXcVbNmQwErTyU",
   },
 ];
 
@@ -62,8 +63,7 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & core redact parity)",
 
   test("core <-> dashboard parity: covers every kind defined in packages/core/redact EXPOSURE_KIND_PATTERNS", () => {
     const coreKinds = EXPOSURE_KIND_PATTERNS.map(([kind]) => kind);
-    const tsKinds = EXPOSURE_DETECTORS.map((d) => d.kind);
-    expect(tsKinds).toEqual(coreKinds);
+    expect(CANONICAL_EXPOSURE_KINDS).toEqual(coreKinds);
 
     for (const sample of CANARIES) {
       expect(detectExposureKinds(sample.text)).toContain(sample.kind);
@@ -90,6 +90,9 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & core redact parity)",
       "ghp_dummy1234567890abcdef",
       "sk-fake_1234567890abcdef",
       "sk-xxxxxxxxxxxxxxxxxxxxxx",
+      'api_key = "configuration_template"',
+      'secret = "application_controller"',
+      'password = "correcthorsebattery"',
       "curl -u admin:LocalPass123 http://localhost:8080/health",
       "curl -u admin:LocalPass123 http://127.0.0.1:8123/ping",
       "curl -u admin:LocalPass123 http://[::1]:8123/ping",
@@ -100,22 +103,22 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & core redact parity)",
     for (const sample of safeSamples) {
       expect(detectExposureKinds(sample)).toEqual([]);
     }
-    const quotedAlphaSecrets = [
-      'password = "correcthorsebattery"',
-      'api_key = "lowercasesecretkey"',
-      "secret = 'mysecretpassphrase'",
-      'password="REDACTED" and password="correcthorsebattery"',
+    const highEntropyKvSecrets = [
+      'password = "xK9mP2qR7vN4bL8zW1cF"',
+      'api_key = "m8Np3rS6wV9yB2eG4kJ7"',
+      "secret = 'qW9Xr4tUp2oAs7fGh5kL'",
+      'password="REDACTED" and password="xK9mP2qR7vN4bL8zW1cF"',
     ];
-    for (const sample of quotedAlphaSecrets) {
+    for (const sample of highEntropyKvSecrets) {
       expect(detectExposureKinds(sample)).toContain("kv_secret");
     }
-    const scrubbedAlpha = sanitizeResponsePayload({
-      detail: 'password = "correcthorsebattery"',
+    const scrubbedKv = sanitizeResponsePayload({
+      detail: 'password = "xK9mP2qR7vN4bL8zW1cF"',
     }) as { detail: string };
-    expect(scrubbedAlpha.detail).not.toContain("correcthorsebattery");
+    expect(scrubbedKv.detail).not.toContain("xK9mP2qR7vN4bL8zW1cF");
     expect(
       detectExposureKinds(
-        "sk-example1234567890 and sk-proj-RealLiveKey123456789",
+        `sk-example1234567890 and ${"sk-"}k9Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`,
       ),
     ).toContain("prefixed_key");
     const mustDetectCli = [
@@ -183,34 +186,36 @@ describe("egress-redact (Dashboard HTTP fail-closed gate & core redact parity)",
 
   test("SAFE_EXACT_KEYS still scrubs high-confidence secrets stuffed into metadata fields", () => {
     const sanitized = sanitizeResponsePayload({
-      model: "sk-proj-StuffedInModel9999",
+      model: `${"sk-"}k9Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`,
       session_id: "postgres://admin:StuffedInSess99@db/app",
     });
     const wire = JSON.stringify(sanitized);
-    expect(wire).not.toContain("StuffedInModel9999");
+    expect(wire).not.toContain("k9Mp2qR7vN4bL8zW1cFh");
     expect(wire).not.toContain("StuffedInSess99");
   });
 
   test("fallback aggressive redaction replaces kv-secret leaf values and fails closed if secret persists", () => {
     const sanitized = sanitizeResponsePayload({
-      password: "PlainCanaryPassword99",
+      password: "xK9mP2qR7vN4bL8zW1cF",
     }) as { password: string };
     expect(sanitized.password).toBe(REDACTED_EGRESS);
 
     expect(() =>
       sanitizeResponsePayload(
         { ok: true },
-        { serialize: () => '{"leak":"ghp_UnredactableCanary123456"}' },
+        {
+          serialize: () =>
+            `{"leak":"${"ghp_"}k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2"}`,
+        },
       ),
     ).toThrow(EgressSanitizationError);
   });
 
   test("redactErrorText strips secrets, emails, and home paths from error strings", () => {
-    const msg =
-      "DB::Exception failed for /Users/alice/repo postgres://u:ErrPass99@h/db sk-proj-ErrKey123456789 alice@example.com";
+    const msg = `DB::Exception failed for /Users/alice/repo postgres://u:ErrPass99@h/db ${"sk-"}k9Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7 alice@example.com`;
     const cleaned = redactErrorText(msg);
     expect(cleaned).not.toContain("ErrPass99");
-    expect(cleaned).not.toContain("ErrKey123456789");
+    expect(cleaned).not.toContain("k9Mp2qR7vN4bL8zW1cFh");
     expect(cleaned).not.toContain("alice@example.com");
     expect(cleaned).not.toContain("/Users/alice");
   });

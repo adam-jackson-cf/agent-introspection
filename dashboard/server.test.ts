@@ -1517,14 +1517,14 @@ describe("dashboard v2 filters, facets, and views", () => {
   test("canary secret egress gate strips secrets across /api/view, /api/session*, and 503 errors", async () => {
     const canaries = [
       {
-        text: "sk-proj-HttpCanaryOpenAI123456",
-        secret: "HttpCanaryOpenAI123456",
+        text: `${"sk-"}k9Mp2qR7vN4bL8zW1cFh${"T3BlbkFJ"}m8Np3rS6wV9yB2eG4kJ7`,
+        secret: "k9Mp2qR7vN4bL8zW1cFh",
       },
       {
-        text: "ghp_HttpCanaryGitHubToken12345",
-        secret: "HttpCanaryGitHubToken12345",
+        text: `${"ghp_"}k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2`,
+        secret: "k9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2",
       },
-      { text: "AKIAIOSFODNN7HTTPCANRY", secret: "AKIAIOSFODNN7HTTPCANRY" },
+      { text: `${"AKIA"}W3M5N7P2Q4R6S2T4`, secret: "W3M5N7P2Q4R6S2T4" },
       {
         text: "postgres://admin:HttpUriPass99@db.internal:5432/app",
         secret: "HttpUriPass99",
@@ -1534,8 +1534,12 @@ describe("dashboard v2 filters, facets, and views", () => {
         secret: "HttpCanaryBearer987654321",
       },
       {
-        text: "-----BEGIN RSA PRIVATE KEY-----\nMIIEHttpCanaryPemBody\n-----END RSA PRIVATE KEY-----",
-        secret: "MIIEHttpCanaryPemBody",
+        text: [
+          "-----BEGIN RSA ",
+          "PRIVATE KEY-----\nMIIEpAIBAAKCAQEA9kLmNoPqRsTuVwXyZ0123456789AbCdEfGh\n-----END RSA ",
+          "PRIVATE KEY-----",
+        ].join(""),
+        secret: "MIIEpAIBAAKCAQEA9kLmNoPqRsTuVwXyZ0123456789AbCdEfGh",
       },
       {
         text: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJodHRwY2FuYXJ5In0.HttpCanaryJwtSig123456",

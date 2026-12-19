@@ -1,33 +1,21 @@
-/**
- * Shared secret and PII detection + redaction core used by:
- * - `edge/` (zero-dependency laptop edge scrubber & OTLP proxy)
- * - `ingest/` (Central Ingest Service defense-in-depth scrubber)
- * - `dashboard/server/egress-redact.ts` (Dashboard HTTP API egress gate)
- *
- * Parity-tested against `src/agent_introspection/foundation/redact.py`.
- */
-
 import {
   detectGitleaksExposureKinds,
   findEarliestGitleaksSpan,
   redactGitleaksSecrets,
 } from "./gitleaks-adapter";
 import {
-  EXPOSURE_DETECTORS,
-  PREFIXED_KEY_PREFIXES,
-  PREFIXED_STRICT_REDACT_PART,
-  findEarliestExposure,
-  findFirstExposureMatch,
-  isLowEntropyPrefixedBody,
+  CANONICAL_EXPOSURE_KINDS,
+  TELEMETRY_SUPPLEMENT_DETECTORS,
+  findEarliestSupplementExposure,
+  findFirstSupplementMatch,
   isSshOrRemoteEmailContext,
   shannonEntropy,
   type ExposureDetector,
 } from "./redact-match";
 
 export {
-  EXPOSURE_DETECTORS,
-  PREFIXED_KEY_PREFIXES,
-  isLowEntropyPrefixedBody,
+  CANONICAL_EXPOSURE_KINDS,
+  TELEMETRY_SUPPLEMENT_DETECTORS,
   isSshOrRemoteEmailContext,
   shannonEntropy,
   type ExposureDetector,
@@ -55,8 +43,6 @@ export const HIGH_CONFIDENCE_SECRET_KINDS: ReadonlySet<string> = new Set([
   "jwt",
 ]);
 
-const PEM_REDACT_RE =
-  /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi;
 const URI_PASSWORD_REDACT_RE =
   /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s/@:]*:)[^\s/?#@]+(@)/g;
 
@@ -202,20 +188,14 @@ export const CREDENTIAL_FLAG_ARG_RE = new RegExp(
   "i",
 );
 
-const KV_SECRET_REDACT_RE = new RegExp(
-  `((?<![A-Za-z0-9_.-])(?![A-Za-z0-9_.-]*(?:error|exception)(?:\\\\?["'])?\\s*[=:])[A-Za-z0-9_.-]*${CRED_KEYWORD}[A-Za-z0-9_.-]*(?:\\\\?["'])?\\s*(?:[=:]|\\bis\\b)\\s*)(?:(?:Bearer|Basic)\\s+)?${CRED_VALUE}`,
+const PROSE_IS_SECRET_REDACT_RE = new RegExp(
+  `((?<![A-Za-z0-9_.-])(?![A-Za-z0-9_.-]*(?:error|exception)(?:\\\\?["'])?\\s+is\\b)[A-Za-z0-9_.-]*${CRED_KEYWORD}[A-Za-z0-9_.-]*(?:\\\\?["'])?\\s+is\\s+)(?:(?:Bearer|Basic)\\s+)?${CRED_VALUE}`,
   "gi",
 );
 
 const BEARER_REDACT_RE = /(\b(?:bearer|basic)\s+)[A-Za-z0-9._~+/=-]{8,}/gi;
 const SPACED_SECRET_REDACT_RE =
   /(\b(?:api key|access token|private key|secret|password|credential)\s+)(?:[A-Za-z0-9._~+/=-]{16,}|[A-Za-z._~+/=-]*[0-9][A-Za-z0-9._~+/=-]*)/gi;
-const PREFIXED_REDACT_RE = new RegExp(
-  `\\b(?:(?:${PREFIXED_KEY_PREFIXES})[A-Za-z0-9_.-]{4,}|${PREFIXED_STRICT_REDACT_PART})`,
-  "g",
-);
-const JWT_REDACT_RE =
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]{4,})?\b/g;
 const EMAIL_REDACT_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 
 const PADDED_BASE64_RE =
@@ -228,22 +208,22 @@ const LONG_OPAQUE_TOKEN_RE =
 const HOME_WINDOWS_RE =
   /[A-Za-z]:(?:\\{1,2}Users\\{1,2}(?:[^\\/\r\n;:")]+(?=\\)|[^\\/\s;:")]+(?<![',]))|\/Users\/(?:[^\\/\r\n;:")]+(?=\/)|[^\\/\s;:")]+(?<![',])))/gi;
 const HOME_POSIX_RE =
-  /(?:\/private)?\/(?:Users|home)\/(?:[^/\r\n;:")]+(?=\/)|[^/\s;:")]+(?<![',]))/g;
-const HOME_ROOT_RE = /\/root(?=$|[/\s;:'",)])/g;
+  /(?<![A-Za-z0-9._-])(?:\/private)?\/(?:Users|home)\/(?:[^/\r\n;:")]+(?=\/)|[^/\s;:")]+(?<![',]))/g;
+const HOME_ROOT_RE = /(?<![A-Za-z0-9._-])\/root(?=$|[/\s;:'",)])/g;
 const URL_QUERY_RE = /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s?#]+)\?[^\s]*/g;
 // oxlint-disable-next-line eslint/no-control-regex -- intentionally normalizes ASCII control chars before snippet slicing
 const CONTROL_WS_RE = /[\x00-\x1f\x7f\s]+/g;
 
 export function detectExposureKinds(text: string): string[] {
   if (!text) return [];
-  const matched: string[] = [];
-  for (const detector of EXPOSURE_DETECTORS) {
-    if (findFirstExposureMatch(detector, text) !== null) {
+  const matched = detectGitleaksExposureKinds(text);
+  for (const detector of TELEMETRY_SUPPLEMENT_DETECTORS) {
+    if (
+      !matched.includes(detector.kind) &&
+      findFirstSupplementMatch(detector, text) !== null
+    ) {
       matched.push(detector.kind);
     }
-  }
-  for (const kind of detectGitleaksExposureKinds(text)) {
-    if (!matched.includes(kind)) matched.push(kind);
   }
   return matched;
 }
@@ -269,24 +249,21 @@ export function redactEmails(text: string): string {
 }
 
 export function redactCoreSecrets(text: string, includeEmails = false): string {
-  let out = text.replace(PEM_REDACT_RE, "[REDACTED]");
+  let out = redactGitleaksSecrets(text);
   out = out.replace(URI_PASSWORD_REDACT_RE, "$1[REDACTED]$2");
   for (const rule of CLI_BASIC_QUOTED_REDACT_RES) {
     out = out.replace(rule.re, rule.rep);
   }
   out = out.replace(CLI_BASIC_REDACT_RE, "$1[REDACTED]");
-  out = out.replace(KV_SECRET_REDACT_RE, "$1[REDACTED]");
   out = out.replace(FLAG_SECRET_REDACT_RE, "$1[REDACTED]");
   out = out.replace(SHORT_PASS_FLAG_REDACT_RE, "$1[REDACTED]");
   out = out.replace(ATTACHED_PASS_REDACT_RE, "$1[REDACTED]");
   for (const argvRe of ARGV_SECRET_REDACT_RES) {
     out = out.replace(argvRe, "$1[REDACTED]");
   }
+  out = out.replace(PROSE_IS_SECRET_REDACT_RE, "$1[REDACTED]");
   out = out.replace(BEARER_REDACT_RE, "$1[REDACTED]");
   out = out.replace(SPACED_SECRET_REDACT_RE, "$1[REDACTED]");
-  out = out.replace(PREFIXED_REDACT_RE, "[REDACTED]");
-  out = out.replace(JWT_REDACT_RE, "[REDACTED]");
-  out = redactGitleaksSecrets(out);
   if (includeEmails) out = out.replace(EMAIL_REDACT_RE, "[REDACTED]");
   return out;
 }
@@ -321,13 +298,13 @@ export function buildExposureSnippet(
 ): string {
   if (!text) return "";
   const safe = redactHomePaths(text);
-  const coreEarliest = findEarliestExposure(safe);
+  const suppEarliest = findEarliestSupplementExposure(safe);
   const glEarliest = findEarliestGitleaksSpan(safe);
   const earliest =
-    coreEarliest === null
+    suppEarliest === null
       ? glEarliest
-      : glEarliest === null || coreEarliest.start <= glEarliest.start
-        ? coreEarliest
+      : glEarliest === null || suppEarliest.start <= glEarliest.start
+        ? suppEarliest
         : glEarliest;
   if (earliest === null) return "";
   const s = earliest.start;

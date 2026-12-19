@@ -8,8 +8,8 @@ import {
   sanitizeResponsePayload,
   SECRET_EXPOSURE_KINDS,
 } from "./egress-redact";
+import { shannonEntropy } from "../../telemetry/protocol/redact";
 
-const SEED = 20261216;
 const RUNS = 100;
 const ALNUM = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
 
@@ -18,15 +18,36 @@ const tokenArb = (minLength: number, maxLength: number) =>
     .string({ unit: fc.constantFrom(...ALNUM), minLength, maxLength })
     .filter((s) => !/(?:example|dummy|fake|xxxx|redacted|changeme)/i.test(s));
 
+const HIGH_ENTROPY_SEED = "k9Mp2qR7vN4bL8zW";
+
+const highEntropyTok = (exactLength: number) =>
+  fc
+    .string({
+      unit: fc.constantFrom(...ALNUM),
+      minLength: Math.max(4, exactLength - HIGH_ENTROPY_SEED.length),
+      maxLength: Math.max(4, exactLength - HIGH_ENTROPY_SEED.length),
+    })
+    .map((rest) => `${HIGH_ENTROPY_SEED}${rest}`.slice(0, exactLength))
+    .filter(
+      (s) =>
+        !/(?:example|dummy|fake|xxxx|redacted|changeme)/i.test(s) &&
+        shannonEntropy(s) >= 3.7,
+    );
+
 const mixedTokenArb = (minLength: number, maxLength: number) =>
   fc
-    .tuple(
-      fc.constantFrom("A", "K", "Z"),
-      fc.constantFrom("b", "m", "q"),
-      fc.constantFrom("3", "7", "9"),
-      tokenArb(Math.max(4, minLength - 3), Math.max(6, maxLength - 3)),
-    )
-    .map(([u, l, d, rest]) => `${u}${l}${d}${rest}`);
+    .string({
+      unit: fc.constantFrom(...ALNUM),
+      minLength: Math.max(4, minLength - HIGH_ENTROPY_SEED.length),
+      maxLength: Math.max(6, maxLength - HIGH_ENTROPY_SEED.length),
+    })
+    .map((rest) => `${HIGH_ENTROPY_SEED}${rest}`.slice(0, maxLength))
+    .filter(
+      (s) =>
+        s.length >= minLength &&
+        !/(?:example|dummy|fake|xxxx|redacted|changeme)/i.test(s) &&
+        shannonEntropy(s) >= 3.7,
+    );
 
 interface SecretSample {
   embed: string;
@@ -34,26 +55,29 @@ interface SecretSample {
 }
 
 const secretArb: fc.Arbitrary<SecretSample> = fc.oneof(
-  mixedTokenArb(16, 22).map((t) => ({ embed: `sk-ant-api03-${t}`, needle: t })),
-  mixedTokenArb(16, 22).map((t) => ({ embed: `ghp_${t}`, needle: t })),
+  highEntropyTok(93).map((t) => ({
+    embed: `sk-ant-api03-${t}AA`,
+    needle: t.slice(0, 24),
+  })),
+  highEntropyTok(36).map((t) => ({ embed: `ghp_${t}`, needle: t })),
   fc
-    .tuple(mixedTokenArb(12, 16), mixedTokenArb(12, 16), mixedTokenArb(10, 14))
-    .map(([h, p, s]) => ({ embed: `eyJ${h}.${p}.${s}`, needle: s })),
+    .tuple(mixedTokenArb(16, 20), mixedTokenArb(16, 20), mixedTokenArb(16, 20))
+    .map(([h, p, s]) => ({ embed: `eyJ${h}.eyJ${p}.${s}`, needle: s })),
   fc
-    .tuple(tokenArb(4, 8), mixedTokenArb(10, 16), tokenArb(4, 8))
+    .tuple(tokenArb(4, 8), mixedTokenArb(16, 20), tokenArb(4, 8))
     .map(([u, p, h]) => ({
       embed: `https://${u}:${p}@${h}.internal/db`,
       needle: p,
     })),
   mixedTokenArb(16, 22).map((t) => ({ embed: `Bearer ${t}`, needle: t })),
-  mixedTokenArb(16, 24).map((b) => ({
+  highEntropyTok(56).map((b) => ({
     embed: `-----BEGIN EC PRIVATE KEY-----\n${b}\n-----END EC PRIVATE KEY-----`,
     needle: b,
   })),
   fc
     .tuple(
       fc.constantFrom("password", "api_key", "secret"),
-      mixedTokenArb(12, 18),
+      mixedTokenArb(16, 22),
     )
     .map(([k, v]) => ({ embed: `${k}=${v}`, needle: v })),
 );
@@ -111,7 +135,7 @@ describe("dashboard/server/egress-redact fast-check properties", () => {
               ],
             },
             errors: {
-              query: `ClickHouse error near ${home.path} (${sec.embed})`,
+              query: `ClickHouse error near ${home.path}: ${sec.embed}`,
             },
           };
           const once = sanitizeResponsePayload(payload);
@@ -124,7 +148,7 @@ describe("dashboard/server/egress-redact fast-check properties", () => {
           expect(twice).toEqual(once);
         },
       ),
-      { seed: SEED, numRuns: RUNS },
+      { seed: 20261216, numRuns: RUNS },
     );
   });
 
@@ -138,22 +162,25 @@ describe("dashboard/server/egress-redact fast-check properties", () => {
         expect(hasRemainingSecret(once)).toBe(false);
         expect(redactErrorText(once)).toBe(once);
       }),
-      { seed: SEED, numRuns: RUNS },
+      { seed: 20261216, numRuns: RUNS },
     );
   });
 
   test("SAFE_EXACT_KEYS still redact high-confidence secrets without leaking", () => {
     const highConfArb = fc.oneof(
-      mixedTokenArb(16, 22).map((t) => ({ embed: `sk-${t}`, needle: t })),
+      fc.tuple(highEntropyTok(20), highEntropyTok(20)).map(([a, b]) => ({
+        embed: `sk-${a}T3BlbkFJ${b}`,
+        needle: a,
+      })),
       fc
         .tuple(
-          mixedTokenArb(12, 16),
-          mixedTokenArb(12, 16),
-          mixedTokenArb(10, 14),
+          mixedTokenArb(16, 20),
+          mixedTokenArb(16, 20),
+          mixedTokenArb(16, 20),
         )
-        .map(([h, p, s]) => ({ embed: `eyJ${h}.${p}.${s}`, needle: s })),
+        .map(([h, p, s]) => ({ embed: `eyJ${h}.eyJ${p}.${s}`, needle: s })),
       fc
-        .tuple(tokenArb(4, 8), mixedTokenArb(10, 16), tokenArb(4, 8))
+        .tuple(tokenArb(4, 8), mixedTokenArb(16, 20), tokenArb(4, 8))
         .map(([u, p, h]) => ({
           embed: `https://${u}:${p}@${h}.internal/x`,
           needle: p,
@@ -175,7 +202,7 @@ describe("dashboard/server/egress-redact fast-check properties", () => {
           }
         },
       ),
-      { seed: SEED, numRuns: RUNS },
+      { seed: 20261216, numRuns: RUNS },
     );
   });
 });

@@ -1,16 +1,8 @@
-/**
- * Fail-closed read-time egress sanitization gate for the Dashboard HTTP API.
- *
- * Shares the secret/PII regex core directly with `edge/src/redact-core.ts`
- * and mirrors `src/agent_introspection/foundation/redact.py` + `egress.py` so zero raw
- * secrets can leave any `/api/*` endpoint or error notice.
- */
-
 import {
+  CANONICAL_EXPOSURE_KINDS,
   CREDENTIAL_FLAG_ARG_RE,
   detectExposureKinds,
   detectSecretKinds,
-  EXPOSURE_DETECTORS,
   HIGH_CONFIDENCE_SECRET_KINDS,
   redactCoreSecrets,
   redactHomePaths,
@@ -19,8 +11,8 @@ import {
 } from "../../telemetry/protocol/redact";
 
 export {
+  CANONICAL_EXPOSURE_KINDS,
   detectExposureKinds,
-  EXPOSURE_DETECTORS,
   redactCoreSecrets,
   SECRET_EXPOSURE_KINDS,
   type ExposureDetector,
