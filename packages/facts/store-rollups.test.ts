@@ -116,6 +116,22 @@ describe("facts DDL, snapshots, rollups, and backup SQL builders", () => {
     expect(verifyStmts.length).toBeGreaterThan(10);
     expect(verifyStmts.some((s) => s.includes(verifyDb))).toBe(true);
 
+    const zeroOffsetRe =
+      /\bREFRESH\b[^\n;]*\bOFFSET\s+0\s+(?:SECOND|MINUTE|HOUR|DAY)\b/i;
+    for (const stmt of [
+      ...storeMod.sessionBucketsCacheStatements(),
+      ...storeMod.loaderStatements(),
+      ...storeMod.SNAPSHOTS.flatMap((s) => storeMod.snapshotStatements(s)),
+      ...storeMod.rollupStatements(),
+      ...installStmts,
+      ...verifyStmts,
+    ]) {
+      expect(stmt).not.toMatch(zeroOffsetRe);
+    }
+    expect(storeMod.sweepSchedule(0)).toBe("EVERY 1 HOUR");
+    expect(storeMod.sweepSchedule(9)).toBe("EVERY 1 HOUR OFFSET 9 MINUTE");
+    expect(() => storeMod.sweepSchedule(-1)).toThrow(RangeError);
+
     const plan = storeMod.refreshPlan();
     const known = storeMod.refreshKnownNames();
     expect(plan.length).toBeGreaterThan(10);
@@ -228,6 +244,49 @@ describe("rollups and store lifecycle", () => {
     expect(fake.calls).toContain(
       "DROP DATABASE IF EXISTS introspection_verify_1000_99 SYNC",
     );
+
+    const reloadFake = createFakeRunner((sql) => {
+      if (sql.includes("FROM system.tables WHERE database = '")) {
+        return [
+          JSON.stringify({ name: "refresh_session_buckets" }),
+          JSON.stringify({ name: "spans" }),
+        ].join("\n");
+      }
+      return "";
+    });
+    const reloaded = await storeMod.verify(reloadFake.run, {
+      enabled: ["claude-code"],
+      clock: () => 20_000,
+    });
+    expect(reloaded.passed).toBe(true);
+    expect(reloaded.reattached).toBe(2);
+    expect(reloadFake.calls).toContain(
+      `DETACH TABLE ${reloaded.database}.refresh_session_buckets SYNC`,
+    );
+    expect(reloadFake.calls).toContain(
+      `ATTACH TABLE ${reloaded.database}.refresh_session_buckets`,
+    );
+
+    const failingAttach = createFakeRunner((sql) => {
+      if (sql.includes("FROM system.tables WHERE database = '")) {
+        return `${JSON.stringify({ name: "refresh_session_buckets" })}\n`;
+      }
+      if (sql.startsWith("ATTACH TABLE ")) {
+        throw new storeMod.FactsError("Code: 62. SYNTAX_ERROR");
+      }
+      return "";
+    });
+    await expect(
+      storeMod.verify(failingAttach.run, {
+        enabled: ["claude-code"],
+        clock: () => 30_000,
+      }),
+    ).rejects.toThrow("SYNTAX_ERROR");
+    expect(
+      failingAttach.calls.some((sql) =>
+        sql.startsWith("DROP DATABASE IF EXISTS introspection_verify_30000_"),
+      ),
+    ).toBe(true);
 
     const installed = await storeMod.install(fake.run, {
       enabled: ["claude-code"],

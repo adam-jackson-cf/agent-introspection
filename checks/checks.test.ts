@@ -157,6 +157,16 @@ describe("sql_lint", () => {
         true,
       );
       expect(hasIssue(issues, "alias 'sb'")).toBe(true);
+      expect(hasIssue(issues, "omit OFFSET 0")).toBe(true);
+
+      const badTsTemplate = writeFixture(
+        root,
+        "bad-plan.ts",
+        "const ddl = `REFRESH EVERY ${PERIOD} MINUTE OFFSET 0 MINUTE DEPENDS ON x`;\n",
+      );
+      expect(
+        hasIssue(sqlLint.checkPaths([badTsTemplate]), "omit OFFSET 0"),
+      ).toBe(true);
 
       const pipe = sqlLint.checkDashboardPipeline(
         "pipeline.ts",

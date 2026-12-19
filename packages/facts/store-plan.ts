@@ -61,7 +61,7 @@ export function sessionBucketsCacheStatements(): string[] {
     `CREATE TABLE ${DATABASE}.session_buckets_cache ENGINE = MergeTree ORDER BY session_id ` +
       `EMPTY AS SELECT * FROM ${DATABASE}.session_buckets`,
     `CREATE MATERIALIZED VIEW ${DATABASE}.${SESSION_BUCKETS_REFRESHER}\n` +
-      `REFRESH EVERY ${RECENT_PERIOD_MINUTES} MINUTE OFFSET 0 MINUTE DEPENDS ON ${waits}\n` +
+      `REFRESH EVERY ${RECENT_PERIOD_MINUTES} MINUTE DEPENDS ON ${waits}\n` +
       `SETTINGS ${RECENT_RETRY_SETTINGS}\n` +
       `TO ${DATABASE}.session_buckets_cache EMPTY\n` +
       `AS SELECT * FROM ${DATABASE}.session_buckets\n` +

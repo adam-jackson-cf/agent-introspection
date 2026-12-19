@@ -15,6 +15,8 @@ const COMPACTION_DOUBLE_RE =
   /\b(?:r\.)?compaction_count\s*\+\s*(?:r\.)?inferred_compaction_count\b/g;
 const RAW_TOOL_FAIL_RATE_RE =
   /failed_tool_calls\s*\)\s*\/\s*(?:nullIf\s*\(\s*)?sum\s*\(\s*(?:r\.)?tool_calls\b/gi;
+const ZERO_REFRESH_OFFSET_RE =
+  /\bREFRESH\s+EVERY\s+(?:\d+|\$\{[^}]+\})\s+(?:SECOND|MINUTE|HOUR|DAY)\s+OFFSET\s+0\s+(?:SECOND|MINUTE|HOUR|DAY)\b/gi;
 const RMT_TABLE_RE =
   /\bFROM\s+introspection\.(spans|logs|hook_events|canonical_events)\b(?!\s+(?:AS\s+\w+\s+)?FINAL\b)(?!\s+FINAL\b)/gi;
 const BACKTICK_SQL_RE = /`([^`]{40,})`/g;
@@ -158,6 +160,14 @@ function checkCommonPatterns(filePath: string, text: string): string[] {
     if (!hasAllow(text, pos, "explicit-outcome-den")) {
       violations.push(
         `${filePath}:${lineNo(text, pos)}: divide failed_tool_calls by explicit_outcome_calls/EXPLICIT_OUTCOME_DEN, not tool_calls`,
+      );
+    }
+  }
+  for (const match of text.matchAll(ZERO_REFRESH_OFFSET_RE)) {
+    const pos = match.index ?? 0;
+    if (!hasAllow(text, pos, "no-zero-refresh-offset")) {
+      violations.push(
+        `${filePath}:${lineNo(text, pos)}: omit OFFSET 0 in REFRESH schedules (ClickHouse 25.5 serializes zero offsets as invalid metadata on restart)`,
       );
     }
   }

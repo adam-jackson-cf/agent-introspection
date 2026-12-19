@@ -41,8 +41,19 @@ const RECORD_BACKFILL_WINDOW =
 
 export const MINUTE_SCHEDULE = "EVERY 1 MINUTE";
 
+function refreshOffsetClause(minutes: number): string {
+  if (!Number.isInteger(minutes) || minutes < 0) {
+    throw new RangeError(
+      `refresh offset minutes must be a non-negative integer, got ${minutes}`,
+    );
+  }
+  // ClickHouse 25.5 serializes `OFFSET 0 <unit>` as an empty `OFFSET ` in
+  // on-disk metadata, causing SYNTAX_ERROR (Code 62) on server restart.
+  return minutes === 0 ? "" : ` OFFSET ${minutes} MINUTE`;
+}
+
 export function sweepSchedule(minute: number): string {
-  return `EVERY 1 HOUR OFFSET ${minute} MINUTE`;
+  return `EVERY 1 HOUR${refreshOffsetClause(minute)}`;
 }
 
 export const LOADERS: readonly Loader[] = [
@@ -300,7 +311,7 @@ export function historySchedule(snapshot: Snapshot): string {
   const index = SNAPSHOTS.findIndex((item) => item.view === snapshot.view);
   const offset =
     HISTORY_FIRST_OFFSET_MINUTES + HISTORY_OFFSET_STEP_MINUTES * index;
-  return `EVERY 1 DAY OFFSET ${offset} MINUTE`;
+  return `EVERY 1 DAY${refreshOffsetClause(offset)}`;
 }
 
 export function recentSchedule(snapshot: Snapshot): string {
@@ -308,7 +319,7 @@ export function recentSchedule(snapshot: Snapshot): string {
   if (offset === undefined) {
     throw new Error(`missing recent offset for snapshot: ${snapshot.view}`);
   }
-  return `EVERY ${RECENT_PERIOD_MINUTES} MINUTE OFFSET ${offset} MINUTE`;
+  return `EVERY ${RECENT_PERIOD_MINUTES} MINUTE${refreshOffsetClause(offset)}`;
 }
 
 export function snapshotRefreshers(

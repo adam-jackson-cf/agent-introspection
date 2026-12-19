@@ -5116,4 +5116,180 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
       await signoz.close();
     }
   });
+
+  test("/healthz reports 503 degraded while upstream collector fails and recovers to 200 on success", async () => {
+    let failUpstream = true;
+    const ingest = await startGatewayServer(
+      {
+        listen: "127.0.0.1:0",
+        signozCollectorUrl: "http://127.0.0.1:4318",
+        authTokens: [],
+        promptExport: false,
+        emitCanonicalV1: false,
+        upstreamTimeoutMs: 2000,
+      },
+      {
+        poster: async () => {
+          if (failUpstream) throw new Error("ECONNREFUSED");
+          return { status: 200, headers: {}, body: Buffer.from("{}") };
+        },
+      },
+    );
+    try {
+      const idle = await httpGet(`${ingest.url}/healthz`, { timeoutMs: 2000 });
+      expect(idle.status).toBe(200);
+      expect(JSON.parse(idle.body.toString("utf8"))).toMatchObject({
+        status: "ok",
+        upstream_status: "idle",
+        consecutive_upstream_errors: 0,
+      });
+
+      const logBody = Buffer.from(
+        JSON.stringify({
+          resourceLogs: [
+            {
+              resource: {
+                attributes: [
+                  {
+                    key: "service.name",
+                    value: { stringValue: "codex_cli_rs" },
+                  },
+                ],
+              },
+              scopeLogs: [
+                {
+                  logRecords: [
+                    {
+                      attributes: [
+                        {
+                          key: "event.name",
+                          value: { stringValue: "codex.websocket_request" },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      );
+
+      const failedPost = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: logBody,
+        contentType: "application/json",
+        timeoutMs: 2000,
+      });
+      expect(failedPost.status).toBe(502);
+
+      const degraded = await httpGet(`${ingest.url}/healthz`, {
+        timeoutMs: 2000,
+      });
+      expect(degraded.status).toBe(503);
+      const degradedDoc = JSON.parse(degraded.body.toString("utf8")) as Record<
+        string,
+        unknown
+      >;
+      expect(degradedDoc).toMatchObject({
+        status: "degraded",
+        upstream_status: "unhealthy",
+        consecutive_upstream_errors: 1,
+      });
+      expect(typeof degradedDoc["last_upstream_error_at"]).toBe("string");
+
+      failUpstream = false;
+      const okPost = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: logBody,
+        contentType: "application/json",
+        timeoutMs: 2000,
+      });
+      expect(okPost.status).toBe(200);
+
+      const recovered = await httpGet(`${ingest.url}/healthz`, {
+        timeoutMs: 2000,
+      });
+      expect(recovered.status).toBe(200);
+      const recoveredDoc = JSON.parse(
+        recovered.body.toString("utf8"),
+      ) as Record<string, unknown>;
+      expect(recoveredDoc).toMatchObject({
+        status: "ok",
+        upstream_status: "ok",
+        consecutive_upstream_errors: 0,
+      });
+      expect(typeof recoveredDoc["last_upstream_ok_at"]).toBe("string");
+    } finally {
+      await ingest.close();
+    }
+  });
+
+  test("known Codex stray events emit zero drift warnings while truly unknown Codex events warn", async () => {
+    const signoz = await startMockSigNoz();
+    const ingest = await startGatewayServer({
+      listen: "127.0.0.1:0",
+      signozCollectorUrl: signoz.url,
+      authTokens: [],
+      promptExport: false,
+      emitCanonicalV1: false,
+      upstreamTimeoutMs: 2000,
+    });
+    const postCodexEvents = async (eventNames: string[]) => {
+      const body = Buffer.from(
+        JSON.stringify({
+          resourceLogs: [
+            {
+              resource: {
+                attributes: [
+                  {
+                    key: "service.name",
+                    value: { stringValue: "codex_cli_rs" },
+                  },
+                ],
+              },
+              scopeLogs: [
+                {
+                  logRecords: eventNames.map((name) => ({
+                    attributes: [
+                      { key: "event.name", value: { stringValue: name } },
+                    ],
+                  })),
+                },
+              ],
+            },
+          ],
+        }),
+        "utf8",
+      );
+      const res = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body,
+        contentType: "application/json",
+        timeoutMs: 2000,
+      });
+      expect(res.status).toBe(200);
+    };
+    try {
+      await postCodexEvents([
+        "codex.api_request",
+        "codex.conversation_starts",
+        "codex.guardian_probe_comparison",
+        "codex.websocket_connect",
+        "codex.websocket_request",
+      ]);
+      expect(ingest.counters.driftWarnings).toBe(0);
+      expect(ingest.recentDriftWarnings).toEqual([]);
+
+      await postCodexEvents(["codex.future_unregistered_event"]);
+      expect(ingest.counters.driftWarnings).toBe(1);
+      expect(ingest.recentDriftWarnings).toEqual([
+        "codex: unknown event.name=codex.future_unregistered_event",
+      ]);
+    } finally {
+      await ingest.close();
+      await signoz.close();
+    }
+  });
 });

@@ -1390,31 +1390,57 @@ export function createApp(
     return json(body);
   }
 
+  async function healthResponse(signal?: AbortSignal): Promise<Response> {
+    const checkedAt = dependencies.now().toISOString();
+    try {
+      await scopedQuery(signal)("SELECT 1 AS ok");
+      return json({ status: "ok", clickhouse: "ok", checkedAt });
+    } catch (error) {
+      return json(
+        {
+          status: "error",
+          clickhouse: "unreachable",
+          error: error instanceof Error ? error.message : "query failed",
+          checkedAt,
+        },
+        503,
+      );
+    }
+  }
+
+  const apiRoutes: Record<
+    string,
+    (url: URL, signal?: AbortSignal) => Promise<Response>
+  > = {
+    "/api/registry": async (url) =>
+      json(await registry(url.searchParams.get("refresh") === "1")),
+    "/api/facets": async (url) =>
+      json(await facets(url.searchParams.get("refresh") === "1")),
+    "/api/view": (url, signal) => viewResponse(url, signal),
+    "/api/session": (url, signal) => sessionResponse(url, signal),
+    "/api/session/calls": (url, signal) =>
+      sessionPageResponse(url, "calls", signal),
+    "/api/session/signals": (url, signal) =>
+      sessionPageResponse(url, "signals", signal),
+    "/api/session/safety": (url, signal) =>
+      sessionPageResponse(url, "safety", signal),
+  };
+
   async function apiResponse(
     url: URL,
     signal?: AbortSignal,
   ): Promise<Response | undefined> {
+    if (url.pathname === "/api/health") return await healthResponse(signal);
+    const handler = apiRoutes[url.pathname];
+    if (!handler) return undefined;
     try {
-      if (url.pathname === "/api/registry")
-        return json(await registry(url.searchParams.get("refresh") === "1"));
-      if (url.pathname === "/api/facets")
-        return json(await facets(url.searchParams.get("refresh") === "1"));
-      if (url.pathname === "/api/view") return await viewResponse(url, signal);
-      if (url.pathname === "/api/session")
-        return await sessionResponse(url, signal);
-      if (url.pathname === "/api/session/calls")
-        return await sessionPageResponse(url, "calls", signal);
-      if (url.pathname === "/api/session/signals")
-        return await sessionPageResponse(url, "signals", signal);
-      if (url.pathname === "/api/session/safety")
-        return await sessionPageResponse(url, "safety", signal);
+      return await handler(url, signal);
     } catch (error) {
       return json(
         { error: error instanceof Error ? error.message : "query failed" },
         503,
       );
     }
-    return undefined;
   }
 
   async function assetResponse(request: Request, url: URL): Promise<Response> {

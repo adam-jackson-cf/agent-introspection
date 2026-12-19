@@ -3,7 +3,7 @@
 
 offline="${offline:-0}"
 scanned=("${scanned[@]+"${scanned[@]}"}")
-bun_deferred_globs=('dashboard/*.deferred.ts' 'dashboard/**/*.deferred.ts')
+bun_deferred_globs=('dashboard/*.deferred.ts' 'dashboard/**/*.deferred.ts' 'packages/*.deferred.ts' 'packages/**/*.deferred.ts')
 clickhouse_container=agent-introspection-test-clickhouse
 bun_lock_stamp=dashboard/node_modules/.bun-lock.sha256
 

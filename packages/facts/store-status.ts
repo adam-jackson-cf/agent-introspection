@@ -16,6 +16,7 @@ import {
 } from "./store-plan";
 
 const VERIFY_NAME_RE = new RegExp(`^${VERIFY_PREFIX}_(\\d+)_\\d+$`);
+const SAFE_OBJECT_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 export type FreshnessSourceSpec = readonly [string, string, string, string];
 
@@ -37,6 +38,7 @@ export interface VerifyOptions {
 export interface VerifyResult {
   readonly database: string;
   readonly statements: number;
+  readonly reattached: number;
   readonly passed: true;
 }
 
@@ -114,7 +116,26 @@ export async function dropStaleScratchDatabases(
   return dropped;
 }
 
-/** Build the store in a scratch database to verify every DDL and route statement. */
+async function verifyScratchMetadataReload(
+  run: SqlRunner,
+  database: string,
+): Promise<number> {
+  const raw = await run(
+    `SELECT name FROM system.tables WHERE database = '${database}' ORDER BY name FORMAT JSONEachRow`,
+  );
+  const objects = parseJsonLines(raw)
+    .map((row) => String(row["name"] ?? ""))
+    .filter((name) => SAFE_OBJECT_NAME_RE.test(name));
+  // Detach and re-attach every scratch object so ClickHouse re-parses its
+  // serialized on-disk `.sql` metadata before production install runs.
+  for (const name of objects) {
+    await run(`DETACH TABLE ${database}.${name} SYNC`);
+    await run(`ATTACH TABLE ${database}.${name}`);
+  }
+  return objects.length;
+}
+
+/** Build the store in a scratch database to verify every DDL, route, and metadata reload. */
 export async function verify(
   run: SqlRunner,
   options: VerifyOptions = {},
@@ -124,14 +145,16 @@ export async function verify(
   const database = scratchDatabaseName(clock());
   const statements = verifyStatements(enabled, database);
   await dropStaleScratchDatabases(run, clock());
+  let reattached = 0;
   try {
     for (const statement of statements) {
       await run(statement);
     }
+    reattached = await verifyScratchMetadataReload(run, database);
   } finally {
     await run(`DROP DATABASE IF EXISTS ${database} SYNC`);
   }
-  return { database, statements: statements.length, passed: true };
+  return { database, statements: statements.length, reattached, passed: true };
 }
 
 function freshnessBranchSql(spec: FreshnessSourceSpec): string {

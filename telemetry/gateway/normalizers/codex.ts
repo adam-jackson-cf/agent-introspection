@@ -28,6 +28,12 @@ const KNOWN_CODEX_EVENTS = new Set([
   "codex.startup_phase",
   "codex.turn_ttft",
   "codex.skill_invocation",
+  // Documented Codex strays in packages/facts/sql/signal_support.toml.
+  "codex.api_request",
+  "codex.conversation_starts",
+  "codex.guardian_probe_comparison",
+  "codex.websocket_connect",
+  "codex.websocket_request",
 ]);
 
 function codexToolCallEvent(

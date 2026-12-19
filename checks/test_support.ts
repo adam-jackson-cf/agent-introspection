@@ -48,7 +48,8 @@ export const BAD_SQL_LINT_FIXTURE =
   "SELECT sum(r.compaction_count + r.inferred_compaction_count), " +
   "sum(failed_tool_calls) / sum(r.tool_calls) FROM introspection.daily_anchor_rollups;\n" +
   "SELECT harness, session_id FROM introspection.session_buckets_cache;\n" +
-  "SELECT sb.harness FROM introspection.events AS r LEFT JOIN introspection.session_buckets_cache AS sb ON sb.session_id = r.session_id;\n";
+  "SELECT sb.harness FROM introspection.events AS r LEFT JOIN introspection.session_buckets_cache AS sb ON sb.session_id = r.session_id;\n" +
+  "CREATE MATERIALIZED VIEW introspection.bad_mv REFRESH EVERY 20 MINUTE OFFSET 0 MINUTE TO introspection.dst AS SELECT 1;\n";
 
 export function setupBunWorkflow(bunOption: string): string {
   return (

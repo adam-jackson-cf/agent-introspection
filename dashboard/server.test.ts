@@ -2184,4 +2184,40 @@ describe("dashboard v2 filters, facets, and views", () => {
     expect(retKind).toContain("FROM introspection.safety_events_snapshot");
     expect(retTrend).toContain("FROM introspection.safety_events_snapshot");
   });
+
+  test("GET /api/health probes ClickHouse live without caching and returns 503 when unreachable", async () => {
+    let healthy = true;
+    const seen: string[] = [];
+    const app = createApp({
+      now: () => new Date("2026-12-19T10:40:00.000Z"),
+      query: async (sql) => {
+        seen.push(sql);
+        if (!healthy) throw new Error("ECONNREFUSED");
+        return [{ ok: 1 }];
+      },
+    });
+
+    const okRes = await app(
+      new Request("http://127.0.0.1:4173/api/health", { headers: HOST }),
+    );
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toEqual({
+      status: "ok",
+      clickhouse: "ok",
+      checkedAt: "2026-12-19T10:40:00.000Z",
+    });
+
+    healthy = false;
+    const errRes = await app(
+      new Request("http://127.0.0.1:4173/api/health", { headers: HOST }),
+    );
+    expect(errRes.status).toBe(503);
+    expect(await errRes.json()).toEqual({
+      status: "error",
+      clickhouse: "unreachable",
+      error: "ECONNREFUSED",
+      checkedAt: "2026-12-19T10:40:00.000Z",
+    });
+    expect(seen).toEqual(["SELECT 1 AS ok", "SELECT 1 AS ok"]);
+  });
 });
