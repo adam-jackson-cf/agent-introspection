@@ -1193,7 +1193,7 @@ describe("AE-19 verdict builders", () => {
   });
 
   test("Wave 2D: safetyQueries supports task-type volume normalization, rule_id attribution, window_mode=active, hygiene=interactive, and scope_totals", () => {
-    const defaultSafety = safetyQueries("calendar", false, "all");
+    const defaultSafety = safetyQueries("calendar", "all");
     expect(defaultSafety["scope_totals"]).toContain("AS unfiltered_tool_calls");
     expect(defaultSafety["scope_totals"]).toContain("AS unfiltered_tasks");
     expect(defaultSafety["by_task_type"]).toContain("AS total_sessions");
@@ -1213,7 +1213,7 @@ describe("AE-19 verdict builders", () => {
     expect(defaultSafety["summary"]).not.toContain("active_days_ranked");
     expect(defaultSafety["by_kind"]).not.toContain("active_days_ranked");
 
-    const activeInteractive = safetyQueries("active", true, "interactive");
+    const activeInteractive = safetyQueries("active", "interactive");
     expect(activeInteractive["summary"]).toContain("active_days_ranked AS (");
     expect(activeInteractive["summary"]).toContain(
       "r.is_clean_interactive = 1",

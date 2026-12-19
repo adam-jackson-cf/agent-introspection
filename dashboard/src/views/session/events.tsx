@@ -1,12 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
 import type { Row } from "../../contracts";
-import {
-  CopyIdButton,
-  HoverTip,
-  Panel,
-  Section,
-  ViewLink,
-} from "../../components";
+import { HoverTip, Panel, Section, ViewLink } from "../../components";
 import { columnTipFor } from "../../visualizations/column-tips";
 import {
   errorCategoryLabel,
@@ -391,8 +385,7 @@ function CallDetailDrawer({ call }: { call: CallDatum }) {
           <>
             <dt>Task ID</dt>
             <dd data-kind="id">
-              <code>{shortUuid7(call.taskId)}</code>{" "}
-              <CopyIdButton value={call.taskId} />
+              <code>{shortUuid7(call.taskId)}</code>
             </dd>
           </>
         )}

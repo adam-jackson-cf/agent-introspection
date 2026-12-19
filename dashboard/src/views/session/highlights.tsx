@@ -1,11 +1,6 @@
 import type { ReactNode } from "react";
 import type { SessionResponse } from "../../contracts";
-import {
-  CopyIdButton,
-  HighlightsStrip,
-  HoverTip,
-  ViewLink,
-} from "../../components";
+import { HighlightsStrip, HoverTip, ViewLink } from "../../components";
 import {
   fmtCount,
   fmtPct,
@@ -203,7 +198,6 @@ export function SessionIdentityStrip({
         <dt>Session</dt>
         <dd data-kind="id">
           <code title={response.session}>{shortUuid7(response.session)}</code>
-          <CopyIdButton value={response.session} />
           <CopySessionCliButton
             harness={response.harness}
             session={response.session}

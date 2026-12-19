@@ -140,21 +140,15 @@ function registerViewQueries(
   datasets: Record<string, Record<string, Row[]>>,
 ): void {
   const modes: WindowMode[] = ["calendar", "active"];
-  const retainedFlags = [false, true];
   for (const id of VIEW_IDS) {
     if (id === "pipeline") continue;
     const viewData = datasets[id] ?? {};
     const hyList: SafetyHygiene[] =
       id === "safety" ? ["all", "interactive"] : ["all"];
     for (const mode of modes) {
-      for (const useRetainedSafety of retainedFlags) {
-        for (const hygiene of hyList) {
-          const queries = viewQueriesFor(id, mode, {
-            useRetainedSafety,
-            hygiene,
-          });
-          registerViewVariant(table, viewData, queries, mode);
-        }
+      for (const hygiene of hyList) {
+        const queries = viewQueriesFor(id, mode, { hygiene });
+        registerViewVariant(table, viewData, queries, mode);
       }
     }
   }

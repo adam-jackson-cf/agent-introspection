@@ -570,7 +570,7 @@ describe("retained active-mode safety queries with floor against ClickHouse", ()
     };
     const rewrite = (sql: string) =>
       sql
-        .replaceAll("introspection.safety_events", safetyEvents)
+        .replaceAll("introspection.safety_events_snapshot", safetyEvents)
         .replaceAll(
           "introspection.daily_anchor_rollups AS r FINAL",
           `${rollups} AS r`,
@@ -579,7 +579,7 @@ describe("retained active-mode safety queries with floor against ClickHouse", ()
       " FORMAT JSONEachRow";
 
     const sumOut = await clickhouse(
-      rewrite(safetySummaryQuery(true, "active", "all", "2026-10-01")),
+      rewrite(safetySummaryQuery("active", "all", "2026-10-01")),
       bind,
     );
     const sumRows = sumOut
@@ -593,7 +593,7 @@ describe("retained active-mode safety queries with floor against ClickHouse", ()
     expect(Number(sumRows[0]!["prior_42d_secrets"])).toBe(0);
 
     const kindOut = await clickhouse(
-      rewrite(safetyByKindQuery(true, "active", "all", "2026-10-01")),
+      rewrite(safetyByKindQuery("active", "all", "2026-10-01")),
       bind,
     );
     const kindRows = kindOut

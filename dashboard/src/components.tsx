@@ -12,8 +12,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  toTrendState,
-  TREND_STATE_LABELS,
   type Contribution,
   type Contributions,
   type DatasetStatus,
@@ -32,7 +30,6 @@ import {
 } from "./contracts";
 import {
   fmtCount,
-  fmtPct,
   fmtRatio,
   HARNESS_COLOR,
   HARNESS_LABEL,
@@ -40,14 +37,8 @@ import {
   num,
   plain,
   shortUuid7,
-  TREND_STATE_MARKS,
 } from "./format";
-import {
-  ChartScopeBadge,
-  PanelContext,
-  type Column,
-  type Series,
-} from "./charts";
+import { ChartScopeBadge, PanelContext } from "./charts";
 import { clampFiltersForView } from "./app-state";
 import { enabledHarnesses, isHidden } from "./harness-scope";
 import {
@@ -854,94 +845,6 @@ export function Panel({
   );
 }
 
-function KpiBody({
-  value,
-  detail,
-  muted,
-  resolvedTrend,
-  children,
-}: {
-  value: string;
-  detail?: string | undefined;
-  muted: boolean;
-  resolvedTrend: ReturnType<typeof toTrendState> | null;
-  children?: ReactNode;
-}) {
-  const hasValue = value !== "" || resolvedTrend !== null;
-  if (!hasValue && !detail && !children) return null;
-  return (
-    <div className="kpi">
-      {hasValue && (
-        <strong className={muted ? "muted-rate" : undefined}>
-          {resolvedTrend && (
-            <span
-              className={`kpi-trend-dot trend-${resolvedTrend}`}
-              data-state={resolvedTrend}
-              aria-hidden="true"
-            >
-              {TREND_STATE_MARKS[resolvedTrend]}
-            </span>
-          )}
-          {value}
-        </strong>
-      )}
-      {detail && <span className="kpi-detail">{detail}</span>}
-      {children}
-    </div>
-  );
-}
-
-export function Kpi({
-  title,
-  value,
-  detail,
-  signals,
-  source,
-  n,
-  span = 3,
-  dataQ,
-  infoExtra,
-  trendState,
-  children,
-}: {
-  title: string;
-  value: string;
-  detail?: string;
-  signals: string[];
-  source?: string | string[];
-  n?: number;
-  span?: 1 | 2 | 3 | 4;
-  dataQ?: string;
-  infoExtra?: ReactNode;
-  trendState?: string;
-  children?: ReactNode;
-}) {
-  const { minRateN } = useView();
-  const muted = n !== undefined && isMutedRate(n, minRateN);
-  const resolvedTrend = trendState ? toTrendState(trendState) : null;
-  return (
-    <Panel
-      title={title}
-      signals={signals}
-      source={source}
-      span={span}
-      dataQ={dataQ}
-      hideContributors
-      scope={false}
-      infoExtra={infoExtra}
-    >
-      <KpiBody
-        value={value}
-        detail={detail}
-        muted={muted}
-        resolvedTrend={resolvedTrend}
-      >
-        {children}
-      </KpiBody>
-    </Panel>
-  );
-}
-
 const bandSignals = (
   children: ReactNode,
   supported: (s: string) => boolean,
@@ -1046,34 +949,6 @@ export function ThemeIconBadge({
       aria-label={label ? `${label} theme` : undefined}
       aria-hidden={label ? undefined : true}
     />
-  );
-}
-
-export function CopyIdButton(_props: { value: string }) {
-  return null;
-}
-
-export function CopyIconButton(_props: { value: string; label: string }) {
-  return null;
-}
-
-export function HeadContext({
-  rows,
-  dataQ,
-}: {
-  rows: readonly { label: string; value: ReactNode }[];
-  dataQ?: string;
-}) {
-  if (rows.length === 0) return null;
-  return (
-    <dl className="head-context" data-zone="head" data-q={dataQ}>
-      {rows.map((row) => (
-        <div key={row.label} className="head-context-row">
-          <dt>{row.label}</dt>
-          <dd>{row.value}</dd>
-        </div>
-      ))}
-    </dl>
   );
 }
 
@@ -1494,16 +1369,6 @@ const VERDICT_TONE_BADGE: Record<VerdictTone, { mark: string; label: string }> =
     insufficient: { mark: "○", label: "Insufficient history" },
   };
 
-export function TrendBadge({ state }: { state: unknown }) {
-  const resolved = toTrendState(state);
-  return (
-    <span className={`trend-chip trend-${resolved}`} data-state={resolved}>
-      <b aria-hidden="true">{TREND_STATE_MARKS[resolved]}</b>
-      {TREND_STATE_LABELS[resolved]}
-    </span>
-  );
-}
-
 const toVerdictTone = (value: unknown): VerdictTone => {
   const raw = String(value ?? "");
   return raw in VERDICT_TONE_BADGE ? (raw as VerdictTone) : "insufficient";
@@ -1683,51 +1548,7 @@ export function VerdictBanner({
   );
 }
 
-export function ShowLink(props: { target: string; children: string }) {
-  return (
-    <a
-      className="view-link"
-      href={`#${props.target}`}
-      onClick={(event) => {
-        if (!isPlainClick(event)) return;
-        event.preventDefault();
-        document.getElementById(props.target)?.scrollIntoView();
-      }}
-    >
-      {props.children}
-    </a>
-  );
-}
-
 export const isMutedRate = (n: number, minRateN: number) => n < minRateN;
-
-export function RateValue(props: {
-  pct: number | null;
-  n: number;
-  digits?: number;
-}) {
-  const { minRateN } = useView();
-  return (
-    <span className={isMutedRate(props.n, minRateN) ? "muted-rate" : undefined}>
-      {fmtPct(props.pct, props.digits)}
-      <span className="rate-n"> · n={fmtCount(props.n)}</span>
-    </span>
-  );
-}
-
-export const rateSeriesColumns = (series: Series[]): Column[] =>
-  series.map((entry) => ({
-    key: entry.key,
-    label: `${entry.label} %`,
-    numeric: true,
-    render: (row) => (
-      <RateValue
-        pct={typeof row[entry.key] === "number" ? Number(row[entry.key]) : null}
-        n={num(row[`${entry.key}_n`])}
-        digits={1}
-      />
-    ),
-  }));
 
 function isInteractiveHighlightTarget(target: EventTarget | null): boolean {
   return (
