@@ -1,9 +1,3 @@
-/**
- * Safety-event summarization and bucket attribution for `diagnose session`.
- *
- * Parity port of the safety aggregation section of `src/agent_introspection/diagnosis/session.py`.
- */
-
 import { type SqlRunner } from "../core/clickhouse";
 import { type SessionScope } from "./session-horizon";
 import {

@@ -1,9 +1,3 @@
-/**
- * Portfolio-wide TH-01..TH-13 health trends and Best/Worst project pockets for `diagnose summary`.
- *
- * Parity port of `compute_portfolio_theme_health` in `src/agent_introspection/diagnosis/theme_rollups.py`.
- */
-
 import {
   DEFAULT_PRIOR_DAYS,
   DEFAULT_RECENT_DAYS,

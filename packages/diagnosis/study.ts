@@ -1,9 +1,3 @@
-/**
- * Public facade for Diagnosis v2 Stages 0-2 (`scopeStudy`, `extract`, `themePackets`).
- *
- * Parity port of `src/agent_introspection/diagnosis/study.py`.
- */
-
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type SqlRunner } from "../core/clickhouse";

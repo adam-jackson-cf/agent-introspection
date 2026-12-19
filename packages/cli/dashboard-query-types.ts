@@ -1,11 +1,3 @@
-/**
- * Types, constants, URL/window/pagination validators, and error classes for
- * `agent-introspection dashboard` CLI commands.
- *
- * Parity port of data models and validators in
- * `src/agent_introspection/cli/dashboard.py`.
- */
-
 import type { AppConfig } from "../core/config";
 import { CliValidationError, EXIT_CONFLICT } from "./args";
 

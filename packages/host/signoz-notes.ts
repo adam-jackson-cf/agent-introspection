@@ -1,10 +1,3 @@
-/**
- * SigNoz detection constants, container parsing, and diagnostic notes.
- *
- * Parity port of the pure formatting/parsing helpers in
- * `src/agent_introspection/host/signoz.py`.
- */
-
 import { ConfigurationError, parseConfig } from "../core/config";
 
 export const LOOPBACK = "127.0.0.1";

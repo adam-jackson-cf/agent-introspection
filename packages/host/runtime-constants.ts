@@ -1,8 +1,3 @@
-/**
- * Shared runtime path constants and AGY OTel readiness diagnostics.
- * Ported from `src/agent_introspection/host/doctor_harness.py`.
- */
-
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 
@@ -49,7 +44,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Format a path relative to `home` as `~/...`, matching Python `shown_path`. */
 export function shownPath(targetPath: string, home: string): string {
   const rel = relative(home, targetPath);
   if (rel === "") return "~/.";

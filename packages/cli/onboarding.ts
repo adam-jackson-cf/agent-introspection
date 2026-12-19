@@ -1,9 +1,3 @@
-/**
- * Onboarding CLI subcommand registration and handler registry.
- *
- * Parity port of `src/agent_introspection/cli/onboarding.py`.
- */
-
 import {
   install as installDashboardService,
   remove as removeDashboardService,

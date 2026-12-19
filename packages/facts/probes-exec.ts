@@ -1,10 +1,3 @@
-/**
- * Harness CLI invocation, git workspace setup, and subprocess executor for probes.
- *
- * Parity port of the process execution layer in
- * `src/agent_introspection/facts/probes.py`.
- */
-
 import { spawnSync } from "node:child_process";
 
 import { roundTo } from "./probe-fixtures-runner";

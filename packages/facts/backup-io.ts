@@ -1,9 +1,3 @@
-/**
- * Facts backup SQL query builders, path helpers, staging/publish I/O, and batch inserts.
- *
- * Parity port of SQL and staging helpers in `src/agent_introspection/facts/backup.py`.
- */
-
 import { existsSync, mkdirSync, renameSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";

@@ -1,10 +1,3 @@
-/**
- * Brace-language comment/string/regex stripper and block/call delimiter scanners.
- *
- * Exact TypeScript port of lines 978-1188 in
- * `src/agent_introspection/diagnosis/ast_metrics.py`.
- */
-
 import { splitLines } from "./ast-metrics-types";
 
 interface StripState {

@@ -1,9 +1,3 @@
-/**
- * Overview, harness, and bucket row formatters for `diagnose summary`.
- *
- * Parity port of the row formatters in `src/agent_introspection/diagnosis/summary.py`.
- */
-
 import { pct } from "./filters";
 import { type SqlRow, asFloat, asInt, roundHalfEven } from "./sql";
 import { bucketTrendKey, resolveExplicitCalls } from "./summary-trends";

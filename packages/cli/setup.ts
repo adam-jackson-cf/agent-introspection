@@ -1,9 +1,3 @@
-/**
- * CLI parser and dispatcher for `agent-introspection setup`.
- *
- * Parity port of `src/agent_introspection/cli/setup.py`.
- */
-
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { redactErrorText } from "../core/egress";
@@ -71,7 +65,6 @@ function consumeShellToken(text: string, start: number): [string, number] {
   return [out, idx];
 }
 
-/** POSIX shell-word tokenizer matching Python `shlex.split` for command options. */
 export function parseCommandArgv(text: string): string[] {
   const tokens: string[] = [];
   let idx = 0;

@@ -1,10 +1,3 @@
-/**
- * TH-13 safety session metadata, grouping, target, and snippet helpers.
- *
- * Parity port of TH-13 grouping helpers in
- * `src/agent_introspection/diagnosis/theme_builders_ops.py`.
- */
-
 import {
   asBool,
   asStr,

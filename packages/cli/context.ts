@@ -1,9 +1,3 @@
-/**
- * Shared CLI context, dependency injection defaults, config loader, and stderr helper.
- *
- * Parity port of `src/agent_introspection/cli/context.py`.
- */
-
 import { loadConfig, type AppConfig } from "../core/config";
 import { PACKAGE_VERSION } from "../core/version";
 import { SYSTEM_TYPESAFE, type TypeSafeAccess } from "../facts/classify";

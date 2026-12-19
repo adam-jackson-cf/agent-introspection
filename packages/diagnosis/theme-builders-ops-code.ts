@@ -1,10 +1,3 @@
-/**
- * Deterministic Stage 2 theme builder for TH-08 (Codebase Health & Structural Drift).
- *
- * Parity port of `_build_th08` and helpers from
- * `src/agent_introspection/diagnosis/theme_builders_ops.py`.
- */
-
 import { sanitizeText } from "./jev-actions";
 import {
   MAX_FLAGGED_EXAMPLES,

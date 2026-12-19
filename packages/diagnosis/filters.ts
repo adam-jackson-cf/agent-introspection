@@ -1,9 +1,3 @@
-/**
- * Shared filter specs and ClickHouse WHERE builders for diagnose commands.
- *
- * Parity port of `src/agent_introspection/diagnosis/filters.py`.
- */
-
 import { sqlString } from "../core/clickhouse";
 import {
   AUTOMATED_TEST_SESSION,

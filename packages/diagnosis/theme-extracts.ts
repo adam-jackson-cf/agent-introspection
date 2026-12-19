@@ -1,9 +1,3 @@
-/**
- * Pure in-memory extract JSON normalizers for Stage 2 theme packets.
- *
- * Parity port of `src/agent_introspection/diagnosis/theme_extracts.py`.
- */
-
 import { asOptFloat } from "./sql";
 import {
   ae18BaselineForThemes,

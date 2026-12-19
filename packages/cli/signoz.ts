@@ -1,9 +1,3 @@
-/**
- * CLI parser and dispatcher for `agent-introspection signoz detect`.
- *
- * Parity port of `src/agent_introspection/cli/signoz.py`.
- */
-
 import { SYSTEM_DETECT, detect, type DetectAccess } from "../host/signoz";
 import {
   CliValidationError,

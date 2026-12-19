@@ -1,8 +1,3 @@
-/**
- * Dashboard service build step and launchd/systemd unit rendering & startup.
- * Ported from `src/agent_introspection/host/dashboard_service.py`.
- */
-
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname } from "node:path";
 import type { AppConfig } from "../core/config";

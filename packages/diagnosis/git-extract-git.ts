@@ -1,9 +1,3 @@
-/**
- * Subprocess git runner and commit/diff/blob parsing helpers.
- *
- * Parity port of git I/O helpers in `src/agent_introspection/diagnosis/git_extract.py`.
- */
-
 import { spawnSync } from "node:child_process";
 import { splitLines } from "./ast-metrics-types";
 import { resolveTimeBounds } from "./extract-bridges-paths";

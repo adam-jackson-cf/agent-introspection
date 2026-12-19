@@ -1,9 +1,3 @@
-/**
- * Daily anchor rollup refresh, archive backfill, and schema-migration backfill runners.
- *
- * Exact async TypeScript port of `src/agent_introspection/facts/rollups.py`.
- */
-
 import { FactsError, type SqlRunner } from "../core/clickhouse";
 import {
   rollupActiveDatesStatement,

@@ -1,10 +1,3 @@
-/**
- * Turn-state management and emission helpers for Claude Code trace import.
- *
- * Parity port of turn emission logic in
- * `src/agent_introspection/facts/trace_import_claude.py`.
- */
-
 import {
   MAX_STEP_DURATION_NS,
   buildHookRow,

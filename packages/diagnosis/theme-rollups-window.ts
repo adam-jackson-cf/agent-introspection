@@ -1,9 +1,3 @@
-/**
- * Rollup column list, snapshot-window predicates, and date helpers for longitudinal rollups.
- *
- * Parity port of constants and window helpers in `src/agent_introspection/diagnosis/theme_rollups.py`.
- */
-
 import { SNAPSHOT_DAYS } from "../facts/store";
 import {
   type ThemeFilterSpec,

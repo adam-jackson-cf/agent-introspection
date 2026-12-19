@@ -1,9 +1,3 @@
-/**
- * Comment-preserving TOML table updater and key remover.
- * Exact TypeScript port of the TOML editing routines in
- * `src/agent_introspection/foundation/config_writers.py`.
- */
-
 import {
   ConfigFileError,
   deepEqual,

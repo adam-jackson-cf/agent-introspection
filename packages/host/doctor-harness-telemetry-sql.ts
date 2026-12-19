@@ -1,9 +1,3 @@
-/**
- * ClickHouse SQL count queries for harness telemetry, hook divergence, and
- * host.name resource presence.
- * Ported from `src/agent_introspection/host/doctor_harness.py`.
- */
-
 import { sqlString, type SqlRunner } from "../core/clickhouse";
 import {
   canonicalServiceName,

@@ -109,7 +109,7 @@ function extractLegacyHookBodies(
   return out;
 }
 
-describe("Central Ingest Service enrichment, auth, parity & concurrency", () => {
+describe("Telemetry Gateway enrichment, auth, parity & concurrency", () => {
   test("central command_shape, gate_bypass, and exposure_tier classification", () => {
     const s1 = commandShape("cd repo && uv run pytest -m t2 tests/hooks/");
     expect(s1.head).toBe("pytest");
@@ -139,7 +139,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
     ).toBe("compromise");
   });
 
-  test("end-to-end 4-producer pipeline: edge -> proxy -> Central Ingest -> SigNoz with zero secret egress", async () => {
+  test("end-to-end 4-producer pipeline: relay -> proxy -> Telemetry Gateway -> SigNoz with zero secret egress", async () => {
     const dir = makeTempDir();
     const signoz = await startMockSigNoz();
     const ingest = await startGatewayServer({
@@ -159,7 +159,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         producers: ["codex", "claude-code", "oh-my-pi"],
         promptExport: false,
         failClosed: true,
-        socketPath: `${dir}/edge.sock`,
+        socketPath: `${dir}/relay.sock`,
       },
     });
     const prevToken = process.env["TEST_EDGE_TOKEN"];
@@ -368,7 +368,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         producers: ["codex", "claude-code", "oh-my-pi"],
         promptExport: false,
         failClosed: true,
-        socketPath: `${dir}/edge.sock`,
+        socketPath: `${dir}/relay.sock`,
       },
     });
     const proxy = await startRelayProxy(edgeCfg);
@@ -989,7 +989,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         producers: ["codex", "claude-code"],
         promptExport: false,
         failClosed: true,
-        socketPath: `${dir}/edge.sock`,
+        socketPath: `${dir}/relay.sock`,
       },
     });
     const hookRec = normalizeClaudeHook(
@@ -1126,7 +1126,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         producers: ["codex", "claude-code"],
         promptExport: false,
         failClosed: true,
-        socketPath: `${dir}/edge.sock`,
+        socketPath: `${dir}/relay.sock`,
       },
     });
     const proxy = await startRelayProxy(cfg);
@@ -1542,7 +1542,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
           producers: ["codex"],
           promptExport: false,
           failClosed: true,
-          socketPath: `${dir}/edge.sock`,
+          socketPath: `${dir}/relay.sock`,
         },
       });
       const v6Proxy = await startRelayProxy(authedCfg);
@@ -2484,7 +2484,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         producers: ["codex"],
         promptExport: false,
         failClosed: true,
-        socketPath: `${dir}/edge.sock`,
+        socketPath: `${dir}/relay.sock`,
       },
     });
     const hookRec = normalizeClaudeHook(
@@ -2692,7 +2692,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         producers: ["codex"],
         promptExport: false,
         failClosed: true,
-        socketPath: `${dir}/edge.sock`,
+        socketPath: `${dir}/relay.sock`,
       },
     });
     writeSpoolItem(cfg, "hook_event", {
@@ -2822,7 +2822,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
         producers: ["codex"],
         promptExport: false,
         failClosed: true,
-        socketPath: `${dir}/edge.sock`,
+        socketPath: `${dir}/relay.sock`,
       },
     });
     const codexBody = Buffer.from(
@@ -4443,7 +4443,7 @@ describe("Central Ingest Service enrichment, auth, parity & concurrency", () => 
     ).toBe("compromise");
   });
 
-  test("commandShape matches shared Python fixture corpus and shell-wrapper / grouping normalization end-to-end", async () => {
+  test("commandShape matches shared fixture corpus and shell-wrapper / grouping normalization end-to-end", async () => {
     const fixturePath = `${import.meta.dir}/../../tests/fixtures/command_shape.json`;
     const cases = JSON.parse(readFileSync(fixturePath, "utf8")) as Array<{
       command: string;

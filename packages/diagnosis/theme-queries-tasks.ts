@@ -1,9 +1,3 @@
-/**
- * ClickHouse task, tool outcome, and error-cluster loaders for Stage 2 theme packets.
- *
- * Parity port of task/tool queries in `src/agent_introspection/diagnosis/theme_queries.py`.
- */
-
 import { type SqlRunner, sqlString } from "../core/clickhouse";
 import {
   DEFAULT_MIN_CLUSTER_COUNT,

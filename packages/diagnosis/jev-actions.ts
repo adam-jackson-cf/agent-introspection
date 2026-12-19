@@ -1,10 +1,3 @@
-/**
- * Bounded, opt-in W3 Jev diagnostic action evaluator with fail-closed
- * validation and P5 egress redaction.
- *
- * Parity port of `src/agent_introspection/diagnosis/jev_actions.py`.
- */
-
 import {
   DecisionError,
   JEV_PINNED_MODEL,

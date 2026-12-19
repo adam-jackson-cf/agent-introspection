@@ -1,10 +1,3 @@
-/**
- * Bucket model assembly, async Jev slice attachment, and portfolio rollup builder.
- *
- * Parity port of `_build_bucket_data`, `_ThemeBuildContext`, and portfolio
- * assembly in `src/agent_introspection/diagnosis/theme_runner.py`.
- */
-
 import { type TrendWindowMode } from "../core/trends";
 import { type SqlRow, compareCodePoint } from "./sql";
 import { type LabelerVersionMarker } from "./theme-audits";

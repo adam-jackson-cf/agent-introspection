@@ -1,8 +1,3 @@
-/**
- * Per-harness doctor checks, probe primitives, and public barrel exports.
- * Ported from `src/agent_introspection/host/doctor_harness.py`.
- */
-
 import { binaryCheck, installedVersion } from "./doctor-harness-binary";
 import {
   configPaths,

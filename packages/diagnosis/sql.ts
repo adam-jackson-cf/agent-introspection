@@ -1,9 +1,3 @@
-/**
- * Shared ClickHouse SQL filter, pagination, and row-parsing helpers for diagnosis modules.
- *
- * Parity port of `src/agent_introspection/diagnosis/_sql.py`.
- */
-
 import { type SqlRunner, sqlString } from "../core/clickhouse";
 import {
   ENV_FAILURE_CATEGORIES,

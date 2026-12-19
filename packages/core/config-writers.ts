@@ -1,9 +1,3 @@
-/**
- * Format-preserving JSON, TOML, and dotenv configuration readers and writers,
- * plus timestamped backups and atomic file writes.
- * Exact TypeScript port of `src/agent_introspection/foundation/config_writers.py`.
- */
-
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,

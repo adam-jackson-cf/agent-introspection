@@ -1,10 +1,3 @@
-/**
- * TH-13 14d-vs-42d test-fixture warning spike detection helpers.
- *
- * Parity port of `_th13_fixture_spike` and helpers in
- * `src/agent_introspection/diagnosis/theme_builders_ops.py`.
- */
-
 import {
   asInt,
   asStr,

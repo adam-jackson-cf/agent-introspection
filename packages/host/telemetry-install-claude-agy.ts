@@ -1,8 +1,3 @@
-/**
- * Claude Code and Antigravity CLI (AGY) hook wiring.
- * Ported from `src/agent_introspection/host/telemetry_install.py`.
- */
-
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {

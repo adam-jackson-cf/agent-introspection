@@ -1,9 +1,3 @@
-/**
- * Diff-stat aggregation and AST/test-quality delta builders for git extraction.
- *
- * Parity port of delta helpers in `src/agent_introspection/diagnosis/git_extract.py`.
- */
-
 import {
   analyzeSource,
   detectLanguage,

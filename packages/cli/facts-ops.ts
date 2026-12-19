@@ -1,10 +1,3 @@
-/**
- * Handlers for `facts sync`, `facts classify`, `facts backup`, `facts restore`,
- * and `facts cluster-errors`.
- *
- * Parity port of helper operations in `src/agent_introspection/cli/facts.py`.
- */
-
 import type { SqlRunner } from "../core/clickhouse";
 import type { AppConfig } from "../core/config";
 import { redactErrorText } from "../core/egress";

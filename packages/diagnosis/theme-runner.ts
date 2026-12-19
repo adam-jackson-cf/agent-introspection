@@ -1,9 +1,3 @@
-/**
- * Stage 2 ClickHouse-to-ThemePacket runner (TH-01..TH-13 with AE-19 trend gating).
- *
- * Parity port of `src/agent_introspection/diagnosis/theme_runner.py`.
- */
-
 import { type SqlRunner } from "../core/clickhouse";
 import { attributionCompletenessCaveats } from "./attribution-guard";
 import {

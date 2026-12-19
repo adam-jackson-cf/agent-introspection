@@ -1,9 +1,3 @@
-/**
- * ClickHouse RE2 redaction, exposure scanning, and rule-id SQL builders.
- *
- * Byte-for-byte port of redaction/rule-id helpers in `src/agent_introspection/facts/schema.py`.
- */
-
 import * as redact from "../core/redact";
 import { RULE_ID_TOKEN_PATTERN } from "./schema-constants";
 

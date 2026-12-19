@@ -1,9 +1,3 @@
-/**
- * Annotated per-task Facts v2 trajectory and compressed phase summary for `diagnose session`.
- *
- * Parity port of `src/agent_introspection/diagnosis/session.py`.
- */
-
 import { type SqlRunner, sqlString } from "../core/clickhouse";
 import { DATABASE } from "../facts/registry";
 import { SNAPSHOT_DAYS } from "../facts/schema-constants";

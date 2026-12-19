@@ -1,10 +1,3 @@
-/**
- * Python test-quality analyzer and shared Python AST helpers.
- *
- * Exact TypeScript port of lines 608-623 and 746-922 in
- * `src/agent_introspection/diagnosis/ast_metrics.py`.
- */
-
 import type {
   PyArguments,
   PyExpr,

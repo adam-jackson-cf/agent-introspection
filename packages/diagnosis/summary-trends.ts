@@ -1,9 +1,3 @@
-/**
- * Bucket trend classification, highlights, and cost-drag computation for `diagnose summary`.
- *
- * Parity port of the trend/highlight/cost-drag helpers in `src/agent_introspection/diagnosis/summary.py`.
- */
-
 import { MIN_RATE_N, type StopHookSideChannelResult } from "../core/stats";
 import {
   type TrendDailyPoint,

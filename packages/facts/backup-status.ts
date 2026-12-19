@@ -1,9 +1,3 @@
-/**
- * Retention coverage and backup freshness audit for ClickHouse facts backups.
- *
- * Exact async TypeScript port of `backup_status` in `src/agent_introspection/facts/backup.py`.
- */
-
 import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 

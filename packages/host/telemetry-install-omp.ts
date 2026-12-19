@@ -1,8 +1,3 @@
-/**
- * OMP extension installation, unlinking, and prerequisite checks.
- * Ported from `src/agent_introspection/host/telemetry_install.py`.
- */
-
 import {
   existsSync,
   lstatSync,

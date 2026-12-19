@@ -1,10 +1,3 @@
-/**
- * Antigravity CLI (`antigravity-cli`) parent lookup, tool-span, and turn-flush
- * emitters.
- *
- * Parity helpers extracted from `src/agent_introspection/facts/trace_import_agy.py`.
- */
-
 import { existsSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 

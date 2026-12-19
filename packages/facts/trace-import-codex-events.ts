@@ -1,9 +1,3 @@
-/**
- * Codex rollout session/turn state and event_msg / token_count handlers.
- *
- * Parity helpers extracted from `src/agent_introspection/facts/trace_import_codex.py`.
- */
-
 import {
   asRecord,
   buildLogRow,

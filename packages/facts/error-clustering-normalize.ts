@@ -1,9 +1,3 @@
-/**
- * Error signature normalization, redaction, and feature extraction.
- *
- * Parity port of the normalization half of `src/agent_introspection/facts/error_clustering.py`.
- */
-
 import { createHash } from "node:crypto";
 import {
   redactCoreSecrets,

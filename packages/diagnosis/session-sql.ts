@@ -1,9 +1,3 @@
-/**
- * ClickHouse SQL query builders and telemetry loaders for `diagnose session`.
- *
- * Parity port of the task/tool/usage/signal queries of `src/agent_introspection/diagnosis/session.py`.
- */
-
 import { type SqlRunner, sqlString } from "../core/clickhouse";
 import {
   type SessionScope,

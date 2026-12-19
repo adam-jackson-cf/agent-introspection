@@ -1,9 +1,3 @@
-/**
- * ClickHouse TH-13 safety daily aggregation query and loader for Stage 2 theme packets.
- *
- * Parity port of `_theme_safety_daily*` in `src/agent_introspection/diagnosis/theme_queries.py`.
- */
-
 import { type SqlRunner, sqlString } from "../core/clickhouse";
 import { SNAPSHOT_DAYS } from "../facts/store";
 import { type SqlRow, queryRows } from "./sql";

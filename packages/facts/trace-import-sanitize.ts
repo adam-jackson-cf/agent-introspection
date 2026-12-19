@@ -1,9 +1,3 @@
-/**
- * Sanitization, command-shape, target, and exposure helpers for local trace import.
- *
- * Parity port of `src/agent_introspection/facts/trace_import_sanitize.py`.
- */
-
 import {
   commandShape,
   detectGateBypass as coreDetectGateBypass,

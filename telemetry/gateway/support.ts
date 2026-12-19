@@ -33,7 +33,7 @@ export function createTempTracker(): { make(): string; cleanup(): void } {
   const dirs: string[] = [];
   return {
     make() {
-      const dir = mkdtempSync(join(tmpdir(), "ingest-test-"));
+      const dir = mkdtempSync(join(tmpdir(), "gateway-test-"));
       dirs.push(dir);
       return dir;
     },

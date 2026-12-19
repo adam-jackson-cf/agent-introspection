@@ -1,9 +1,3 @@
-/**
- * Output writers, summary formatters, and Jev runner builder for `diagnose` CLI.
- *
- * Parity port of output and Jev helpers in `src/agent_introspection/cli/diagnose.py`.
- */
-
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { sanitizeJson } from "../core/egress";

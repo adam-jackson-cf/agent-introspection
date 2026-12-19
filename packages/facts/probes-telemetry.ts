@@ -1,10 +1,3 @@
-/**
- * Shared types, status normalization, and JSON/JSONL telemetry extraction
- * for behavioral probes.
- *
- * Parity port of telemetry helpers from `src/agent_introspection/facts/probes.py`.
- */
-
 import type { ProbeSpec, ProbeSpecMetadata } from "./probe-fixtures";
 
 export const HARNESSES = ["claude-code", "codex_exec", "oh-my-pi"] as const;

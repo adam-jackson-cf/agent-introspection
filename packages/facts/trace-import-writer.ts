@@ -1,10 +1,3 @@
-/**
- * ClickHouse table validation, batch JSONEachRow insertion, summary
- * aggregation, and post-import refresh helpers for local trace import.
- *
- * Parity helpers extracted from `src/agent_introspection/facts/trace_import.py`.
- */
-
 import { FactsError, type SqlRunner } from "../core/clickhouse";
 import { formatTsNs, type ParsedSession } from "./trace-import-rows";
 import {

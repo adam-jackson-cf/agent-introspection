@@ -1,9 +1,3 @@
-/**
- * Daily anchor rollup DDL, refresher definitions, and date utilities.
- *
- * Parity port of core rollup DDL builders in `src/agent_introspection/facts/rollups.py`.
- */
-
 import { FactsError, splitStatements } from "../core/clickhouse";
 import { fill } from "../core/command-shape";
 import {

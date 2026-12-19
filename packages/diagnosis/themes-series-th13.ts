@@ -1,11 +1,3 @@
-/**
- * TH-13 safety event and safety daily series attribution helpers for AE-19
- * daily series derivation.
- *
- * Parity port of TH-13 daily-series helpers in
- * `src/agent_introspection/diagnosis/themes.py`.
- */
-
 import {
   asBool,
   asStr,

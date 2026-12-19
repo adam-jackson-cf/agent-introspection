@@ -1,9 +1,3 @@
-/**
- * Facts store lifecycle operations: install, refresh, sync, backfill, verify, compare, status.
- *
- * Exact async TypeScript port of `src/agent_introspection/facts/store.py`.
- */
-
 import { FactsError, type SqlRunner } from "../core/clickhouse";
 import { enabledHarnesses, hiddenSignals, loadRegistry } from "./registry";
 import {

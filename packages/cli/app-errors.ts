@@ -1,9 +1,3 @@
-/**
- * CLI error-to-exit-code classification and redacted stderr formatting.
- *
- * Parity port of exception handling in `src/agent_introspection/cli/app.py`.
- */
-
 import { FactsError } from "../core/clickhouse";
 import { ConfigurationError } from "../core/config";
 import { EgressSanitizationError, redactErrorText } from "../core/egress";
@@ -77,7 +71,6 @@ function classifyByName(error: unknown): number | null {
   return null;
 }
 
-/** Map a thrown CLI runtime error to the exact Python CLI exit code. */
 export function classifyCliExitCode(error: unknown): number {
   const byInstance = classifyByInstance(error);
   if (byInstance !== null) return byInstance;
@@ -88,7 +81,6 @@ export function classifyCliExitCode(error: unknown): number {
   return classifyByName(error) ?? EXIT_CONFLICT;
 }
 
-/** Format and redact an error message matching Python `f"{type(exc).__name__}: {exc}"`. */
 export function formatCliError(error: unknown): string {
   if (error instanceof Error) {
     const name = error.name || "Error";

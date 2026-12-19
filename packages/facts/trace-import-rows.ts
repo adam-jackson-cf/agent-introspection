@@ -1,9 +1,3 @@
-/**
- * Deterministic IDs and ClickHouse row builders for local trace import.
- *
- * Parity port of `src/agent_introspection/facts/trace_import_rows.py`.
- */
-
 import { MIN_EPOCH_NS, formatTsNs, formatTsUs } from "./trace-import-rows-time";
 import {
   HOOK_FORBIDDEN_KEYS,

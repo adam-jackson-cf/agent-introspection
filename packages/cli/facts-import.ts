@@ -1,10 +1,3 @@
-/**
- * CLI handler and option builder for `agent-introspection facts import`.
- *
- * Parity port of `_build_import_options` and `_import_command` in
- * `src/agent_introspection/cli/facts.py`.
- */
-
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 

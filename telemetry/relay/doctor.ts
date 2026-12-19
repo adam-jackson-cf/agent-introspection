@@ -300,7 +300,7 @@ export async function runDoctor(
       status: existsSync(config.configPath) ? "pass" : "info",
       detail: existsSync(config.configPath)
         ? `loaded ${config.configPath}`
-        : `using defaults/legacy (${config.configPath} not present)`,
+        : `using defaults / config.toml (${config.configPath} not present)`,
     },
     checkSpool(config),
     runInProcessProxyCanary(config),

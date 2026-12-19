@@ -1,9 +1,3 @@
-/**
- * Multivariate PCA Q-statistic (SPE) + MEWMA T^2 drift detector ported from
- * `src/agent_introspection/foundation/stats.py`.
- * Pure ES2022 / Node >=18 compatible with zero third-party dependencies.
- */
-
 import {
   constantFeatureShifts,
   type ConstantFeatureShift,

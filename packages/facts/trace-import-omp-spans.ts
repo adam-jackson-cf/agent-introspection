@@ -1,9 +1,3 @@
-/**
- * Oh-My-Pi (`oh-my-pi`) turn, chat-span, and tool-call hook emitters.
- *
- * Parity helpers extracted from `src/agent_introspection/facts/trace_import_omp.py`.
- */
-
 import {
   asRecord,
   buildHookRow,

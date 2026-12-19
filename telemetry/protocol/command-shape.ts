@@ -1,10 +1,3 @@
-/**
- * Authoritative central `command_shape`, `gate_bypass`, and `exposure_tier`
- * enrichment for the Central Ingest Service (`introspection-ingest`).
- *
- * Parity-verified against `src/agent_introspection/foundation/command_shape.py`.
- */
-
 import {
   classifyExposureTier,
   detectGateBypassFromSanitized,

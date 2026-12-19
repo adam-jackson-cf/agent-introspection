@@ -1,9 +1,3 @@
-/**
- * Capability schema parsing and signal requirement validation.
- *
- * Parity port of the parsing half of `src/agent_introspection/facts/capabilities.py`.
- */
-
 import { parseToml } from "../core/toml";
 import {
   RegistryError,

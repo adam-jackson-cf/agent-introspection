@@ -1,10 +1,3 @@
-/**
- * Project override TOML loading, local repository discovery, and tier classification.
- *
- * Parity port of override/discovery/tier helpers in
- * `src/agent_introspection/diagnosis/scope.py`.
- */
-
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";

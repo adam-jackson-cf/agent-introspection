@@ -1,10 +1,3 @@
-/**
- * Harness aliases, nanosecond timestamp parsing/formatting, and scalar helpers
- * for local trace import.
- *
- * Parity helpers extracted from `src/agent_introspection/facts/trace_import_rows.py`.
- */
-
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { basename, extname } from "node:path";

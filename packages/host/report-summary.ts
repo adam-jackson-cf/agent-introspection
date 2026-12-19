@@ -1,9 +1,3 @@
-/**
- * Human-readable CLI summary lines for `doctor` and `setup` JSON reports.
- *
- * Parity port of `src/agent_introspection/host/report_summary.py`.
- */
-
 const ORDER = ["fail", "warn", "info", "off"] as const;
 const PAST: Readonly<Record<string, string>> = {
   add: "added",

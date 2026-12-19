@@ -1,9 +1,3 @@
-/**
- * Direct TCP and HTTP probes for `doctor` using `node:net`, `node:http`, and
- * `node:https` with proxy bypass (`agent: false`).
- * Ported from `src/agent_introspection/host/doctor.py`.
- */
-
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";

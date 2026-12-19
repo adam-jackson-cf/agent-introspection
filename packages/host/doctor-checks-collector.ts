@@ -1,9 +1,3 @@
-/**
- * OTLP collector port, hooks endpoint, optional live-probe, and producer
- * drift checks for `doctor`.
- * Ported from `src/agent_introspection/host/doctor.py`.
- */
-
 import {
   collectorEndpoint,
   DEFAULT_OTLP_ENDPOINT,

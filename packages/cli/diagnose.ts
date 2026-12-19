@@ -1,9 +1,3 @@
-/**
- * CLI command handlers for `agent-introspection diagnose ...`.
- *
- * Parity port of `src/agent_introspection/cli/diagnose.py`.
- */
-
 import * as study from "../diagnosis/study";
 import * as diagnose from "../diagnosis/summary";
 import { runner as factsRunner, type SqlRunner } from "../facts/store";

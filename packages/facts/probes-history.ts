@@ -1,9 +1,3 @@
-/**
- * Historical probe metrics aggregation and recent-vs-baseline window deltas.
- *
- * Parity port of `history()` from `src/agent_introspection/facts/probes.py`.
- */
-
 import type { SqlRunner } from "../core/clickhouse";
 import { PROBES, SUITE_VERSION } from "./probe-fixtures";
 import { roundTo } from "./probe-fixtures-runner";

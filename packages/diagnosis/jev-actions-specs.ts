@@ -1,11 +1,3 @@
-/**
- * Action specifications, framing metadata, and deterministic version hashing
- * for bounded W3 Jev diagnostic judgments.
- *
- * Parity port of specification definitions in
- * `src/agent_introspection/diagnosis/jev_actions.py`.
- */
-
 import { createHash } from "node:crypto";
 
 import { canonicalJsonStringify } from "../core/egress";

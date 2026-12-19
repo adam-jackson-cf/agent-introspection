@@ -1,8 +1,3 @@
-/**
- * Shared option types, report types, and error class for `setup`.
- * Ported from `src/agent_introspection/host/setup.py`.
- */
-
 import { SYSTEM_BUN, type BunProgram } from "./dashboard-service";
 import { SYSTEM_MACHINE, type MachineAccess } from "./doctor";
 import { SYSTEM_HOST, type SchedulerHost } from "./schedule";

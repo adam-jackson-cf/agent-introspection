@@ -1,9 +1,3 @@
-/**
- * Metric specification constants and types for univariate and control-chart drift analysis.
- *
- * Parity port of the spec tables from `src/agent_introspection/diagnosis/drift.py`.
- */
-
 import {
   type CusumResult,
   type EwmaResult,

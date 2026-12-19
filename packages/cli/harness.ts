@@ -1,9 +1,3 @@
-/**
- * CLI parser and dispatcher for `agent-introspection harness list|configure|remove-hooks|impact`.
- *
- * Parity port of `src/agent_introspection/cli/harness.py`.
- */
-
 import { collectorEndpoint } from "../core/config";
 import { VERSION_TIMEOUT_SECONDS } from "../host/doctor-harness";
 import {

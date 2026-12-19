@@ -1,9 +1,3 @@
-/**
- * Daily anchor rollups completeness, freshness, and refresher health checks
- * for `doctor`.
- * Ported from `src/agent_introspection/host/doctor.py`.
- */
-
 import { sqlString, type SqlRunner } from "../core/clickhouse";
 import { DATABASE } from "../facts/registry";
 import {

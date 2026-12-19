@@ -1,9 +1,3 @@
-/**
- * JEV candidate extraction helpers for Stage 1 external anchor extraction.
- *
- * Parity port of `src/agent_introspection/diagnosis/extract_jev.py`.
- */
-
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, posix, relative } from "node:path";
 import { detectLanguage } from "./ast-metrics";

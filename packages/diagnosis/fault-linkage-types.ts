@@ -105,7 +105,6 @@ export interface FaultLinkageRecord {
   readonly test_maintenance_drag_30d: number;
 }
 
-/** Serialized dict representation matching Python `FaultLinkageRecord.to_dict()`. */
 export interface FaultLinkageRecordDict extends Omit<
   FaultLinkageRecord,
   "window_24h" | "window_7d" | "window_30d"

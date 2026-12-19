@@ -1,11 +1,3 @@
-/**
- * Text sanitization, redaction, failure-signature normalization, and exit-code
- * extraction helpers for local trace import.
- *
- * Parity port of text/sanitization primitives in
- * `src/agent_introspection/facts/trace_import_sanitize.py`.
- */
-
 import { createHash } from "node:crypto";
 
 import {

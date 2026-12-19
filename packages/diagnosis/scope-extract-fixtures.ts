@@ -1,8 +1,3 @@
-/**
- * Deterministic synthetic git repository and ClickHouse mock fixtures for
- * `scope-extract.test.ts` Python-vs-TypeScript parity tests.
- */
-
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

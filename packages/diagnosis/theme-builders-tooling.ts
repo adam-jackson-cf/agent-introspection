@@ -1,10 +1,3 @@
-/**
- * Deterministic Stage 2 theme builder for TH-03 (Tooling, Command & MCP Reliability).
- *
- * Parity port of `_build_th03` from
- * `src/agent_introspection/diagnosis/theme_builders.py`.
- */
-
 import { sanitizeText } from "./jev-actions";
 import {
   MAX_FLAGGED_EXAMPLES,

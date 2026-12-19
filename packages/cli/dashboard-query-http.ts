@@ -1,10 +1,3 @@
-/**
- * Dashboard HTTP API query operations (`views`, `facets`, `view`, `overview`,
- * `session`, `session-calls`, `session-signals`, `session-safety`).
- *
- * Parity port of the query functions in `src/agent_introspection/cli/dashboard.py`.
- */
-
 import { CliValidationError } from "./args";
 import {
   defaultDashboardOpener,

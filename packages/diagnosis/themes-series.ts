@@ -1,10 +1,3 @@
-/**
- * Daily metric series derivation for AE-19 trend gating across TH-01..TH-13.
- *
- * Parity port of `_derive_daily_points` and task metric extractors in
- * `src/agent_introspection/diagnosis/themes.py`.
- */
-
 import type { TrendDailyPoint } from "../core/trends";
 import {
   asBool,

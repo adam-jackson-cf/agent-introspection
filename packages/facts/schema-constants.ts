@@ -1,9 +1,3 @@
-/**
- * Schema constants, loader/snapshot definitions, and schedule helpers.
- *
- * Parity port of constants and dataclasses from `src/agent_introspection/facts/schema.py`.
- */
-
 import { DATABASE } from "./registry";
 
 export { DATABASE };

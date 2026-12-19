@@ -1,9 +1,3 @@
-/**
- * Oh-My-Pi (`oh-my-pi`) tool-result span and tool-failure hook emitters.
- *
- * Parity helpers extracted from `src/agent_introspection/facts/trace_import_omp.py`.
- */
-
 import {
   OMP_HARNESS,
   OMP_PRODUCER,

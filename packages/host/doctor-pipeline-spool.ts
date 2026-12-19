@@ -1,8 +1,3 @@
-/**
- * ClickHouse-backed fleet spool health diagnostics for doctor.
- * Ported from `src/agent_introspection/host/doctor_pipeline.py`.
- */
-
 import { FactsError, type SqlRunner } from "../core/clickhouse";
 import { DATABASE } from "../facts/registry";
 import { isPlainRecord } from "./doctor-harness-types";

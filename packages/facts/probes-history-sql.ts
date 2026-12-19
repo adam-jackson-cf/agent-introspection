@@ -1,9 +1,3 @@
-/**
- * ClickHouse DDL, INSERT, and aggregation SQL builders for behavioral probes.
- *
- * Parity port of SQL templates in `src/agent_introspection/facts/probes.py`.
- */
-
 import { insertChunks, sqlString, type SqlRunner } from "../core/clickhouse";
 
 export const DATABASE = "introspection";

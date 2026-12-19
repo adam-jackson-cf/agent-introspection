@@ -1,10 +1,3 @@
-/**
- * TypeScript and JavaScript symbol extraction helpers.
- *
- * Exact TypeScript port of lines 1386-1616 in
- * `src/agent_introspection/diagnosis/ast_metrics.py`.
- */
-
 import {
   analyzeBraceBody,
   braceBodyStart,

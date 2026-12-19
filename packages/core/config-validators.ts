@@ -1,9 +1,3 @@
-/**
- * Validation helpers for `packages/core/config.ts`.
- * Mirrors the exact validation semantics and error messages of
- * `src/agent_introspection/foundation/config.py`.
- */
-
 import { isIP } from "node:net";
 
 export const OTLP_HTTP_PORT = 4318;

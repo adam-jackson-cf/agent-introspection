@@ -52,7 +52,7 @@ import {
 } from "./probes";
 
 describe("classify rubric and thresholds", () => {
-  it("computes exact Python oracle QUESTION_VERSION and loads thresholds", () => {
+  it("computes pinned QUESTION_VERSION and loads thresholds", () => {
     expect(CLASSIFIER_VERSION).toBe(3);
     expect(JEV_PINNED_MODEL).toBe("jev-1.14.0");
     expect(JEV_ENDPOINT).toBe("https://api.typesafe.ai/v1/systemone");

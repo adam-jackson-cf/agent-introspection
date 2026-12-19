@@ -1,10 +1,3 @@
-/**
- * Lightweight analyzers for Shell, SQL, Markdown, and unknown languages.
- *
- * Exact TypeScript port of lines 1902-2000 in
- * `src/agent_introspection/diagnosis/ast_metrics.py`.
- */
-
 import {
   countChar,
   countSlocPrefix,

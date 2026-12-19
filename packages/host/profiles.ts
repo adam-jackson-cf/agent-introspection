@@ -1,10 +1,3 @@
-/**
- * Harness profile loader, lookup, listing, and impact preview.
- *
- * Parity port of `src/agent_introspection/host/profiles.py` plus the
- * read-only `harness list` and `harness impact` projections.
- */
-
 import { readFileSync } from "node:fs";
 import { parseToml, TomlParseError } from "../core/toml";
 import { loadRegistry, type Registry } from "../facts/registry";

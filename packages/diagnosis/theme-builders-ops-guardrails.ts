@@ -1,11 +1,3 @@
-/**
- * Deterministic Stage 2 theme builders for TH-10 (Guardrails & Hooks)
- * and TH-11 (Environment & Sandbox Friction).
- *
- * Parity port of `_build_th10` and `_build_th11` from
- * `src/agent_introspection/diagnosis/theme_builders_ops.py`.
- */
-
 import {
   ENV_FAILURE_CATEGORIES,
   MAX_FLAGGED_EXAMPLES,

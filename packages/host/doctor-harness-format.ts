@@ -1,8 +1,3 @@
-/**
- * Path, URL, value, age, and CLI command formatting helpers for doctor checks.
- * Ported from `src/agent_introspection/host/doctor_harness.py`.
- */
-
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { defaultConfigPath } from "../core/config";
@@ -15,7 +10,6 @@ const URL_SPLIT_RE = /^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^/?#]*)([^?#]*)/;
 
 export { shownPath };
 
-/** Resolve symlinks on the longest existing prefix, matching Python `Path.resolve(strict=False)`. */
 export function resolveStrictFalse(targetPath: string): string {
   let current = resolve(targetPath);
   const tail: string[] = [];

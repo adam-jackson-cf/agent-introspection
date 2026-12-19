@@ -1,9 +1,3 @@
-/**
- * Read-only live data-invariant audit for `agent-introspection facts verify --invariants`.
- *
- * Exact async TypeScript port of `src/agent_introspection/facts/invariants.py`.
- */
-
 import type { SqlRunner } from "../core/clickhouse";
 import { DATABASE } from "./registry";
 

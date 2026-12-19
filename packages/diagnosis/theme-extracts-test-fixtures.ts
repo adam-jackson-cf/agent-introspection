@@ -1,7 +1,3 @@
-/**
- * Test fixtures and Python parity oracle scripts for `theme-drift` and `theme-extracts`.
- */
-
 function makeDriftTask(
   day: string,
   i: number,

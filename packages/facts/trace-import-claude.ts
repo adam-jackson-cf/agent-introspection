@@ -1,9 +1,3 @@
-/**
- * Streaming local JSONL trace parser for Claude Code (`claude-code`).
- *
- * Parity port of `src/agent_introspection/facts/trace_import_claude.py`.
- */
-
 import { basename, dirname } from "node:path";
 
 import {

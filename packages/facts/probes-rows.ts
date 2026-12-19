@@ -1,10 +1,3 @@
-/**
- * ClickHouse row and live result formatting helpers for behavioral probes.
- *
- * Parity port of `_probe_run_row` and live result shaping from
- * `src/agent_introspection/facts/probes.py`.
- */
-
 import { randomUUID } from "node:crypto";
 
 import { canonicalJsonStringify } from "../core/egress";

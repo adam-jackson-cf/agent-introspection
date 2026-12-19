@@ -1,9 +1,3 @@
-/**
- * CLI parser and dispatcher for `agent-introspection doctor`.
- *
- * Parity port of `src/agent_introspection/cli/doctor.py`.
- */
-
 import { redactErrorText } from "../core/egress";
 import { defaultProbes, report as runDoctorReport } from "../host/doctor";
 import { doctorLines } from "../host/report-summary";

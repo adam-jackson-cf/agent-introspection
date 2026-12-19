@@ -1,8 +1,3 @@
-/**
- * End-to-end host setup orchestrator (`setup`).
- * Ported from `src/agent_introspection/host/setup.py`.
- */
-
 import { writeConfig } from "./setup-config";
 import {
   dashboardStep,

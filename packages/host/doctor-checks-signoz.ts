@@ -1,9 +1,3 @@
-/**
- * Config, SigNoz/ClickHouse preflight, and ClickHouse RBAC isolation checks
- * for `doctor`.
- * Ported from `src/agent_introspection/host/doctor.py`.
- */
-
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { FactsError, type SqlRunner } from "../core/clickhouse";

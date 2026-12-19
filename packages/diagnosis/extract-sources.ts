@@ -1,9 +1,3 @@
-/**
- * Stage 0 scoping entry point and injectable Stage 1 source dependencies.
- *
- * Parity port of `src/agent_introspection/diagnosis/extract_sources.py`.
- */
-
 import { homedir } from "node:os";
 import { basename, isAbsolute, relative } from "node:path";
 import { canonRepoToken, normalizePath } from "../facts/project-buckets";

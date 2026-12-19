@@ -1,9 +1,3 @@
-/**
- * Date windowing, Best/Worst project pocket stats, and daily series builders for theme health.
- *
- * Parity port of the pocket helpers in `src/agent_introspection/diagnosis/theme_rollups.py`.
- */
-
 import {
   type TrendDailyPoint,
   type TrendWindowMode,

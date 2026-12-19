@@ -1,9 +1,3 @@
-/**
- * Historical rollup-backed deterministic table overlay dispatcher.
- *
- * Parity port of `src/agent_introspection/diagnosis/theme_builders_rollup.py`.
- */
-
 import {
   caveat,
   type BucketData,

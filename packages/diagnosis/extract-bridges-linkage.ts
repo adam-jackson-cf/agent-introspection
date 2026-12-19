@@ -1,9 +1,3 @@
-/**
- * Stage 1 task provenance attachment, test-delta splitting, and AE-16 fault linkage builder.
- *
- * Parity port of linkage helpers in `src/agent_introspection/diagnosis/extract_bridges.py`.
- */
-
 import { isTestFile } from "./ast-metrics";
 import {
   faultLinkageRecordToDict,

@@ -1,10 +1,3 @@
-/**
- * Multi-language AST/structural metrics and snapshot diffing.
- *
- * Exact TypeScript port of `src/agent_introspection/diagnosis/ast_metrics.py`.
- * Pure ES2022 / Node >=18 compatible with zero third-party dependencies.
- */
-
 import { analyzeGo } from "./ast-metrics-go";
 import { analyzeLightweight } from "./ast-metrics-lightweight";
 import { analyzePython } from "./ast-metrics-python";

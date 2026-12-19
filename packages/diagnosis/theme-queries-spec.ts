@@ -1,9 +1,3 @@
-/**
- * Theme filter specs, WHERE clause builders, and lookback date helpers.
- *
- * Parity port of spec and clause helpers in `src/agent_introspection/diagnosis/theme_queries.py`.
- */
-
 import { FactsError, sqlString } from "../core/clickhouse";
 import {
   AUTOMATED_TEST_SESSION,

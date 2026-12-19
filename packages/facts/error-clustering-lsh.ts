@@ -1,9 +1,3 @@
-/**
- * Bit-exact 64-hash/16-band MinHash LSH and smooth TF-IDF cosine clustering.
- *
- * Parity port of the vectorization & LSH core of `src/agent_introspection/facts/error_clustering.py`.
- */
-
 import { createHash } from "node:crypto";
 import type { UniqueSignature } from "./error-clustering-normalize";
 

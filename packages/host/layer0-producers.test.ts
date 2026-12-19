@@ -29,7 +29,7 @@ import * as profiles from "./profiles";
 import * as summary from "./report-summary";
 import * as signoz from "./signoz";
 
-describe("profiles parity & contracts", () => {
+describe("profiles contracts", () => {
   it("lists all bundled profiles and computes impact cleanly under egress sanitization", () => {
     const en = loadConfig().harnessesEnabled;
     const listed = JSON.parse(sanitizeJson(profiles.listProfiles(en))[0]) as {
@@ -204,7 +204,7 @@ describe("preflight, signoz, and report-summary", () => {
     expect([rem.clickhouse_ping, rem.otlp_open]).toEqual([true, false]);
   });
 
-  it("formats doctor and setup summaries matching Python", () => {
+  it("formats doctor and setup summaries deterministically", () => {
     expect(summary.doctorLines(SAMPLE_DOCTOR)).toEqual([
       "doctor: passed (2 pass, 1 warn, 1 off)",
       "  warn telemetry (claude-code): none",

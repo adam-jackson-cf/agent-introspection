@@ -1,9 +1,3 @@
-/**
- * Longitudinal daily rollups, share-shift regime markers, and portfolio theme health.
- *
- * Parity port of `src/agent_introspection/diagnosis/theme_rollups.py`.
- */
-
 export {
   computePortfolioThemeHealth,
   type PortfolioThemeHealthEntry,

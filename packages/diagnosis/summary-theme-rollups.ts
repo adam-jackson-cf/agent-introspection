@@ -1,9 +1,3 @@
-/**
- * Daily and per-bucket rollup aggregation for portfolio theme health in `diagnose summary`.
- *
- * Parity port of the aggregation routines in `src/agent_introspection/diagnosis/theme_rollups.py`.
- */
-
 import { type SqlRow, asFloat, asInt, compareCodePoint } from "./sql";
 import {
   ROLLUP_FLOAT_FIELDS,

@@ -1,9 +1,3 @@
-/**
- * Argparse definitions for `agent-introspection facts ...` subcommands.
- *
- * Parity port of `add_facts_parser` in `src/agent_introspection/cli/facts.py`.
- */
-
 import { DEFAULT_RETENTION_DAYS } from "../facts/backup";
 import {
   DEFAULT_MAX_CLUSTERS,

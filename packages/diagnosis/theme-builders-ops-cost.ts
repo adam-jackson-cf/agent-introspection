@@ -1,10 +1,3 @@
-/**
- * Deterministic Stage 2 theme builder for TH-09 (Cost, Spend & Billing Optimization).
- *
- * Parity port of `_build_th09` and helpers from
- * `src/agent_introspection/diagnosis/theme_builders_ops.py`.
- */
-
 import {
   MAX_FLAGGED_EXAMPLES,
   asBool,

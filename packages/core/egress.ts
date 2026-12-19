@@ -1,9 +1,3 @@
-/**
- * Fail-closed read-time egress sanitization gate for CLI stdout, files, and stderr.
- *
- * Parity port of `src/agent_introspection/foundation/egress.py`.
- */
-
 import {
   HIGH_CONFIDENCE_SECRET_KINDS,
   SECRET_EXPOSURE_KINDS,

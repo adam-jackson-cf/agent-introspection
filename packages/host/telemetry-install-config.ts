@@ -1,8 +1,3 @@
-/**
- * Relay config resolution, TOML rendering/merging, spool status, and harness path discovery.
- * Ported from `src/agent_introspection/host/telemetry_install.py` and `cli/telemetry.py`.
- */
-
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -114,7 +109,6 @@ export function relaySpoolSummary(
   };
 }
 
-/** Render a fresh `relay.toml` document matching Python `render_relay_toml`. */
 export function renderRelayToml(options: RelayInstallOptions): string {
   const mode = options.mode ?? "gateway";
   const promptExport = options.promptExport ?? false;

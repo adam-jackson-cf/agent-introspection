@@ -1,10 +1,3 @@
-/**
- * Deterministic per-theme table builders (TH-01..TH-13) with historical rollup
- * overlay wrapping and shared core helper re-exports.
- *
- * Parity port of `src/agent_introspection/diagnosis/theme_builders.py`.
- */
-
 import {
   type BucketData,
   type ThemeBuilderResult,

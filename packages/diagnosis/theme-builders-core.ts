@@ -1,9 +1,3 @@
-/**
- * Shared models and bucket-level helpers for deterministic Stage 2 theme builders.
- *
- * Parity port of `src/agent_introspection/diagnosis/theme_builders_core.py`.
- */
-
 import { ENV_FAILURE_CATEGORIES } from "../facts/project-buckets.ts";
 import {
   asBool,

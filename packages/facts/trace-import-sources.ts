@@ -1,10 +1,3 @@
-/**
- * Trace-import source overrides, default root discovery, and date-window
- * resolution.
- *
- * Parity helpers extracted from `src/agent_introspection/facts/trace_import.py`.
- */
-
 import { existsSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";

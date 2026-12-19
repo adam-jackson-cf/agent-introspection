@@ -1,14 +1,3 @@
-/**
- * Trend classification and regime-marker alignment matching
- * `src/agent_introspection/diagnosis/trends.py`.
- *
- * Re-exports all shared primitives from `dashboard/server/trend-classifier.ts`
- * and adds the Python-only `asOf` active-day selection, regime-marker alignment,
- * and full `classify_trend` dictionary shape.
- *
- * Pure ES2022 / Node >=18 compatible with zero third-party dependencies.
- */
-
 import {
   DEFAULT_PRIOR_DAYS,
   DEFAULT_RECENT_DAYS,

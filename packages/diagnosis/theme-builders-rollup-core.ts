@@ -1,10 +1,3 @@
-/**
- * Historical rollup-backed deterministic table overlay helpers and
- * TH-01..TH-05 overlays for ranges beyond the snapshot horizon.
- *
- * Parity port of `src/agent_introspection/diagnosis/theme_builders_rollup.py`.
- */
-
 import {
   asBool,
   asInt,

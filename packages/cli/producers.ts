@@ -1,9 +1,3 @@
-/**
- * CLI parser and dispatcher for `agent-introspection producers ...`.
- *
- * Parity port of `src/agent_introspection/cli/producers.py`.
- */
-
 import {
   SYSTEM_CLICKHOUSE,
   type ClickHouseAccess,

@@ -1,8 +1,3 @@
-/**
- * Top-level telemetry relay & gateway installer orchestration and public exports.
- * Ported from `src/agent_introspection/host/telemetry_install.py`.
- */
-
 import { join, resolve } from "node:path";
 import {
   removeClaudeRelayHooks,

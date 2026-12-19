@@ -1,9 +1,3 @@
-/**
- * Backup manifest validation, UTC timestamp parsing, and table JSONL verification.
- *
- * Parity port of manifest/row validation helpers in `src/agent_introspection/facts/backup.py`.
- */
-
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 

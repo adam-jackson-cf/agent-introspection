@@ -92,14 +92,12 @@ export interface ParserNode {
 
 export type ParsedArgs = Record<string, unknown>;
 
-/** Derive Python-argparse-compatible snake_case dest from option flags. */
 export function deriveDest(names: readonly string[]): string {
   const longName = names.find((name) => name.startsWith("--"));
   const chosen = longName ?? names[0] ?? "";
   return chosen.replace(/^-+/, "").replaceAll("-", "_");
 }
 
-/** Parse a strict base-10 integer matching Python `int(value)`. */
 export function parseIntArg(raw: string): number {
   const trimmed = raw.trim();
   if (!/^[+-]?\d+$/.test(trimmed)) {
@@ -112,7 +110,6 @@ export function parseIntArg(raw: string): number {
   return value;
 }
 
-/** Parse a finite floating-point number matching Python `float(value)`. */
 export function parseFloatArg(raw: string): number {
   const trimmed = raw.trim();
   if (trimmed === "") {

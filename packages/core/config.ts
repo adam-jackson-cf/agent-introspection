@@ -1,8 +1,3 @@
-/**
- * Configuration parser and loader for Agent Introspection.
- * Exact TypeScript port of `src/agent_introspection/foundation/config.py`.
- */
-
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";

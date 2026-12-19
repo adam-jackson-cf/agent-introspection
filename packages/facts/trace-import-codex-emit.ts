@@ -1,9 +1,3 @@
-/**
- * Codex tool-result, usage-event, and turn-span emitters.
- *
- * Parity helpers extracted from `src/agent_introspection/facts/trace_import_codex.py`.
- */
-
 import {
   asRecord,
   buildLogRow,

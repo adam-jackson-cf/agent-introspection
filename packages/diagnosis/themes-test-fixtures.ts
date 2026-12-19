@@ -1,10 +1,3 @@
-/**
- * Deterministic synthetic code-bucket dataset for Python-vs-TypeScript parity
- * tests of `themes`, `theme-builders`, and `jev-actions`.
- *
- * Pure ES2022 / Node >=18 compatible (no Bun globals).
- */
-
 import { JEV_PINNED_MODEL } from "../facts/classify";
 import type { BucketDataInput, RowRecord } from "./theme-builders-core";
 import {

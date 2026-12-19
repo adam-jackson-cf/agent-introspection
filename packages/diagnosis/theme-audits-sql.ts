@@ -1,9 +1,3 @@
-/**
- * ClickHouse SQL builders for telemetry audits, probe runs, and labeler-version markers.
- *
- * Parity port of SQL queries in `src/agent_introspection/diagnosis/theme_audits.py`.
- */
-
 import { sqlString } from "../core/clickhouse";
 import { EFFECTIVE_MODEL_SQL } from "../facts/probes";
 import { AUTOMATED_TEST_SESSION } from "../facts/project-buckets";

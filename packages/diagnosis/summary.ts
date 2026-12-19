@@ -1,9 +1,3 @@
-/**
- * Rollup-backed diagnostic summary with AE-19 bucket trends and PCA Q + MEWMA drift alerts.
- *
- * Parity port of `src/agent_introspection/diagnosis/summary.py`.
- */
-
 import { type SqlRunner } from "../core/clickhouse";
 import { type StopHookSideChannelResult } from "../core/stats";
 import { type TrendWindowMode } from "../core/trends";

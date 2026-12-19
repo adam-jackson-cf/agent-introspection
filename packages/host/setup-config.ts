@@ -1,8 +1,3 @@
-/**
- * Config creation, upgrade migration, diffing, and atomic writing for `setup`.
- * Ported from `src/agent_introspection/host/setup.py`.
- */
-
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";

@@ -1,8 +1,3 @@
-/**
- * Default machine access and probe factories for `doctor`.
- * Ported from `src/agent_introspection/host/doctor.py`.
- */
-
 import { runner, SYSTEM_CLICKHOUSE } from "../core/clickhouse";
 import { status as dashboardStatus } from "./dashboard-service";
 import { installedVersion, SYSTEM_HARNESS } from "./doctor-harness";

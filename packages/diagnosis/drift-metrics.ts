@@ -1,9 +1,3 @@
-/**
- * Univariate metrics, control-chart evaluation, and status classification for `diagnose drift`.
- *
- * Parity port of the univariate calculators in `src/agent_introspection/diagnosis/drift.py`.
- */
-
 import {
   MIN_RATE_N,
   type MixMedianStratum,

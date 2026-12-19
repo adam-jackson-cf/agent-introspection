@@ -1,8 +1,3 @@
-/**
- * Telemetry freshness, hook-OTel divergence, and host-resource attribute checks.
- * Ported from `src/agent_introspection/host/doctor_harness.py`.
- */
-
 import { age, cliCommand } from "./doctor-harness-format";
 import {
   hookDivergenceCounts,

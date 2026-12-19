@@ -1,9 +1,3 @@
-/**
- * Path-matching regex patterns and ordered bucket rules for project bucketing.
- *
- * Parity rule tables matching `src/agent_introspection/facts/project_buckets.py`.
- */
-
 export const HOME_PREFIX_RE = String.raw`^(?:/private)?/(?:Users|home)/[^/]+(/|$)`;
 export const ROOT_PREFIX_RE = String.raw`^/root(/|$)`;
 export const PRIVATE_TMP_RE = String.raw`^/private/tmp(/|$)`;

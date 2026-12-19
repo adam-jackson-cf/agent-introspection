@@ -1,8 +1,3 @@
-/**
- * Config file loading and export settings checks for harness doctor.
- * Ported from `src/agent_introspection/host/doctor_harness.py`.
- */
-
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { collectorEndpoint } from "../core/config";

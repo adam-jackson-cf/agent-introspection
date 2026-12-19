@@ -1,9 +1,3 @@
-/**
- * Telemetry share-shift regime marker detection and merging for Stage 2 theme packets.
- *
- * Parity port of regime-marker helpers in `src/agent_introspection/diagnosis/theme_rollups.py`.
- */
-
 import { type SqlRow, asInt, compareCodePoint } from "./sql";
 import { rowDay } from "./theme-drift";
 import { MIN_REGIME_SHARE } from "./theme-rollups-window";

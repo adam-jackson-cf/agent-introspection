@@ -1,9 +1,3 @@
-/**
- * Multivariate PCA Q + MEWMA scan and Stop-hook side-channel helpers for drift analysis.
- *
- * Parity port of the multivariate sections of `src/agent_introspection/diagnosis/drift.py`.
- */
-
 import { type SqlRunner } from "../core/clickhouse";
 import {
   type PcaQMeWmaResult,

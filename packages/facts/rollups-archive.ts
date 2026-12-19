@@ -1,9 +1,3 @@
-/**
- * Sliding-window archive SQL statement builders for daily anchor rollup backfills.
- *
- * Parity port of archive helpers in `src/agent_introspection/facts/rollups.py`.
- */
-
 import { FactsError, splitStatements } from "../core/clickhouse";
 import {
   ROLLUP_ARCHIVE_DIAGNOSTICS_VIEW,

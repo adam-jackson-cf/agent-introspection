@@ -1,8 +1,3 @@
-/**
- * OTLP proxy endpoint configuration writers for Claude Code, OMP, and Codex.
- * Ported from `src/agent_introspection/host/telemetry_install.py`.
- */
-
 import { readFileSync } from "node:fs";
 import { readTable, updateTable } from "../core/config-writers";
 import { parseToml } from "../core/toml";

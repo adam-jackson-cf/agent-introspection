@@ -1,8 +1,3 @@
-/**
- * Dashboard service runtime detection, paths, manual start command, and HTTP readiness probes.
- * Ported from `src/agent_introspection/host/dashboard_service.py`.
- */
-
 import { spawnSync } from "node:child_process";
 import { get as httpGetRequest } from "node:http";
 import { dirname, join } from "node:path";

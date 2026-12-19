@@ -1,9 +1,3 @@
-/**
- * Individual step executors for `setup`: SigNoz preflight, facts store
- * install/backfill, harness configuration, schedule, dashboard, and doctor.
- * Ported from `src/agent_introspection/host/setup.py`.
- */
-
 import { dirname } from "node:path";
 import { collectorEndpoint, type AppConfig } from "../core/config";
 import { backfill, install as installFacts, runner } from "../facts/store";

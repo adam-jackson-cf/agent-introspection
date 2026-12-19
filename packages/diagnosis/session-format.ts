@@ -1,9 +1,3 @@
-/**
- * Usage rollup, task entry, unassigned section, and session summary builders.
- *
- * Parity port of the formatting builders in `src/agent_introspection/diagnosis/session.py`.
- */
-
 import { roundOpt } from "./filters";
 import {
   compressPhases,

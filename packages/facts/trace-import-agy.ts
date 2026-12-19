@@ -1,9 +1,3 @@
-/**
- * Streaming local transcript parser for Antigravity CLI (`antigravity-cli`).
- *
- * Parity port of `src/agent_introspection/facts/trace_import_agy.py`.
- */
-
 import {
   AGY_HARNESS,
   drainAgyPendingTools,

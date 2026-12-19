@@ -1,9 +1,3 @@
-/**
- * Facts store status queries, scratch-database verification, and snapshot comparison.
- *
- * Parity port of status/verify/compare helpers in `src/agent_introspection/facts/store.py`.
- */
-
 import { FactsError, type SqlRunner } from "../core/clickhouse";
 import { ROLLUP_TABLE } from "./rollups-ddl";
 import { DATABASE, SNAPSHOTS } from "./schema-constants";

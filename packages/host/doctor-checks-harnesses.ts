@@ -1,8 +1,3 @@
-/**
- * Harness, relay spool, and pipeline health checks for `doctor`.
- * Ported from `src/agent_introspection/host/doctor.py`.
- */
-
 import { join } from "node:path";
 import { ConfigurationError } from "../core/config";
 import {

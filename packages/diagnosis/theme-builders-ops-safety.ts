@@ -1,10 +1,3 @@
-/**
- * Deterministic Stage 2 theme builder for TH-13 (Session Safety & Data Exposure).
- *
- * Parity port of `_build_th13` from
- * `src/agent_introspection/diagnosis/theme_builders_ops.py`.
- */
-
 import {
   asBool,
   asInt,

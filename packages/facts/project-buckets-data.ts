@@ -1,9 +1,3 @@
-/**
- * Shared constants, alias maps, and path-matching rules for project bucketing.
- *
- * Parity data tables matching `src/agent_introspection/facts/project_buckets.py`.
- */
-
 export const BUCKET_CLASSES = [
   "code_repo",
   "config_tooling",

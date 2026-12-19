@@ -1,9 +1,3 @@
-/**
- * Argparse definitions for `agent-introspection dashboard ...` subcommands.
- *
- * Parity port of `add_dashboard_parser` in `src/agent_introspection/cli/dashboard.py`.
- */
-
 import {
   CliUsageError,
   parseIntArg,

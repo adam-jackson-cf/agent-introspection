@@ -1,15 +1,3 @@
-/**
- * P5-safe metadata-only external bridges for Diagnosis v2 (AE-01/03/10/11/12/17).
- *
- * All bridges strictly extract allowlisted numeric, boolean, timestamp, and
- * short categorical/ID metadata. Raw prompt text, assistant prose, review
- * comment bodies, code diffs, secrets, and unredacted personal home paths are
- * never returned, stored, or logged.
- *
- * Exact zero-dependency Node >=18 ESM port of
- * `src/agent_introspection/diagnosis/bridges.py`.
- */
-
 export {
   fetchGhPrMetadata,
   type FetchGhPrOptions,

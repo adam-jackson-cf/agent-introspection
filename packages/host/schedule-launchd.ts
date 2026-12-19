@@ -1,8 +1,3 @@
-/**
- * macOS launchd backend for scheduled facts sync installation, removal, and status.
- * Ported from `src/agent_introspection/host/schedule.py`.
- */
-
 import {
   copyFileSync,
   existsSync,

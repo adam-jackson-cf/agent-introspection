@@ -1,9 +1,3 @@
-/**
- * Project bucket classification and path normalization.
- *
- * Exact TypeScript port of `src/agent_introspection/facts/project_buckets.py`.
- */
-
 import {
   ACTIVITY_CATEGORIES,
   ALIASES,

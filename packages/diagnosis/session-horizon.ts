@@ -1,9 +1,3 @@
-/**
- * Snapshot-horizon detection and retained-view time-bounds helpers for `diagnose session`.
- *
- * Parity port of the horizon helpers of `src/agent_introspection/diagnosis/session.py`.
- */
-
 import { type SqlRunner, sqlString } from "../core/clickhouse";
 import { SNAPSHOT_DAYS } from "../facts/schema-constants";
 import { type SqlRow, asInt, queryRows } from "./sql";

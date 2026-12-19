@@ -1,9 +1,3 @@
-/**
- * Loader DDL, command-shape SQL rendering, and backfill window statement builders.
- *
- * Parity port of loader/select/backfill builders from `src/agent_introspection/facts/schema.py`.
- */
-
 import { sqlString } from "../core/clickhouse";
 import { fill, sqlParts as commandShapeSqlParts } from "../core/command-shape";
 import { canonicalServiceSql, registryHarnesses } from "./registry";

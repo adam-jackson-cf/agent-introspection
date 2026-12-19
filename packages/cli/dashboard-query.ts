@@ -1,11 +1,3 @@
-/**
- * CLI dispatcher for `agent-introspection dashboard ...` commands.
- *
- * Parity port of `dashboard_command` in `src/agent_introspection/cli/dashboard.py`
- * with injectable `serviceOps` for `install|status|remove` (zero Wave 1
- * dependency on `packages/host/`).
- */
-
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 

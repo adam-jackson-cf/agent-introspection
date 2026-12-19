@@ -1,9 +1,3 @@
-/**
- * Session-window commit attribution and path overlap scoring.
- *
- * Parity port of session matching in `src/agent_introspection/diagnosis/git_extract.py`.
- */
-
 import type { RawRecord } from "./extract-bridges-paths";
 import { compareCodePoints, parseTimestampUtc } from "./fault-linkage-time";
 

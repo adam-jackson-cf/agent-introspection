@@ -1,9 +1,3 @@
-/**
- * Recurring tool-error clustering and summary builder.
- *
- * Exact TypeScript port of `src/agent_introspection/facts/error_clustering.py`.
- */
-
 import { createHash } from "node:crypto";
 import {
   assignClusters,

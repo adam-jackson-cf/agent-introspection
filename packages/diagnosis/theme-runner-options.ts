@@ -1,9 +1,3 @@
-/**
- * Option validation and normalization for Stage 2 theme packet runner.
- *
- * Parity port of option validation in `src/agent_introspection/diagnosis/theme_runner.py`.
- */
-
 import { type TrendWindowMode } from "../core/trends";
 import { expandBucketClassFilter } from "../facts/project-buckets";
 import { DATABASE } from "../facts/store";

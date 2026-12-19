@@ -1,11 +1,3 @@
-/**
- * Deterministic Stage 2 theme builders for TH-01 (Verification & Testing)
- * and TH-02 (Instruction, Skill & Rule Effectiveness).
- *
- * Parity port of `_build_th01` and `_build_th02` from
- * `src/agent_introspection/diagnosis/theme_builders.py`.
- */
-
 import { sanitizeText } from "./jev-actions";
 import {
   MAX_FLAGGED_EXAMPLES,

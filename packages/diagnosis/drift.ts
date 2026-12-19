@@ -1,9 +1,3 @@
-/**
- * PCA Q + MEWMA and control-chart drift analysis for `diagnose drift` and `diagnose summary`.
- *
- * Parity port of `src/agent_introspection/diagnosis/drift.py`.
- */
-
 import { type SqlRunner } from "../core/clickhouse";
 import { type StopHookSideChannelResult } from "../core/stats";
 import { DATABASE } from "../facts/registry";

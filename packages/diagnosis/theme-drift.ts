@@ -1,9 +1,3 @@
-/**
- * PCA-Q / MEWMA drift detection and probe run summaries for Stage 2 theme packets.
- *
- * Parity port of `src/agent_introspection/diagnosis/theme_drift.py`.
- */
-
 import { pcaQMeWmaDetect } from "../core/stats";
 import { type SqlRow, asFloat, asInt, compareCodePoint } from "./sql";
 import {

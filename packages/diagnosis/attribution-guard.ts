@@ -1,9 +1,3 @@
-/**
- * Attribution-completeness caveat checks for CLI diagnosis views.
- *
- * Parity port of `src/agent_introspection/diagnosis/attribution_guard.py`.
- */
-
 import { type SqlRunner } from "../core/clickhouse";
 import {
   type SqlRow,

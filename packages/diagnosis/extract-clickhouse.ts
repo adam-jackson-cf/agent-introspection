@@ -1,9 +1,3 @@
-/**
- * ClickHouse enrichment and telemetry capture-window queries for Stage 1 extraction.
- *
- * Parity port of ClickHouse enrichment in `src/agent_introspection/diagnosis/extract.py`.
- */
-
 import { SNAPSHOT_DAYS, sqlString, type SqlRunner } from "../facts/store";
 import type { RawRecord } from "./extract-bridges-paths";
 import {

@@ -44,7 +44,7 @@ function makeTrendRow(bucket: string, tasks: number, pts: TrendDailyPoint[]) {
   };
 }
 
-describe("AE-19 mathematical primitives (Python trends.py parity)", () => {
+describe("AE-19 mathematical primitives (trend-classifier)", () => {
   test("erfc matches reference values across negative, small, and tail arguments", () => {
     expect(erfc(0)).toBeCloseTo(1.0, 12);
     expect(erfc(0.5)).toBeCloseTo(0.479500122187, 11);
@@ -55,7 +55,7 @@ describe("AE-19 mathematical primitives (Python trends.py parity)", () => {
     expect(erfc(-2.5)).toBeCloseTo(1.999593047983, 11);
   });
 
-  test("wilsonInterval matches Python diagnose_stats.wilson_interval percentages", () => {
+  test("wilsonInterval computes exact Wilson confidence interval percentages", () => {
     expect(wilsonInterval(84, 700)).toEqual([9.8, 14.62]);
     expect(wilsonInterval(210, 2100)).toEqual([8.79, 11.36]);
     expect(wilsonInterval(0, 20)).toEqual([0, 16.11]);
@@ -63,7 +63,7 @@ describe("AE-19 mathematical primitives (Python trends.py parity)", () => {
     expect(wilsonInterval(0, 0)).toEqual([null, null]);
   });
 
-  test("weightedRatioInterval matches Python trends.weighted_ratio_interval", () => {
+  test("weightedRatioInterval computes exact weighted ratio confidence intervals", () => {
     const [lo, hi] = weightedRatioInterval([
       [1.5, 10.0],
       [2.5, 10.0],

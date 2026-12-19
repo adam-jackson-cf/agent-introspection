@@ -1,10 +1,3 @@
-/**
- * Producer discovery, profiling, candidate drafting, fingerprinting, and
- * baseline drift detection.
- *
- * Parity port of `src/agent_introspection/host/producers.py`.
- */
-
 import type { SqlRunner } from "../core/clickhouse";
 import { redactHomePaths } from "../core/redact";
 import {

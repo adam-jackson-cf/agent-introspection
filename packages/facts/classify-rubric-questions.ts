@@ -1,10 +1,3 @@
-/**
- * Rubric question definitions and constants for Jev prompt classification.
- *
- * Parity port of question definitions from
- * `src/agent_introspection/facts/classify_rubric.py`.
- */
-
 export const JEV_PINNED_MODEL = "jev-1.14.0";
 export const JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
 export const JEV_INPUT_USD_PER_MTOK = 0.042;

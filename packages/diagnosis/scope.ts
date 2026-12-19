@@ -1,9 +1,3 @@
-/**
- * Stage 0 study scoping: bucket inventory, tier classification, and AE-18 baselines.
- *
- * Parity port of `src/agent_introspection/diagnosis/scope.py`.
- */
-
 import { bucketClassFor } from "../facts/project-buckets";
 import { DATABASE, type SqlRunner } from "../facts/store";
 import { compareCodePoints, formatTimestampUtc } from "./fault-linkage-time";

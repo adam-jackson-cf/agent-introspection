@@ -1,8 +1,3 @@
-/**
- * Full host and additional-machine diagnostic orchestrator (`doctor`).
- * Ported from `src/agent_introspection/host/doctor.py`.
- */
-
 import { parseConfig } from "../core/config";
 import { collectorChecks, driftChecks } from "./doctor-checks-collector";
 import { factsStoreCheck } from "./doctor-checks-facts";

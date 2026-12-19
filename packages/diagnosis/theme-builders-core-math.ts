@@ -1,10 +1,3 @@
-/**
- * Pure numeric, statistical, timestamp, and sanitization helpers for Stage 2
- * theme builders.
- *
- * Parity helpers for `src/agent_introspection/diagnosis/theme_builders_core.py`.
- */
-
 import { SAFE_EXACT_KEYS, sanitizeFieldValue } from "../core/egress";
 import { sanitizeText } from "./jev-actions";
 import {

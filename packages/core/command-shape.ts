@@ -1,11 +1,3 @@
-/**
- * Command shape classification and ClickHouse SQL template parts for `packages/core`.
- *
- * Re-exports runtime classifiers from `telemetry/protocol/command-shape.ts` and
- * adds verification-substantiveness helpers plus `fill()` / `sqlParts()` matching
- * `src/agent_introspection/foundation/command_shape.py`.
- */
-
 import {
   classifyExposureTier,
   commandShape,

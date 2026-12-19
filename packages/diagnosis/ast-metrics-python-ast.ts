@@ -1,10 +1,3 @@
-/**
- * Compact Python 3.12 AST types for structural metrics.
- *
- * Mirrors the exact subset of CPython `ast` nodes inspected by
- * `src/agent_introspection/diagnosis/ast_metrics.py`.
- */
-
 export class PySyntaxError extends Error {
   constructor(message: string) {
     super(message);

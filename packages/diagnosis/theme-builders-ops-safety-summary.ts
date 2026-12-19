@@ -1,11 +1,3 @@
-/**
- * TH-13 flagged session ranking, aggregate safety summary, and unavailable
- * payload builders.
- *
- * Parity port of `_th13_flagged_sessions` and `_th13_summary` from
- * `src/agent_introspection/diagnosis/theme_builders_ops.py`.
- */
-
 import {
   MAX_FLAGGED_EXAMPLES,
   asStr,

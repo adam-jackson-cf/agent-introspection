@@ -1,9 +1,3 @@
-/**
- * Atomic ClickHouse facts backup and manifest-verified restore.
- *
- * Exact async TypeScript port of `src/agent_introspection/facts/backup.py`.
- */
-
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 

@@ -1,9 +1,3 @@
-/**
- * CLI argument parser definitions for `agent-introspection diagnose ...`.
- *
- * Parity port of parser builders in `src/agent_introspection/cli/diagnose.py`.
- */
-
 import { NON_INTERACTIVE_BUCKET_CLASSES } from "../diagnosis/sql";
 import { BUCKET_CLASS_FILTER_CHOICES } from "../facts/project-buckets";
 import { type CommandParser, type SubparsersBuilder } from "./args";

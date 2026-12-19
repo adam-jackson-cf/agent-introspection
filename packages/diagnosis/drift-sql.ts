@@ -1,9 +1,3 @@
-/**
- * ClickHouse SQL query builders for PCA Q + MEWMA and control-chart drift analysis.
- *
- * Parity port of `src/agent_introspection/diagnosis/drift_sql.py`.
- */
-
 import { sqlString } from "../core/clickhouse";
 import { AUTOMATED_TEST_SESSION } from "../facts/project-buckets";
 import {

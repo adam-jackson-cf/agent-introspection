@@ -1,10 +1,3 @@
-/**
- * Timestamp parsing/formatting, coercion, and normalization helpers for AE-16 fault linkage.
- *
- * Zero-dependency Node >=18 ESM port of core helpers in
- * `src/agent_introspection/diagnosis/fault_linkage.py`.
- */
-
 import { compareCodePoint as compareCodePoints, roundHalfEven } from "./sql";
 
 export { compareCodePoints, roundHalfEven };
@@ -255,7 +248,6 @@ export interface IndexedBucket<T> {
   readonly items: readonly T[];
 }
 
-/** Exact binary-search upper bound matching Python `bisect.bisect_right`. */
 export function bisectRight(epochs: readonly number[], target: number): number {
   let lo = 0;
   let hi = epochs.length;

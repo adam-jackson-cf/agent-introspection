@@ -1,9 +1,3 @@
-/**
- * CLI parsers and dispatchers for `agent-introspection relay` and `gateway`.
- *
- * Parity port of `src/agent_introspection/cli/telemetry.py`.
- */
-
 import { homedir } from "node:os";
 import { collectorEndpoint, loadConfig } from "../core/config";
 import {

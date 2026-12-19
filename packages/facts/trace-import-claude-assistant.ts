@@ -1,9 +1,3 @@
-/**
- * Claude Code assistant-message parsing and tool-call hook emission.
- *
- * Parity helpers extracted from `src/agent_introspection/facts/trace_import_claude.py`.
- */
-
 import {
   asRecord,
   nonNegFloat,

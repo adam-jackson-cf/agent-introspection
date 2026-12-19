@@ -1,8 +1,3 @@
-/**
- * Harness binary discovery and version verification checks.
- * Ported from `src/agent_introspection/host/doctor_harness.py`.
- */
-
 import { spawnSync } from "node:child_process";
 import { cliCommand } from "./doctor-harness-format";
 import {

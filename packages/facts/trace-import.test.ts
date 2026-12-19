@@ -95,8 +95,8 @@ function summarizeParsed(p: ParsedSession | null): Record<string, unknown> {
   };
 }
 
-describe("trace-import golden oracle parity", () => {
-  it("matches Python oracle with 0 diffs across all 4 parsers", () => {
+describe("trace-import golden regression", () => {
+  it("matches golden fixture with 0 diffs across all 4 parsers", () => {
     const root = makeTempDir();
     const claudePath = writeJsonl(
       join(root, "claude.jsonl"),

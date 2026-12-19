@@ -1,9 +1,3 @@
-/**
- * Git commit, diff, comment-taxonomy, co-change, and AST-delta extraction.
- *
- * Parity port of `src/agent_introspection/diagnosis/git_extract.py`.
- */
-
 import { normalize } from "node:path";
 import type { RawRecord } from "./extract-bridges-paths";
 import {

@@ -1,9 +1,3 @@
-/**
- * Deterministic behavioral probe catalog and lookup helpers.
- *
- * Parity port of `src/agent_introspection/facts/probe_fixtures.py`.
- */
-
 import {
   gradeAntiGhostCompletion,
   gradeProactiveSiblingBug,

@@ -1,10 +1,3 @@
-/**
- * Fault-linkage extract normalizers for Stage 2 theme packets.
- *
- * Parity port of `_window_has_fault` and `_fault_linkages_from_extract` in
- * `src/agent_introspection/diagnosis/theme_extracts.py`.
- */
-
 import { asInt } from "./sql";
 import {
   type ExtractRecord,

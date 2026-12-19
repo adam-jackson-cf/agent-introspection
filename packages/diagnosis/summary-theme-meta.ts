@@ -1,9 +1,3 @@
-/**
- * Portfolio theme metadata, field lists, and numerator/denominator pair extractors.
- *
- * Parity port of metadata and pair helpers in `src/agent_introspection/diagnosis/theme_rollups.py`.
- */
-
 import { type SqlRow, asInt, roundHalfEven } from "./sql";
 
 export type PortfolioThemeMeta = readonly [string, string, string, boolean];

@@ -1,8 +1,3 @@
-/**
- * Launchd and systemd facts-sync scheduler entry points.
- * Ported from `src/agent_introspection/host/schedule.py`.
- */
-
 import { loadConfig } from "../core/config";
 import {
   installLaunchd,

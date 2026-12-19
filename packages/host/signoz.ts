@@ -1,10 +1,3 @@
-/**
- * Read-only local SigNoz / ClickHouse detection via Docker/Podman, TCP port
- * probes, and ClickHouse `/ping`.
- *
- * Parity port of `src/agent_introspection/host/signoz.py`.
- */
-
 import { spawnSync } from "node:child_process";
 import http from "node:http";
 import https from "node:https";

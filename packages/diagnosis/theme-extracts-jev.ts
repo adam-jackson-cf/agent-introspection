@@ -1,9 +1,3 @@
-/**
- * Jev diagnostic action candidate extraction and observation-date filtering.
- *
- * Parity port of Jev candidate helpers in `src/agent_introspection/diagnosis/theme_extracts.py`.
- */
-
 import { asInt } from "./sql";
 import {
   type ExtractRecord,

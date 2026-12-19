@@ -1,9 +1,3 @@
-/**
- * Target resolution, value redaction, diff planning, and atomic config writing
- * for `harness configure`.
- * Ported from `src/agent_introspection/host/harness_config.py`.
- */
-
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";

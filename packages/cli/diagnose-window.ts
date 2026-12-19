@@ -1,9 +1,3 @@
-/**
- * Extract JSON loading and `--since`/`--until`/`--as-of` window merging for `diagnose themes`.
- *
- * Parity port of extract-window helpers in `src/agent_introspection/cli/diagnose.py`.
- */
-
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalizeIsoBound } from "../diagnosis/extract-bridges";

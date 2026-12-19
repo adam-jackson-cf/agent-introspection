@@ -1,9 +1,3 @@
-/**
- * AE-18 repository baseline snapshot and gate changepoint timeline extraction.
- *
- * Parity port of `src/agent_introspection/diagnosis/scope_baseline.py`.
- */
-
 import { basename } from "node:path";
 import { splitLines } from "./ast-metrics-types";
 import {

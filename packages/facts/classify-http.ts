@@ -1,10 +1,3 @@
-/**
- * Async TypeSafe AI / Jev HTTP transport and API key command runner.
- *
- * Parity port of the HTTP and key-command layer in
- * `src/agent_introspection/facts/classify.py` using Node >=18 native `fetch`.
- */
-
 import { spawnSync } from "node:child_process";
 
 import type { CommandResult, FetchLike } from "../core/clickhouse";

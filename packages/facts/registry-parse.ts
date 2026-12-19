@@ -1,9 +1,3 @@
-/**
- * Signal support TOML validation and table parsing helpers.
- *
- * Parity port of the parsing section of `src/agent_introspection/facts/registry.py`.
- */
-
 import { requirements } from "./capabilities-parse";
 import { parseExcluded, parseRoutes, parseStrays } from "./registry-sections";
 import {

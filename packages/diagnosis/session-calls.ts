@@ -1,9 +1,3 @@
-/**
- * Phase compression, tool-error formatting, and timestamp call-to-task attribution.
- *
- * Parity port of the phase and call-attribution helpers in `src/agent_introspection/diagnosis/session.py`.
- */
-
 import { roundOpt } from "./filters";
 import { type SqlRow, asInt, asOptFloat } from "./sql";
 

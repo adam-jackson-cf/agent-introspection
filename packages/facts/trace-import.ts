@@ -1,12 +1,3 @@
-/**
- * Discovery, preview, and idempotent ClickHouse import of local harness trace
- * files.
- *
- * Parity port of `src/agent_introspection/facts/trace_import.py` accepting
- * optional `SqlRunner` and refresh/backfill callbacks so this module has zero
- * circular dependency on `store.ts` or `rollups.ts`.
- */
-
 import { FactsError, type SqlRunner } from "../core/clickhouse";
 import { parseAgyFile } from "./trace-import-agy";
 import { parseClaudeFile } from "./trace-import-claude";

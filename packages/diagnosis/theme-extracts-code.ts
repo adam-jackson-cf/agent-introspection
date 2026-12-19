@@ -1,9 +1,3 @@
-/**
- * AE-18 baseline, regime marker, AST snapshot, and fault-linkage extract normalizers.
- *
- * Parity port of code/fault normalizers in `src/agent_introspection/diagnosis/theme_extracts.py`.
- */
-
 import { asInt, asOptFloat } from "./sql";
 import {
   type ExtractRecord,

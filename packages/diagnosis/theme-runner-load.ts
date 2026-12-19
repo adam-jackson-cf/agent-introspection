@@ -1,9 +1,3 @@
-/**
- * ClickHouse query loaders for Stage 2 theme packet runner.
- *
- * Parity port of query orchestration in `src/agent_introspection/diagnosis/theme_runner.py`.
- */
-
 import { type SqlRunner } from "../core/clickhouse";
 import { type SqlRow, queryRows } from "./sql";
 import {

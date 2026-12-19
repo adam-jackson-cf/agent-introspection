@@ -1,9 +1,3 @@
-/**
- * Rollup daily series builders and per-bucket rollup day merging for Stage 2 theme packets.
- *
- * Parity port of daily series helpers in `src/agent_introspection/diagnosis/theme_rollups.py`.
- */
-
 import { type SqlRow, compareCodePoint, roundHalfEven } from "./sql";
 import {
   type RollupTotals,

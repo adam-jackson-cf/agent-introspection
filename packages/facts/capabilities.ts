@@ -1,9 +1,3 @@
-/**
- * Capability projection and onboarding impact analysis.
- *
- * Exact TypeScript port of `src/agent_introspection/facts/capabilities.py`.
- */
-
 import {
   CAPABILITY_IDS,
   PRESENT,

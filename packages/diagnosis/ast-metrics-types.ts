@@ -1,10 +1,3 @@
-/**
- * Shared types, language/test classifiers, and hashing helpers for AST metrics.
- *
- * Exact TypeScript port of shared foundations in
- * `src/agent_introspection/diagnosis/ast_metrics.py`.
- */
-
 import { createHash } from "node:crypto";
 import { posix } from "node:path";
 import { roundHalfEven } from "./sql";

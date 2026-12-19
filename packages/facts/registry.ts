@@ -1,9 +1,3 @@
-/**
- * Signal support registry loader, service aliasing, and ClickHouse DDL/SQL builders.
- *
- * Exact TypeScript port of `src/agent_introspection/facts/registry.py`.
- */
-
 import { sqlString } from "../core/clickhouse";
 import { ConfigurationError } from "../core/config";
 import { parseToml } from "../core/toml";

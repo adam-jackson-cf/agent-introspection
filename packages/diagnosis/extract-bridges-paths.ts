@@ -1,9 +1,3 @@
-/**
- * Stage 1 extract ISO-8601 time-bound validation and repo-relative path normalization.
- *
- * Parity port of time/path helpers in `src/agent_introspection/diagnosis/extract_bridges.py`.
- */
-
 import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";

@@ -1,9 +1,3 @@
-/**
- * Deterministic Stage 2 theme packet assembly (TH-01..TH-13) with AE-19 trend gating.
- *
- * Parity port of `src/agent_introspection/diagnosis/themes.py`.
- */
-
 import {
   DEFAULT_PRIOR_DAYS as DEFAULT_BASELINE_DAYS,
   DEFAULT_RECENT_DAYS,

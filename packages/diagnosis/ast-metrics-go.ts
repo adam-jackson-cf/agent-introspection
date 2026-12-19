@@ -1,10 +1,3 @@
-/**
- * Go structural metrics and test-quality analyzer.
- *
- * Exact TypeScript port of lines 1697-1900 in
- * `src/agent_introspection/diagnosis/ast_metrics.py`.
- */
-
 import {
   analyzeBraceBody,
   braceBodyStart,

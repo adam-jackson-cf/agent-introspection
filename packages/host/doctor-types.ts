@@ -1,8 +1,3 @@
-/**
- * Shared types, constants, and pure formatting helpers for `doctor`.
- * Ported from `src/agent_introspection/host/doctor.py`.
- */
-
 import type { ClickHouseAccess, SqlRunner } from "../core/clickhouse";
 import type { AppConfig } from "../core/config";
 import {

@@ -1,10 +1,3 @@
-/**
- * Statistical primitives and drift detectors ported from
- * `src/agent_introspection/foundation/stats.py` with 100% numerical parity.
- *
- * Pure ES2022 / Node >=18 compatible with zero third-party dependencies.
- */
-
 import { finiteOrNull, pct, roundTo, wilsonInterval } from "./stats-math";
 
 export { baselineStats, normalInvCdf, wilsonInterval } from "./stats-math";

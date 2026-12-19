@@ -1,10 +1,3 @@
-/**
- * Rolling 90-day git co-change window and forgotten-sibling detection.
- *
- * Exact TypeScript port of `src/agent_introspection/diagnosis/git_cochange.py`.
- * Pure ES2022 / Node >=18 compatible with zero third-party dependencies.
- */
-
 import { splitLines } from "./ast-metrics-types";
 import { compareCodePoint as compareCodePoints, roundHalfEven } from "./sql";
 

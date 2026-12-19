@@ -1,9 +1,3 @@
-/**
- * Telemetry audit, probe run, and labeler-version marker loaders for Stage 2 theme packets.
- *
- * Parity port of `src/agent_introspection/diagnosis/theme_audits.py`.
- */
-
 import { type SqlRunner } from "../core/clickhouse";
 import {
   type SqlRow,

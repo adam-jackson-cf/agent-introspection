@@ -1,10 +1,3 @@
-/**
- * Brace-language signature joining and complexity body scorer.
- *
- * Exact TypeScript port of lines 1190-1380 in
- * `src/agent_introspection/diagnosis/ast_metrics.py`.
- */
-
 import { findBlockEnd } from "./ast-metrics-brace-strip";
 
 export interface BraceMetrics {

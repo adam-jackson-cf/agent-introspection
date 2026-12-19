@@ -1,9 +1,3 @@
-/**
- * ClickHouse SQL template parts for `command_shape`.
- *
- * Byte-for-byte parity with `src/agent_introspection/foundation/command_shape.py:sql_parts()`.
- */
-
 const words = (text: string): string[] => text.split(" ");
 
 const ENV_ASSIGNMENT = "^[A-Za-z_][A-Za-z0-9_]*=";

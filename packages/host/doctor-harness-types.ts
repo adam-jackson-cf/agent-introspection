@@ -1,8 +1,3 @@
-/**
- * Shared types, constants, and guard wrappers for harness doctor checks.
- * Ported from `src/agent_introspection/host/doctor_harness.py`.
- */
-
 import { homedir } from "node:os";
 import type { AppConfig } from "../core/config";
 import {
@@ -129,7 +124,6 @@ export function compareCodePoints(a: string, b: string): number {
   return 0;
 }
 
-/** Structural value equality matching Python `==` for config tables and scalars. */
 export function deepEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) return true;
   if (Array.isArray(left) && Array.isArray(right)) {

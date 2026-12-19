@@ -1,9 +1,3 @@
-/**
- * Schedule, prompt-labels, dashboard ClickHouse reachability, and dashboard
- * service readiness checks for `doctor`.
- * Ported from `src/agent_introspection/host/doctor.py`.
- */
-
 import { isLocalHost } from "../core/config";
 import {
   backupStatus,

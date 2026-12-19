@@ -1,9 +1,3 @@
-/**
- * Behavioral probe aggregation and overall drift status resolution for Stage 2 theme packets.
- *
- * Parity port of probe helpers in `src/agent_introspection/diagnosis/theme_drift.py`.
- */
-
 import { type SqlRow, asInt, asOptFloat, roundHalfEven } from "./sql";
 
 export interface ProbeEntrySummary {

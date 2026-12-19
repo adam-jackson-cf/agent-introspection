@@ -1,9 +1,3 @@
-/**
- * CLI parser and dispatcher for `agent-introspection probe list|run|history`.
- *
- * Parity port of `src/agent_introspection/cli/probe.py`.
- */
-
 import {
   FactsError,
   SYSTEM_CLICKHOUSE,

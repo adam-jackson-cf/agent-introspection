@@ -1,8 +1,3 @@
-/**
- * Shared types, constants, runtime lookup, and managed file I/O for telemetry installation.
- * Ported from `src/agent_introspection/host/telemetry_install.py`.
- */
-
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -122,7 +117,6 @@ export class TelemetryInstallError extends Error {
 
 const SHELL_SAFE_RE = /^[\w@%+=:,./-]+$/;
 
-/** POSIX shell-quote a string identically to Python `shlex.quote`. */
 export function shlexQuote(value: string): string {
   if (value === "") return "''";
   if (SHELL_SAFE_RE.test(value)) return value;
@@ -176,7 +170,6 @@ function hasPathSeparator(name: string): boolean {
   return name.includes("/") || name.includes("\\") || isAbsolute(name);
 }
 
-/** Locate an executable on PATH, matching Python `shutil.which`. */
 export function whichBinary(
   name: string,
   env?: Readonly<Record<string, string | undefined>>,

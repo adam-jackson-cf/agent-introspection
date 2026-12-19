@@ -1,10 +1,3 @@
-/**
- * Comment taxonomy and commit-subject classification for git extraction.
- *
- * Parity port of comment and commit classifiers in
- * `src/agent_introspection/diagnosis/git_extract.py`.
- */
-
 export const COMMENT_SUBTYPES = [
   "doc_or_explanatory",
   "todo_fixme_hack",

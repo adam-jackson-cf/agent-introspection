@@ -1,9 +1,3 @@
-/**
- * Harness listing, onboarding impact preview, export configuration, and hook
- * lifecycle operations.
- * Ported from `src/agent_introspection/host/harness_config.py`.
- */
-
 import { lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";

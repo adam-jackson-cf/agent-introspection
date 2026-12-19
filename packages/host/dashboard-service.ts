@@ -1,8 +1,3 @@
-/**
- * Dashboard service installer, remover, and readiness status checker.
- * Ported from `src/agent_introspection/host/dashboard_service.py`.
- */
-
 import { existsSync, unlinkSync } from "node:fs";
 import { basename } from "node:path";
 import {

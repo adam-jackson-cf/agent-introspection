@@ -1,10 +1,3 @@
-/**
- * Local trace file scanning, mtime eligibility filtering, and discovery reports.
- *
- * Parity port of discovery functions in
- * `src/agent_introspection/facts/trace_import.py`.
- */
-
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, extname, join } from "node:path";
 

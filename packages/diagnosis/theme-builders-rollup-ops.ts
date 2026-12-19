@@ -1,11 +1,3 @@
-/**
- * Historical rollup-backed deterministic table overlays for TH-09, TH-10,
- * TH-11, and TH-12.
- *
- * Parity port of `_overlay_th09`..`_overlay_th12` from
- * `src/agent_introspection/diagnosis/theme_builders_rollup.py`.
- */
-
 import {
   ENV_FAILURE_CATEGORIES,
   compareStrings,

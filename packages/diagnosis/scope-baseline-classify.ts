@@ -1,10 +1,3 @@
-/**
- * AE-18 path classifiers, ls-tree parser, and baseline snapshot builder.
- *
- * Parity port of classification helpers in
- * `src/agent_introspection/diagnosis/scope_baseline.py`.
- */
-
 import { posix } from "node:path";
 import { splitLines } from "./ast-metrics-types";
 import { compareCodePoints } from "./fault-linkage-time";

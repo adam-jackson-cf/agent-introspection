@@ -1,9 +1,3 @@
-/**
- * ClickHouse SQL query builders and insert statements for prompt classification.
- *
- * Parity port of the SQL layer in `src/agent_introspection/facts/classify.py`.
- */
-
 import { insertChunks, sqlString } from "../core/clickhouse";
 import { MAX_ATTEMPTS } from "./classify-http";
 import { CLASSIFIER_VERSION, QUESTION_VERSION } from "./classify-rubric";

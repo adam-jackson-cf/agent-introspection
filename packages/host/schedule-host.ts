@@ -1,8 +1,3 @@
-/**
- * SchedulerHost abstraction, command runners, and prerequisite checks for `schedule`.
- * Ported from `src/agent_introspection/host/schedule.py`.
- */
-
 import { existsSync, mkdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { requireHost, type AppConfig } from "../core/config";

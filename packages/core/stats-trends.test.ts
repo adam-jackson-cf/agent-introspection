@@ -337,7 +337,7 @@ describe("stats additional parity coverage", () => {
   });
 });
 
-describe("trends Python-only parity APIs", () => {
+describe("trends regime and asOf APIs", () => {
   test("TREND_STATES, NOT_APPLICABLE_ROUTE, and VALID_PRIORITY_ROUTES", () => {
     expect(TREND_STATES).toHaveLength(6);
     expect(NOT_APPLICABLE_ROUTE).toBe("not_applicable");

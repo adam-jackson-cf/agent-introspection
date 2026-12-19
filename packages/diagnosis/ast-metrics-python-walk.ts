@@ -1,10 +1,3 @@
-/**
- * Python cyclomatic, cognitive, nesting, and escape-hatch AST walker.
- *
- * Exact TypeScript port of `_PyMetricsWalker` and predicates (lines 447-606)
- * in `src/agent_introspection/diagnosis/ast_metrics.py`.
- */
-
 import type {
   PyExceptHandler,
   PyExpr,

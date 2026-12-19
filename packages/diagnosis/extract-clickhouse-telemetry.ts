@@ -1,9 +1,3 @@
-/**
- * Failure and user-correction telemetry event builders for Stage 1 extraction.
- *
- * Parity port of telemetry row expansion in `src/agent_introspection/diagnosis/extract.py`.
- */
-
 import type { RawRecord } from "./extract-bridges-paths";
 import { isCorrected, mapToolFailureKind } from "./extract-clickhouse-sql";
 import { tupleKey } from "./fault-linkage-time";

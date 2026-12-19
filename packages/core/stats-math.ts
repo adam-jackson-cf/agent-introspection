@@ -125,7 +125,6 @@ function evalCentralInvNorm(p: number): number {
   return num / den;
 }
 
-/** Standard normal inverse CDF matching `statistics.NormalDist().inv_cdf(p)`. */
 export function normalInvCdf(p: number): number {
   if (!Number.isFinite(p) || p <= 0.0 || p >= 1.0) {
     throw new RangeError("p must be in (0, 1)");

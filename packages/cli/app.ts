@@ -1,9 +1,3 @@
-/**
- * Root CLI parser, command dispatcher, egress sanitizer, and exit-code mapper.
- *
- * Parity port of `src/agent_introspection/cli/app.py`.
- */
-
 import { sanitizeJson } from "../core/egress";
 import {
   logLine,

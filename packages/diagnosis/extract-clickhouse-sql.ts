@@ -1,9 +1,3 @@
-/**
- * ClickHouse SQL query builders and telemetry normalization helpers for Stage 1 extraction.
- *
- * Parity port of SQL helpers in `src/agent_introspection/diagnosis/extract.py`.
- */
-
 import { sqlString } from "../facts/store";
 import type { RawRecord } from "./extract-bridges-paths";
 import { cursorClause } from "./sql";

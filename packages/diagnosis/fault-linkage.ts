@@ -1,16 +1,3 @@
-/**
- * AE-16 longitudinal symbol, feature, and test fault-linkage joiner.
- *
- * Performs deterministic forward interval joins over `24h`, `7d`, and `30d`
- * windows strictly matching `(commit_ts, commit_ts + W]` (zero backward
- * leakage) between AE-15 entity changes, telemetry failure events
- * (AE-01/03/04/05), and subsequent git commits (AE-11 reverts/fixups and
- * subsequent AE-15 edits).
- *
- * Exact zero-dependency Node >=18 ESM port of
- * `src/agent_introspection/diagnosis/fault_linkage.py`.
- */
-
 import {
   buildLinkageIndexes,
   sliceForward,

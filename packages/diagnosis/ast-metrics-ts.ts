@@ -1,10 +1,3 @@
-/**
- * TypeScript and JavaScript file snapshot and test-quality analyzer.
- *
- * Exact TypeScript port of lines 1396-1404 and 1618-1695 in
- * `src/agent_introspection/diagnosis/ast_metrics.py`.
- */
-
 import {
   findChainedCallEnd,
   stripBraceSource,

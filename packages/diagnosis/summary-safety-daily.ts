@@ -1,10 +1,3 @@
-/**
- * Self-contained TH-13 safety daily query loader for `diagnose summary`.
- *
- * Parity port of `_summary_safety_daily` (and the `theme_queries._theme_safety_daily`
- * SQL path it invokes) in `src/agent_introspection/diagnosis/summary.py`.
- */
-
 import { type SqlRunner, sqlString } from "../core/clickhouse";
 import { redactEgress } from "../core/redact";
 import {

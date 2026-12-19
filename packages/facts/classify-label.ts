@@ -1,10 +1,3 @@
-/**
- * Jev answer validation, threshold gating, usage cost accounting, and
- * prompt redaction/clipping helpers.
- *
- * Parity port of labeling helpers from `src/agent_introspection/facts/classify.py`.
- */
-
 import { redactEgress } from "../core/redact";
 import {
   CLASSIFIER_VERSION,

@@ -1,10 +1,3 @@
-/**
- * Univariate drift detectors (CUSUM, EWMA) and Stop-hook side-channel
- * confounder check ported from `src/agent_introspection/foundation/stats.py`.
- *
- * Pure ES2022 / Node >=18 compatible with zero third-party dependencies.
- */
-
 import {
   ZERO_STD_TOL,
   baselineStats,

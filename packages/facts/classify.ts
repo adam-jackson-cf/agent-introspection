@@ -1,9 +1,3 @@
-/**
- * Jev prompt classifier orchestration and ClickHouse batch runner.
- *
- * Parity port of `src/agent_introspection/facts/classify.py`.
- */
-
 import type { SqlRunner } from "../core/clickhouse";
 import {
   DecisionError,

@@ -1,9 +1,3 @@
-/**
- * Snapshot DDL, view rendering, RBAC role statements, and snapshot comparison helpers.
- *
- * Parity port of snapshot/view/RBAC builders from `src/agent_introspection/facts/schema.py`.
- */
-
 import { sqlString } from "../core/clickhouse";
 import { fill } from "../core/command-shape";
 import { EXPOSURE_FIXTURE_MARKER_PATTERN } from "../core/redact";

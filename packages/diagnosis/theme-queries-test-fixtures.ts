@@ -18,7 +18,7 @@ export function queueRunner(responses: readonly (string | Error)[]): SqlRunner {
   };
 }
 
-export const SQL_PARITY_SPECS: readonly ThemeFilterSpec[] = [
+export const SQL_TEST_SPECS: readonly ThemeFilterSpec[] = [
   { days: 14 },
   {
     days: 30,
@@ -42,7 +42,7 @@ export const SQL_PARITY_SPECS: readonly ThemeFilterSpec[] = [
   },
 ];
 
-export const SQL_PARITY_BUCKETS = ["", "repo:app", ""] as const;
+export const SQL_TEST_BUCKETS = ["", "repo:app", ""] as const;
 
 export function buildLoaderFixture() {
   return {

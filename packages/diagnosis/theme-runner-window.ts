@@ -1,10 +1,3 @@
-/**
- * Observation window, theme selection, and bucket membership helpers for Stage 2 theme runner.
- *
- * Parity port of window and bucket-filtering helpers in
- * `src/agent_introspection/diagnosis/theme_runner.py`.
- */
-
 import { bucketClassFor } from "../facts/project-buckets";
 import { canonicalizeIsoBound } from "./extract-bridges";
 import { type SqlRow, asInt } from "./sql";
@@ -90,7 +83,6 @@ function resolveCombinedCutoff(
   return [asOfDate < untilDate ? asOfDate : untilDate, canonSince, canonUntil];
 }
 
-/** Resolve `(observationDate, effectiveSince, effectiveUntil)` matching Python `_resolve_observation_window`. */
 export function resolveObservationWindow(
   asOf: Date | string | null | undefined,
   since: string | null | undefined,

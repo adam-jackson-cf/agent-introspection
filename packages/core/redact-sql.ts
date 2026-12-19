@@ -1,9 +1,3 @@
-/**
- * ClickHouse-RE2 redaction and exposure SQL pattern constants.
- *
- * Byte-for-byte parity with `src/agent_introspection/foundation/redact.py`.
- */
-
 const PREFIXED_FLEX =
   "sk-|pk_live_|github_pat_|xox[a-z]-|AIza|glpat-|lin_api_|whsec_|gsk_|tskey-|sntrys_|SG\\.|dop_v1_";
 const PREFIXED_STRICT_REDACT =

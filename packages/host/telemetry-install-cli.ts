@@ -1,8 +1,3 @@
-/**
- * Relay CLI (`doctor`, `flush`, `status`) and foreground `gateway serve` runners.
- * Ported from `src/agent_introspection/cli/telemetry.py`.
- */
-
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { relaySpoolSummary } from "./telemetry-install-config";

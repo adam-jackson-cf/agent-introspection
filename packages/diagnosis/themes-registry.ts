@@ -1,11 +1,3 @@
-/**
- * Stage 2 theme registry (TH-01..TH-13), packet contracts, and bucket
- * coercion helpers.
- *
- * Parity port of registry and model definitions in
- * `src/agent_introspection/diagnosis/themes.py`.
- */
-
 import {
   DEFAULT_PRIOR_DAYS as DEFAULT_BASELINE_DAYS,
   DEFAULT_RECENT_DAYS,

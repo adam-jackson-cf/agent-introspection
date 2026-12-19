@@ -1,8 +1,3 @@
-/**
- * Schedule constants, launchd plist / systemd unit rendering, and rotating sync logger.
- * Ported from `src/agent_introspection/host/schedule.py`.
- */
-
 import {
   appendFileSync,
   existsSync,
@@ -114,7 +109,6 @@ function renderPlistValue(value: PlistValue, indent: string): string {
   return `${indent}<dict>\n${body}\n${indent}</dict>`;
 }
 
-/** Render an Apple XML PropertyList matching Python `plistlib.dumps`. */
 export function renderPlistXml(
   document: Readonly<Record<string, PlistValue>>,
 ): string {

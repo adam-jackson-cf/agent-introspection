@@ -1,9 +1,3 @@
-/**
- * Longitudinal daily rollup SQL queries and row loader for Stage 2 theme packets.
- *
- * Parity port of SQL query builders in `src/agent_introspection/diagnosis/theme_rollups.py`.
- */
-
 import { type SqlRunner, sqlString } from "../core/clickhouse";
 import { rollupNonEmptyPredicate } from "../facts/rollups";
 import { SNAPSHOT_DAYS } from "../facts/store";

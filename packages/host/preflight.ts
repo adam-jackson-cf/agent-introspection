@@ -1,10 +1,3 @@
-/**
- * Read-only ClickHouse and SigNoz preflight checks before installing or
- * refreshing the facts store.
- *
- * Parity port of `src/agent_introspection/host/preflight.py`.
- */
-
 import { FactsError, sqlString, type SqlRunner } from "../core/clickhouse";
 import {
   ConfigurationError,

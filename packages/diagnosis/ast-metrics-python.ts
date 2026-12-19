@@ -1,10 +1,3 @@
-/**
- * Python file snapshot, function/class metrics, and import/export analyzer.
- *
- * Exact TypeScript port of lines 620-745 and 924-975 in
- * `src/agent_introspection/diagnosis/ast_metrics.py`.
- */
-
 import { PySyntaxError, type PyModule } from "./ast-metrics-python-ast";
 import { parsePythonModule } from "./ast-metrics-python-parse";
 import { analyzePythonTests, pyParamCount } from "./ast-metrics-python-tests";

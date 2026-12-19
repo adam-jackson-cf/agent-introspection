@@ -1,10 +1,3 @@
-/**
- * CLI dispatcher for `agent-introspection facts ...` subcommands.
- *
- * Parity port of `src/agent_introspection/cli/facts.py` with injectable
- * `scheduleOps` so this module has zero Wave 1 dependency on `packages/host/`.
- */
-
 import {
   SYSTEM_CLICKHOUSE,
   type ClickHouseAccess,

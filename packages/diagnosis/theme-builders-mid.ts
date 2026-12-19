@@ -1,11 +1,3 @@
-/**
- * Deterministic Stage 2 theme builders for TH-04 (Model, Effort & Harness)
- * and TH-05 (Context, Caching & Compaction Dynamics).
- *
- * Parity port of `_build_th04` and `_build_th05` from
- * `src/agent_introspection/diagnosis/theme_builders.py`.
- */
-
 import {
   MAX_FLAGGED_EXAMPLES,
   asBool,

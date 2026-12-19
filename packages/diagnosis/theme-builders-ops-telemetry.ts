@@ -1,10 +1,3 @@
-/**
- * Deterministic Stage 2 theme builder for TH-12 (Telemetry Integrity & Sidecar Judge ROI).
- *
- * Parity port of `_build_th12` and helpers from
- * `src/agent_introspection/diagnosis/theme_builders_ops.py`.
- */
-
 import { sanitizeText } from "./jev-actions";
 import {
   MAX_FLAGGED_EXAMPLES,

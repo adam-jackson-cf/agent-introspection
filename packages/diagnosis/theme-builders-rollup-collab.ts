@@ -1,10 +1,3 @@
-/**
- * Historical rollup-backed deterministic table overlays for TH-06 and TH-07.
- *
- * Parity port of `_overlay_th06` and `_overlay_th07` from
- * `src/agent_introspection/diagnosis/theme_builders_rollup.py`.
- */
-
 import {
   asInt,
   asStr,

@@ -1,11 +1,3 @@
-/**
- * Deterministic Stage 2 theme builders for TH-06 (Multi-Agent Orchestration)
- * and TH-07 (User Interaction, Friction & Handoff).
- *
- * Parity port of `_build_th06` and `_build_th07` from
- * `src/agent_introspection/diagnosis/theme_builders_ops.py`.
- */
-
 import {
   MAX_FLAGGED_EXAMPLES,
   asBool,

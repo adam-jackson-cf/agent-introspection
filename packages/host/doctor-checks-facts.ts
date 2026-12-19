@@ -1,9 +1,3 @@
-/**
- * Facts store schema, view refresher health, and retention backup checks
- * for `doctor`.
- * Ported from `src/agent_introspection/host/doctor.py`.
- */
-
 import { FactsError, type SqlRunner } from "../core/clickhouse";
 import { DATABASE } from "../facts/registry";
 import { check, type Check } from "./doctor-harness";

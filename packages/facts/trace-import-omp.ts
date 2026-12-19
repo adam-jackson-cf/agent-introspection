@@ -1,9 +1,3 @@
-/**
- * Streaming local JSONL session parser for Oh-My-Pi (`oh-my-pi`).
- *
- * Parity port of `src/agent_introspection/facts/trace_import_omp.py`.
- */
-
 import {
   OMP_HARNESS,
   emitOmpChatSpan,

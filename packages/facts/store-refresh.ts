@@ -1,9 +1,3 @@
-/**
- * Materialized view refresh orchestration, retries, and loader sync helpers.
- *
- * Parity port of refresh helpers in `src/agent_introspection/facts/store.py`.
- */
-
 import {
   FactsError,
   RefreshStillRunningError,

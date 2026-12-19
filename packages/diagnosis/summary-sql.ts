@@ -1,9 +1,3 @@
-/**
- * ClickHouse SQL query builders for `diagnose summary`.
- *
- * Parity port of the SQL builders in `src/agent_introspection/diagnosis/summary.py`.
- */
-
 import { AUTOMATED_TEST_SESSION } from "../facts/project-buckets";
 import {
   type FilterSpec,

@@ -1,9 +1,3 @@
-/**
- * Behavioral probe catalog, workspace runner, and ClickHouse history API.
- *
- * Parity port of `src/agent_introspection/facts/probes.py`.
- */
-
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";

@@ -1,8 +1,3 @@
-/**
- * Launchd/systemd unit rendering, service activation, and relay/gateway bundle installation.
- * Ported from `src/agent_introspection/host/telemetry_install.py`.
- */
-
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -50,7 +45,6 @@ function defaultServiceRunner(command: readonly string[]) {
   return runCommandSync(command, SERVICE_ACTIVATE_TIMEOUT_MS);
 }
 
-/** Render a launchd plist XML string matching Python `render_launchd_plist`. */
 export function renderLaunchdPlist(
   label: string,
   programArgs: readonly string[],
@@ -90,7 +84,6 @@ export function renderLaunchdPlist(
   );
 }
 
-/** Render a systemd user unit file matching Python `render_systemd_unit`. */
 export function renderSystemdUnit(
   description: string,
   execStart: readonly string[],

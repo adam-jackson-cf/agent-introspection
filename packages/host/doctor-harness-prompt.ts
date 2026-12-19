@@ -1,8 +1,3 @@
-/**
- * Opt-in prompt-export checks for harness doctor.
- * Ported from `src/agent_introspection/host/doctor_harness.py`.
- */
-
 import { dirname } from "node:path";
 import { collectorEndpoint } from "../core/config";
 import {

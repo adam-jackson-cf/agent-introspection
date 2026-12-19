@@ -1,10 +1,3 @@
-/**
- * Section query execution and aggregation for `diagnose summary`.
- *
- * Parity port of `_summary_error_categories`, `_summary_cost_snapshot_breakdowns`,
- * and `_collect_summary_sections` in `src/agent_introspection/diagnosis/summary.py`.
- */
-
 import { type SqlRunner } from "../core/clickhouse";
 import { DEFAULT_RECENT_DAYS, type TrendWindowMode } from "../core/trends";
 import { SNAPSHOT_DAYS } from "../facts/schema-constants";

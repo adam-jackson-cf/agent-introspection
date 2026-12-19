@@ -1,9 +1,3 @@
-/**
- * Streaming local JSONL rollout parser for Codex harnesses.
- *
- * Parity port of `src/agent_introspection/facts/trace_import_codex.py`.
- */
-
 import {
   CODEX_HARNESS_GROUP,
   buildCodexUsage,

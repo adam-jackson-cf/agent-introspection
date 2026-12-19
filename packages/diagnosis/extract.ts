@@ -1,9 +1,3 @@
-/**
- * Stage 1 external anchor extraction: git/AST, AE-18, AE-16 fault linkage, and bridges.
- *
- * Parity port of `src/agent_introspection/diagnosis/extract.py`.
- */
-
 import { statSync } from "node:fs";
 import { DATABASE, type SqlRunner } from "../facts/store";
 import type { CommandRunner } from "./bridges";

@@ -1,9 +1,3 @@
-/**
- * Facts store install/verify statement plans, refresh dependency DAG, and backfill counts.
- *
- * Parity port of planning/SQL helpers in `src/agent_introspection/facts/store.py`.
- */
-
 import { fill } from "../core/command-shape";
 import {
   enabledHarnesses,

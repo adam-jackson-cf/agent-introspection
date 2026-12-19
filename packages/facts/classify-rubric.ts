@@ -1,10 +1,3 @@
-/**
- * Rubric versioning, threshold loading, and harness preamble stripping for
- * Jev prompt classification.
- *
- * Parity port of `src/agent_introspection/facts/classify_rubric.py`.
- */
-
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";

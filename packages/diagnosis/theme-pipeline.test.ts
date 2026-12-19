@@ -16,8 +16,8 @@ import {
 } from "./theme-extracts-test-fixtures";
 import * as tq from "./theme-queries";
 import {
-  SQL_PARITY_BUCKETS,
-  SQL_PARITY_SPECS,
+  SQL_TEST_BUCKETS,
+  SQL_TEST_SPECS,
   buildLoaderFixture,
   jsonLines,
   queueRunner,
@@ -66,8 +66,8 @@ describe("theme-queries & theme-audits SQL and mocked loaders", () => {
     const cursor = ["2026-09-10 00:00:00", "t1", "claude-code", "s1"] as const;
     const lb = { lookbackDays: 56, unboundedLookback: false };
     const unb = { lookbackDays: null, unboundedLookback: true };
-    const tsOut = SQL_PARITY_SPECS.map((sp, i) => {
-      const b = SQL_PARITY_BUCKETS[i]!;
+    const tsOut = SQL_TEST_SPECS.map((sp, i) => {
+      const b = SQL_TEST_BUCKETS[i]!;
       return {
         tasks: tq.themeTasksSql(sp, b, 500, cursor),
         tools: tq.themeToolsSql(sp, b),

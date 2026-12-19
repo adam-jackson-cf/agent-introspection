@@ -46,7 +46,7 @@ headers = [
 ]
 `;
 
-describe("config-writers parity with Python test_config_writers.py", () => {
+describe("config-writers TOML/JSON/dotenv editing", () => {
   test("TOML edits managed key in place and preserves surrounding file", () => {
     const update = updateTable(CODEX, "toml", "otel", {
       exporter: HTTP_LOGS,
@@ -69,7 +69,7 @@ describe("config-writers parity with Python test_config_writers.py", () => {
     });
   });
 
-  test("TOML regenerates sub-table with moved comments matching Python output", () => {
+  test("TOML regenerates sub-table with moved comments cleanly", () => {
     const text = `${SPLIT_OTEL}\n# after\n[tui]\nx = 1\n`;
     const update = updateTable(text, "toml", "otel", { log_user_prompt: true });
     expect(
@@ -142,7 +142,7 @@ describe("config-writers parity with Python test_config_writers.py", () => {
     ).toThrow(/delete them by hand/);
   });
 
-  test("TOML scalar round-trip and error cases match Python", () => {
+  test("TOML scalar round-trip and error cases", () => {
     const roundTripValues: unknown[] = [
       "plain",
       'quote " backslash \\ tab \t newline \n bell \x07 delete \x7f',

@@ -1,10 +1,3 @@
-/**
- * Cohort indexing and drift entry assembly for `diagnose drift`.
- *
- * Parity port of `_index_drift_rows`, `_matching_pca_signals`, and `_build_drift_entry`
- * in `src/agent_introspection/diagnosis/drift.py`.
- */
-
 import {
   driftControlCharts,
   driftMetricsBundle,

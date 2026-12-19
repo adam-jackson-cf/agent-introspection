@@ -1,10 +1,3 @@
-/**
- * ClickHouse preflight constants, schema definitions, and grant analysis.
- *
- * Parity port of the grant and schema definitions in
- * `src/agent_introspection/host/preflight.py`.
- */
-
 import { FactsError, sqlString, type SqlRunner } from "../core/clickhouse";
 import { DATABASE } from "../facts/registry";
 

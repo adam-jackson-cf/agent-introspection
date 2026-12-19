@@ -1,9 +1,3 @@
-/**
- * Stage 1 extract path normalization, AE-16 fault linkage, and external bridge scoping.
- *
- * Parity port of `src/agent_introspection/diagnosis/extract_bridges.py`.
- */
-
 import {
   fetchGhPrMetadata,
   readAgentRailsEvents,

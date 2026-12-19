@@ -1,10 +1,3 @@
-/**
- * Python test-quality identifier sets (mocks, skips, sleeps, assertions).
- *
- * Exact TypeScript port of lines 137-204 in
- * `src/agent_introspection/diagnosis/ast_metrics.py`.
- */
-
 export const PY_MOCK_NAMES = new Set([
   "Mock",
   "MagicMock",

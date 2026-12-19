@@ -1,7 +1,3 @@
-/**
- * Test fixtures and Python parity oracle script for `theme-rollups`.
- */
-
 export const ROLLUP_FIXTURES: readonly Record<string, unknown>[] = [
   {
     date: "2026-09-20",

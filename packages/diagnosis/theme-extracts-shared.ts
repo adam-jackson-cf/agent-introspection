@@ -1,9 +1,3 @@
-/**
- * Shared temporal cutoff, SHA tracking, and baseline resolution helpers for extract normalizers.
- *
- * Parity port of shared helpers in `src/agent_introspection/diagnosis/theme_extracts.py`.
- */
-
 import { DEFAULT_MAX_SLICE_ITEMS } from "./jev-actions";
 import { parseBoundDate } from "./theme-queries-spec";
 import { parseIsoUtc } from "./themes";

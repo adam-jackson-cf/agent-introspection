@@ -189,7 +189,7 @@ describe("config.ts golden fixture parity and validation", () => {
     }
   });
 
-  test("defaults, config.example.toml, paths, and endpoints match Python oracle", () => {
+  test("defaults, config.example.toml, paths, and endpoints match golden config fixture", () => {
     const defaults = parseConfig({});
     expect(defaults.signoz.clickhouseUrl).toBe(DEFAULT_CLICKHOUSE_URL);
     expect(defaults.signoz.clickhouseUser).toBe(DEFAULT_CLICKHOUSE_USER);

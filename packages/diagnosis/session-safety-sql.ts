@@ -1,9 +1,3 @@
-/**
- * Safety-event pagination spec and ClickHouse SQL queries for `diagnose session`.
- *
- * Parity port of `SafetyPage` and safety SQL queries in `src/agent_introspection/diagnosis/session.py`.
- */
-
 import { type SqlRunner, sqlString } from "../core/clickhouse";
 import { redactEgress } from "../core/redact";
 import { type SqlRow, queryRows } from "./sql";

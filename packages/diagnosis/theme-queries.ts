@@ -1,9 +1,3 @@
-/**
- * ClickHouse query builders and loaders for Stage 2 theme packets.
- *
- * Parity port of `src/agent_introspection/diagnosis/theme_queries.py`.
- */
-
 import { type SqlRunner, sqlString } from "../core/clickhouse";
 import { AUTOMATED_TEST_SESSION } from "../facts/project-buckets";
 import { type SqlRow, evalSessionsExclusion, queryRows } from "./sql";

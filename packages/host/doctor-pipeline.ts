@@ -1,9 +1,3 @@
-/**
- * ClickHouse-backed spool, hook-freshness, and harness-attribution diagnostics
- * for doctor.
- * Ported from `src/agent_introspection/host/doctor_pipeline.py`.
- */
-
 import type { SqlRunner } from "../core/clickhouse";
 import { DATABASE, loadRegistry } from "../facts/registry";
 import { check, cliCommand, type Check } from "./doctor-harness";

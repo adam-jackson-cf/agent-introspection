@@ -1,11 +1,3 @@
-/**
- * Names-only, time-bounded ClickHouse queries and collectors for producer
- * discovery, profiling, and fingerprinting.
- *
- * Parity port of the query and collection layer in
- * `src/agent_introspection/host/producers.py`.
- */
-
 import { sqlString, type SqlRunner } from "../core/clickhouse";
 import { redactHomePaths } from "../core/redact";
 import {

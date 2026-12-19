@@ -1,9 +1,3 @@
-/**
- * ClickHouse SQL expression builders for project bucketing.
- *
- * Byte-for-byte port of `src/agent_introspection/facts/project_buckets_sql.py`.
- */
-
 import * as pb from "./project-buckets-data";
 
 const PYTHON_RE_SPECIAL_RE = /[()[\]{}?*+\-|^$\\.&~# \t\n\r\v\f]/g;

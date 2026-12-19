@@ -1,8 +1,3 @@
-/**
- * Activity hook, OMP plugin, relay runtime, and AGY exporter checks.
- * Ported from `src/agent_introspection/host/doctor_harness.py`.
- */
-
 import {
   accessSync,
   constants as fsConstants,

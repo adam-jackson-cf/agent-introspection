@@ -1,8 +1,3 @@
-/**
- * ClickHouse-backed hook-freshness outage diagnostics for doctor.
- * Ported from `src/agent_introspection/host/doctor_pipeline.py`.
- */
-
 import { sqlString, type SqlRunner } from "../core/clickhouse";
 import { DATABASE, loadRegistry } from "../facts/registry";
 import { age, check, cliCommand, type Check } from "./doctor-harness";

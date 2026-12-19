@@ -1,10 +1,3 @@
-/**
- * Async ClickHouse HTTP client and SQL chunking/splitting helpers.
- *
- * Parity port of `src/agent_introspection/facts/http.py` using Node >=18
- * native `fetch` with zero third-party runtime dependencies.
- */
-
 import { spawnSync } from "node:child_process";
 import {
   ConfigurationError,
