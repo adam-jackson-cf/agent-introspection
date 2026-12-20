@@ -452,4 +452,32 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
     expect(summary.pending).toBe(1);
     expect(summary.rejected).toBeLessThanOrEqual(1);
   });
+
+  test("runDoctor warns on fresh error backlog and fails on stuck error backlog", async () => {
+    const dir = makeTempDir();
+    const cfg = makeConfig(dir);
+    const itemPath = writeSpoolItem(cfg, "hook_event", { event_id: "e1" });
+    writeFileSync(
+      join(cfg.stateDir, "spool-state.json"),
+      JSON.stringify({
+        sent_total: {},
+        last_error_class: "http_502",
+        last_flush_ts: "",
+      }),
+    );
+
+    const warnRep = await runDoctor(cfg, { checkNetwork: false });
+    const warnSpool = warnRep.checks.find((c) => c.name === "spool");
+    expect(warnSpool?.status).toBe("warn");
+    expect(warnSpool?.detail).toContain("last_error=http_502");
+
+    const oldSec = (Date.now() - 600_000) / 1000;
+    utimesSync(itemPath, oldSec, oldSec);
+    const failRep = await runDoctor(cfg, { checkNetwork: false });
+    const failSpool = failRep.checks.find((c) => c.name === "spool");
+    expect(failRep.passed).toBe(false);
+    expect(failSpool?.status).toBe("fail");
+    expect(failSpool?.detail).toContain("oldest_pending=");
+    expect(failSpool?.detail).toContain("last_error=http_502");
+  });
 });

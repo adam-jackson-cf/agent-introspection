@@ -5,7 +5,12 @@
 
 import { appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { RelayConfig, RelayDeliveryMode } from "../protocol/config";
+import {
+  redactCoreSecrets,
+  redactHomePaths,
+  type RelayConfig,
+  type RelayDeliveryMode,
+} from "../protocol/config";
 import {
   installRelaySelf,
   uninstallRelaySelf,
@@ -175,6 +180,23 @@ export function parseJsonPayload(raw: string): Record<string, unknown> {
   }
 }
 
+export function formatSafeRelayError(err: unknown): string {
+  const name = err instanceof Error && err.name ? err.name : "Error";
+  const code =
+    err &&
+    typeof err === "object" &&
+    typeof (err as NodeJS.ErrnoException).code === "string"
+      ? (err as NodeJS.ErrnoException).code!
+      : "";
+  const rawMessage = err instanceof Error ? err.message : String(err ?? "");
+  const cleanMessage = redactHomePaths(redactCoreSecrets(rawMessage, true))
+    .replace(/[\r\n\t]+/g, " ")
+    .trim()
+    .slice(0, 300);
+  const prefix = code ? `${name}[${code}]` : name;
+  return cleanMessage ? `${prefix}: ${cleanMessage}` : prefix;
+}
+
 export function logRelayError(
   config: RelayConfig,
   scope: string,
@@ -183,11 +205,14 @@ export function logRelayError(
   try {
     const logPath = join(config.stateDir, "relay.log");
     mkdirSync(dirname(logPath), { recursive: true, mode: 0o700 });
-    const name = err instanceof Error ? err.name : "Error";
-    appendFileSync(logPath, `${new Date().toISOString()} ${scope} ${name}\n`, {
-      encoding: "utf8",
-      mode: 0o600,
-    });
+    appendFileSync(
+      logPath,
+      `${new Date().toISOString()} ${scope} ${formatSafeRelayError(err)}\n`,
+      {
+        encoding: "utf8",
+        mode: 0o600,
+      },
+    );
   } catch {
     // never block or throw from hook logging
   }

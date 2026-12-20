@@ -30,11 +30,10 @@ import {
 } from "./profiles";
 import {
   installHarnessHooks,
-  readExistingRelayConfig,
   removeHarnessHooks,
   requireExporter,
   requireOmp,
-  resolveRelayConfigPath,
+  resolveEffectiveHarnessEndpoint,
   SYSTEM_OMP,
   type OmpProgram,
 } from "./telemetry-install";
@@ -198,18 +197,6 @@ export function removeHooks(
   };
 }
 
-function resolveEffectiveOtlpEndpoint(
-  otlpEndpoint: string | null | undefined,
-  home: string,
-  env: Readonly<Record<string, string | undefined>>,
-): string | null | undefined {
-  if (otlpEndpoint) return otlpEndpoint;
-  return (
-    readExistingRelayConfig(resolveRelayConfigPath(home, env))?.proxyEndpoint ??
-    otlpEndpoint
-  );
-}
-
 export function configure(
   name: string,
   otlpEndpoint: string | null | undefined,
@@ -220,7 +207,7 @@ export function configure(
   const env = options.env ?? process.env;
   const context = exportContext(
     profile,
-    resolveEffectiveOtlpEndpoint(otlpEndpoint, home, env),
+    resolveEffectiveHarnessEndpoint(otlpEndpoint, home, env),
   );
   const roots = options.roots ?? [];
   const omp = options.omp ?? SYSTEM_OMP;

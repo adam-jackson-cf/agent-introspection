@@ -8,7 +8,7 @@ import {
   type Network,
 } from "./doctor-types";
 
-const ERROR_JSON_MAX_BYTES = 4096;
+const ERROR_JSON_MAX_BYTES = 65_536;
 
 function isJsonContentType(header: string | string[] | undefined): boolean {
   if (header === undefined) return false;

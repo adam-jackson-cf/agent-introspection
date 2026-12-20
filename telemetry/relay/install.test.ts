@@ -16,7 +16,11 @@ import { loadRelayConfig, resolveAuthToken } from "../protocol/config";
 import { updateTomlSection } from "../protocol/toml-edit";
 import { OMP_ACTIVITY_TS, OMP_PACKAGE_JSON } from "./extension-assets";
 import { installRelaySelf, uninstallRelaySelf } from "./install";
-import { parseRelayInstallArgs } from "./install-args";
+import {
+  formatSafeRelayError,
+  logRelayError,
+  parseRelayInstallArgs,
+} from "./install-args";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..");
 const RELAY_DIST = join(REPO_ROOT, "telemetry", "dist", "relay.mjs");
@@ -315,5 +319,34 @@ describe("relay.mjs self-installer", () => {
     const skillsPos = after.indexOf("[[skills.config]]");
     expect(exporterPos).toBeGreaterThan(after.indexOf("[otel]"));
     expect(exporterPos).toBeLessThan(skillsPos);
+  });
+
+  it("logRelayError records sanitized error code and message instead of opaque Error", () => {
+    const home = makeTempHome();
+    try {
+      const cfg = loadRelayConfig({
+        home,
+        env: { AGENT_INTROSPECTION_RELAY_STATE_DIR: join(home, "state") },
+        configPath: join(home, "missing.toml"),
+      });
+      const err = Object.assign(
+        new Error(
+          "session_id is required\n/Users/alice/work ghp_d9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2",
+        ),
+        { code: "EINVAL" },
+      );
+      logRelayError(cfg, "hook:claude-code:PreToolUse", err);
+      const line = readFileSync(join(cfg.stateDir, "relay.log"), "utf8").trim();
+      expect(line).toContain("hook:claude-code:PreToolUse");
+      expect(line).toContain("Error[EINVAL]: session_id is required");
+      expect(line).not.toContain("\n");
+      expect(line).not.toContain("/Users/alice");
+      expect(line).not.toContain("ghp_");
+      expect(formatSafeRelayError(new Error("session_id is required"))).toBe(
+        "Error: session_id is required",
+      );
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

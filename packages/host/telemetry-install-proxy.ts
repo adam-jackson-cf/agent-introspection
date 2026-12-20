@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { readTable, updateTable } from "../core/config-writers";
 import { parseToml } from "../core/toml";
+import { resolveRelayConfigPath } from "./telemetry-install-config";
 import {
   DEFAULT_PROXY_LISTEN,
   isRegularFile,
@@ -10,8 +11,10 @@ import {
 
 export interface ExistingRelayConfig {
   readonly mode: string | null;
+  readonly endpoint: string | null;
   readonly proxyEnabled: boolean;
   readonly proxyEndpoint: string | null;
+  readonly proxyUpstream: string | null;
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -24,6 +27,15 @@ function formatProxyEndpoint(rawListen: unknown): string {
   const trimmed = typeof rawListen === "string" ? rawListen.trim() : "";
   const listen = (trimmed || DEFAULT_PROXY_LISTEN).replace(/\/+$/, "");
   return /^https?:\/\//i.test(listen) ? listen : `http://${listen}`;
+}
+
+function trimmedUrlField(
+  table: Readonly<Record<string, unknown>> | null,
+  key: string,
+): string | null {
+  const raw = table?.[key];
+  const cleaned = typeof raw === "string" ? raw.trim().replace(/\/+$/, "") : "";
+  return cleaned || null;
 }
 
 /**
@@ -40,15 +52,27 @@ export function readExistingRelayConfig(
     );
     if (!relay) return null;
     const mode = typeof relay["mode"] === "string" ? relay["mode"] : null;
+    const endpoint = trimmedUrlField(relay, "endpoint");
     const proxy = asRecord(relay["otlp_proxy"]);
     const proxyEnabled = proxy?.["enabled"] === true;
     const proxyEndpoint = proxyEnabled
       ? formatProxyEndpoint(proxy["listen"])
       : null;
-    return { mode, proxyEnabled, proxyEndpoint };
+    const proxyUpstream = trimmedUrlField(proxy, "upstream");
+    return { mode, endpoint, proxyEnabled, proxyEndpoint, proxyUpstream };
   } catch {
     return null;
   }
+}
+
+export function resolveEffectiveHarnessEndpoint(
+  collectorOtlpEndpoint: string | null | undefined,
+  home: string,
+  env?: Readonly<Record<string, string | undefined>> | null,
+): string | null | undefined {
+  const existing = readExistingRelayConfig(resolveRelayConfigPath(home, env));
+  if (existing?.proxyEndpoint) return existing.proxyEndpoint;
+  return collectorOtlpEndpoint;
 }
 
 export function shouldPreserveRelayConfig(

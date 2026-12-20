@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { runDoctor } from "../relay/doctor";
-import { httpGet, httpPost } from "../protocol/http-client";
+import { httpGet, httpPost, HttpTransportError } from "../protocol/http-client";
 import { encodeExportTracesRequest } from "../protocol/otlp-proto";
 import { startRelayProxy } from "../relay/proxy";
 import {
@@ -12,6 +12,7 @@ import {
 } from "../protocol/command-shape";
 import { parseServerCli, startGatewayServer } from "./server";
 import {
+  createKeepAliveClient,
   createTempTracker,
   decodeExportLogsRequest,
   emitOmpEventDirect,
@@ -5276,6 +5277,9 @@ describe("Telemetry Gateway enrichment, auth, parity & concurrency", () => {
         "codex.guardian_probe_comparison",
         "codex.websocket_connect",
         "codex.websocket_request",
+        "event otel/src/metrics/client.rs:330",
+        "event otel/src/metrics/client.rs:337",
+        "event crates/otel/src/metrics/client.rs:412",
       ]);
       expect(ingest.counters.driftWarnings).toBe(0);
       expect(ingest.recentDriftWarnings).toEqual([]);
@@ -5288,6 +5292,133 @@ describe("Telemetry Gateway enrichment, auth, parity & concurrency", () => {
     } finally {
       await ingest.close();
       await signoz.close();
+    }
+  });
+
+  test("gateway logs throttled upstream errors + recovery, fails relay doctor while degraded, and closes idle keep-alive sockets promptly", async () => {
+    let failUpstream = true;
+    const errorLogs: string[] = [];
+    const ingest = await startGatewayServer(
+      {
+        listen: "127.0.0.1:0",
+        signozCollectorUrl: "http://127.0.0.1:4318",
+        authTokens: [],
+        promptExport: false,
+        emitCanonicalV1: false,
+        upstreamTimeoutMs: 2000,
+      },
+      {
+        errorLogIntervalMs: 60_000,
+        logError: (line) => errorLogs.push(line),
+        poster: async () => {
+          if (failUpstream) {
+            throw new HttpTransportError(
+              "ECONNRESET",
+              "socket hang up /Users/alice/work ghp_d9Mp2qR7vN4bL8zW1cFhJ3tLyN0aD8xQ5mR2",
+            );
+          }
+          return { status: 200, headers: {}, body: Buffer.from("{}") };
+        },
+      },
+    );
+    const dir = makeTempDir();
+    const relayCfg = makeRelayConfig(dir, ingest.url, { mode: "gateway" });
+    const proxy = await startRelayProxy(
+      {
+        ...relayCfg,
+        otlpProxy: {
+          ...relayCfg.otlpProxy,
+          enabled: true,
+          listen: "127.0.0.1:0",
+          upstream: ingest.url,
+        },
+      },
+      { replayIntervalMs: 0 },
+    );
+    const logBody = Buffer.from(
+      JSON.stringify({
+        resourceLogs: [
+          {
+            resource: {
+              attributes: [
+                { key: "service.name", value: { stringValue: "codex_cli_rs" } },
+              ],
+            },
+            scopeLogs: [
+              {
+                logRecords: [
+                  {
+                    attributes: [
+                      {
+                        key: "event.name",
+                        value: { stringValue: "codex.api_request" },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const keepAlive = createKeepAliveClient();
+    try {
+      const r1 = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: logBody,
+        contentType: "application/json",
+        timeoutMs: 2000,
+      });
+      const r2 = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: logBody,
+        contentType: "application/json",
+        timeoutMs: 2000,
+      });
+      expect([r1.status, r2.status]).toEqual([502, 502]);
+      expect(errorLogs.length).toBe(1);
+      expect(errorLogs[0]).toContain("upstream_error");
+      expect(errorLogs[0]).toContain("ECONNRESET");
+      expect(errorLogs[0]).not.toContain("/Users/alice");
+      expect(errorLogs[0]).not.toContain("ghp_");
+
+      const badDoctor = await runDoctor(relayCfg, { checkNetwork: true });
+      expect(badDoctor.passed).toBe(false);
+      const upstreamCheck = badDoctor.checks.find((c) => c.name === "upstream");
+      expect(upstreamCheck?.status).toBe("fail");
+      expect(upstreamCheck?.detail).toContain("upstream_status=unhealthy");
+      expect(upstreamCheck?.detail).toContain("consecutive_upstream_errors=2");
+      expect(upstreamCheck?.detail).toContain("ECONNRESET");
+
+      failUpstream = false;
+      const r3 = await httpPost({
+        url: `${ingest.url}/v1/logs`,
+        body: logBody,
+        contentType: "application/json",
+        timeoutMs: 2000,
+      });
+      expect(r3.status).toBe(200);
+      expect(errorLogs.length).toBe(2);
+      expect(errorLogs[1]).toContain("upstream recovered");
+      expect(errorLogs[1]).toContain("after_consecutive_errors=2");
+
+      const okDoctor = await runDoctor(relayCfg, { checkNetwork: true });
+      expect(okDoctor.passed).toBe(true);
+      expect(okDoctor.checks.find((c) => c.name === "upstream")?.status).toBe(
+        "pass",
+      );
+
+      await keepAlive.touch(`${proxy.url}/healthz`);
+      await keepAlive.touch(`${ingest.url}/healthz`);
+      const started = Date.now();
+      await Promise.all([proxy.close(), ingest.close()]);
+      expect(Date.now() - started).toBeLessThan(2000);
+    } finally {
+      keepAlive.destroy();
+      await proxy.close().catch(() => {});
+      await ingest.close().catch(() => {});
     }
   });
 });

@@ -363,4 +363,40 @@ describe("backup and restore round-trip", () => {
     );
     expect(backupMod.defaultBackupDir()).toContain("backups");
   });
+
+  it("pairs every minute loader with an hourly 3-day sweep loader", () => {
+    const byName = new Map(storeMod.LOADERS.map((l) => [l.name, l]));
+    for (const target of ["spans", "logs", "hook_events", "canonical_events"]) {
+      const minuteLoader = byName.get(`load_${target}`);
+      const sweepLoader = byName.get(`sweep_${target}`);
+      expect(minuteLoader?.target).toBe(target);
+      expect(sweepLoader?.target).toBe(target);
+      expect(minuteLoader?.schedule).toBe("EVERY 1 MINUTE");
+      expect(sweepLoader?.schedule).toMatch(/^EVERY 1 HOUR/);
+      expect(sweepLoader?.window).toContain("INTERVAL 3 DAY");
+    }
+    for (const name of [
+      "load_logs",
+      "load_hook_events",
+      "load_canonical_events",
+    ]) {
+      expect(byName.get(name)?.window).toContain("observed_timestamp");
+    }
+    expect(byName.get("load_spans")?.window).toContain("INTERVAL 30 MINUTE");
+  });
+
+  it("supports immediate manual catch-up via refreshNamed for sweep_* and recent snapshots", async () => {
+    const fake = createFakeRunner(() => "");
+    for (const view of [
+      "sweep_spans",
+      "sweep_logs",
+      "sweep_hook_events",
+      "sweep_canonical_events",
+      "refresh_usage_events_recent",
+    ]) {
+      const res = await storeMod.refreshNamed(fake.run, view, noSleep);
+      expect(res.refreshed).toBe(view);
+      expect(fake.calls).toContain(`SYSTEM REFRESH VIEW introspection.${view}`);
+    }
+  });
 });

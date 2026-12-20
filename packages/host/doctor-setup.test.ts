@@ -8,7 +8,10 @@ import { join } from "node:path";
 import { loadConfig } from "../core/config";
 import { LEFT_TO_THE_HOST } from "./doctor";
 import { makeFakeSql, withTempDir, writeText } from "./doctor-test-fakes";
-import { configure as configureHarness } from "./harness-config";
+import {
+  configure as configureHarness,
+  type OmpProgram,
+} from "./harness-config";
 import { doctorLines, setupLines } from "./report-summary";
 import { setup, writeConfig } from "./setup";
 import {
@@ -34,6 +37,19 @@ const HEALTHY_PASS = [
   "facts_backup",
   "schedule",
 ] as const;
+
+function assertAllExportSettingsPass(
+  rep: { readonly checks: readonly Record<string, unknown>[] },
+  expectedHarnesses: readonly string[],
+): void {
+  const seen = new Set<string>();
+  for (const item of rep.checks) {
+    if (item["name"] !== "export_settings") continue;
+    expect(item["status"]).toBe("pass");
+    seen.add(String(item["harness"]));
+  }
+  expect(seen).toEqual(new Set(expectedHarnesses));
+}
 
 describe("doctor host role", () => {
   test("healthy host passes all core checks and tallies summary", () =>
@@ -191,6 +207,156 @@ describe("doctor host role", () => {
         { postJson: FAIL_POST },
       );
       expect(statusOf(failLive, "collector_live")).toBe("fail");
+    }));
+
+  test("gateway + relay-proxy host passes export_settings for :4319, checks gateway/relay_proxy health, and catches bypass/degraded states", () =>
+    withTempDir(async (dir) => {
+      const relayToml = [
+        "[relay]",
+        'endpoint = "http://127.0.0.1:4320"',
+        'mode = "gateway"',
+        "prompt_export = true",
+        "",
+        "[relay.otlp_proxy]",
+        "enabled = true",
+        'listen = "127.0.0.1:4319"',
+        'upstream = "http://127.0.0.1:4320"',
+        "fail_closed = true",
+        "",
+      ].join("\n");
+      writeText(
+        join(dir, ".config", "agent-introspection", "relay.toml"),
+        relayToml,
+      );
+      writeText(
+        join(
+          dir,
+          "Library",
+          "LaunchAgents",
+          "dev.agent-introspection.gateway.plist",
+        ),
+        "<plist><dict><key>ProgramArguments</key><array>" +
+          "<string>/usr/local/bin/node</string><string>gateway.mjs</string>" +
+          "<string>--listen</string><string>127.0.0.1:4320</string>" +
+          "</array></dict></plist>\n",
+      );
+      writeText(
+        join(dir, ".config", "agy-otel", "config.toml"),
+        '[otlp]\nendpoint = "http://127.0.0.1:4319"\nservice_name = "antigravity-cli"\n',
+      );
+      const fakeOmp: OmpProgram = {
+        locate: () => "/usr/local/bin/omp",
+        run: () => ({ returncode: 0, stdout: "ok", stderr: "" }),
+      };
+      for (const key of ["claude-code", "codex", "omp"]) {
+        const res = configureHarness(key, "http://127.0.0.1:4318", {
+          home: dir,
+          env: { HOME: dir },
+          omp: fakeOmp,
+        });
+        expect(res.otlp_endpoint).toBe("http://127.0.0.1:4319");
+      }
+      const okRep = await runHostDoctor(
+        dir,
+        makeFakeSql(),
+        '[signoz]\notlp_endpoint = "http://127.0.0.1:4318"\n' +
+          '[harnesses]\nenabled = ["claude-code", "codex", "oh-my-pi", "antigravity-cli"]\n',
+        { live: true },
+        {
+          httpGet: (url) => {
+            if (url.endsWith("/ping")) return [200, Buffer.from("Ok.\n")];
+            if (url === "http://127.0.0.1:4320/healthz") {
+              return [
+                200,
+                Buffer.from(
+                  JSON.stringify({
+                    status: "ok",
+                    upstream_status: "ok",
+                    consecutive_upstream_errors: 0,
+                    counters: { driftWarnings: 0, eventsQuarantined: 0 },
+                  }),
+                ),
+              ];
+            }
+            return [200, Buffer.from('{"status":"ok"}')];
+          },
+        },
+      );
+      assertAllExportSettingsPass(okRep, [
+        "claude-code",
+        "codex",
+        "omp",
+        "agy",
+      ]);
+      expect(statusOf(okRep, "gateway")).toBe("pass");
+      expect(statusOf(okRep, "relay_proxy")).toBe("pass");
+
+      writeText(
+        join(dir, ".config", "agy-otel", "config.toml"),
+        '[otlp]\nendpoint = "http://127.0.0.1:4318"\nservice_name = "antigravity-cli"\n',
+      );
+      const bypassRep = await runHostDoctor(
+        dir,
+        makeFakeSql(),
+        '[signoz]\notlp_endpoint = "http://127.0.0.1:4318"\n' +
+          '[harnesses]\nenabled = ["antigravity-cli"]\n',
+      );
+      expect(findCheck(bypassRep, "export_settings").status).toBe("fail");
+      expect(findCheck(bypassRep, "export_settings").detail).toContain(
+        "expected 'http://127.0.0.1:4319'",
+      );
+
+      const relayState = join(dir, "relay-state");
+      writeText(join(relayState, "spool", "item-1.json"), "{}");
+      writeText(
+        join(relayState, "spool-state.json"),
+        JSON.stringify({ sent_total: {}, last_error_class: "http_502" }),
+      );
+      const badRep = await runHostDoctor(
+        dir,
+        makeFakeSql(),
+        "",
+        { live: true, relayState },
+        {
+          httpGet: (url) => {
+            if (url.endsWith("/ping")) return [200, Buffer.from("Ok.\n")];
+            if (url === "http://127.0.0.1:4320/healthz") {
+              return [
+                503,
+                Buffer.from(
+                  JSON.stringify({
+                    status: "degraded",
+                    upstream_status: "unhealthy",
+                    signoz_collector: "http://127.0.0.1:4318",
+                    consecutive_upstream_errors: 21786,
+                    last_upstream_error: "ECONNRESET: socket hang up",
+                  }),
+                ),
+              ];
+            }
+            return [200, Buffer.from('{"status":"ok"}')];
+          },
+          postJson: () => {
+            throw Object.assign(new Error("socket hang up"), {
+              code: "ECONNRESET",
+            });
+          },
+        },
+      );
+      expect(badRep.passed).toBe(false);
+      const gw = findCheck(badRep, "gateway");
+      expect(gw.status).toBe("fail");
+      expect(gw.detail).toContain("upstream_status=unhealthy");
+      expect(gw.detail).toContain("21786");
+      expect(gw.detail).toContain("ECONNRESET");
+      expect(findCheck(badRep, "collector_live").detail).toContain(
+        "ECONNRESET",
+      );
+      expect(findCheck(badRep, "collector_live").fix).toContain(
+        "signoz-otel-collector",
+      );
+      expect(findCheck(badRep, "spool").status).toBe("warn");
+      expect(findCheck(badRep, "spool").detail).toContain("http_502");
     }));
 });
 

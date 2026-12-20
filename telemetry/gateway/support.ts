@@ -65,6 +65,27 @@ export function makeRelayConfig(
   };
 }
 
+export function createKeepAliveClient(): {
+  touch(url: string): Promise<void>;
+  destroy(): void;
+} {
+  const agent = new http.Agent({ keepAlive: true });
+  return {
+    touch(url: string): Promise<void> {
+      return new Promise<void>((resolve, reject) => {
+        const req = http.get(url, { agent }, (res) => {
+          res.resume();
+          res.once("end", () => resolve());
+        });
+        req.once("error", reject);
+      });
+    },
+    destroy(): void {
+      agent.destroy();
+    },
+  };
+}
+
 export function startMockSigNoz(): Promise<{
   url: string;
   captured: CapturedRequest[];

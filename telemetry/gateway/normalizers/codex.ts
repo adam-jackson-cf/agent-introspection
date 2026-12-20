@@ -36,6 +36,10 @@ const KNOWN_CODEX_EVENTS = new Set([
   "codex.websocket_request",
 ]);
 
+const RUST_TRACING_SOURCE_EVENT_RE = /^event [^\s:]+\.rs:\d+$/;
+const isKnownOrIgnoredCodexEvent = (name: string): boolean =>
+  KNOWN_CODEX_EVENTS.has(name) || RUST_TRACING_SOURCE_EVENT_RE.test(name);
+
 function codexToolCallEvent(
   base: ReturnType<typeof baseEnvelope>,
   a: Record<string, string | number | boolean>,
@@ -310,7 +314,7 @@ export const codexOtlpNormalizer: TelemetryNormalizer<OtlpLogInput> = {
   harness: "codex",
   normalize(input, ctx): NormalizerResult {
     const driftWarnings =
-      input.eventName && !KNOWN_CODEX_EVENTS.has(input.eventName)
+      input.eventName && !isKnownOrIgnoredCodexEvent(input.eventName)
         ? [`codex: unknown event.name=${input.eventName}`]
         : [];
     const a = input.attrs;

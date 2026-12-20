@@ -54,8 +54,19 @@ export async function runGatewayCli(
   process.stdout.write(
     `${JSON.stringify({ status: "listening", url: running.url, upstream: cfg.signozCollectorUrl })}\n`,
   );
+  let shuttingDown = false;
   const shutdown = () => {
-    running.close().finally(() => process.exit(0));
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceTimer = setTimeout(() => {
+      running.server.closeAllConnections?.();
+      process.exit(0);
+    }, 3000);
+    forceTimer.unref();
+    running.close().finally(() => {
+      clearTimeout(forceTimer);
+      process.exit(0);
+    });
   };
   process.on("SIGINT", shutdown);
   process.on("SIGTERM", shutdown);

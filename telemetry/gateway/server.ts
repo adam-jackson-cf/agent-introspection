@@ -25,14 +25,24 @@ import {
   type TlsConfig,
 } from "../protocol/config";
 import { httpPost, type HttpPoster } from "../protocol/http-client";
-import { hasProtobufPartialRejections } from "../protocol/otlp-proto";
 import {
-  buildCanonicalV1Otlp,
   processRelayBatch,
   processIncomingOtlpLogs,
   processIncomingOtlpMetrics,
   processIncomingOtlpTraces,
 } from "./enrich";
+import {
+  buildHealthResponse,
+  emitCanonicalIfEnabled,
+  formatUpstreamError,
+  forwardPayloads,
+  sanitizeLogText,
+  type GatewayCounters,
+  type GatewayUpstreamHealth,
+  type UpstreamErrorLogger,
+} from "./upstream-health";
+
+export type { GatewayCounters, GatewayUpstreamHealth };
 
 const MAX_BODY_BYTES = 24 * 1024 * 1024;
 
@@ -44,23 +54,6 @@ export interface GatewayServerConfig {
   emitCanonicalV1: boolean;
   upstreamTimeoutMs: number;
   tls?: TlsConfig;
-}
-
-export interface GatewayCounters {
-  requestsTotal: number;
-  eventsAccepted: number;
-  eventsQuarantined: number;
-  fieldsScrubbed: number;
-  canonicalEmitted: number;
-  driftWarnings: number;
-  upstreamErrors: number;
-  authRejected: number;
-}
-
-export interface GatewayUpstreamHealth {
-  consecutiveErrors: number;
-  lastOkAt: string | null;
-  lastErrorAt: string | null;
 }
 
 export interface RunningGatewayServer {
@@ -154,112 +147,6 @@ function recordDrift(
   }
 }
 
-function hasJsonPartialRejections(body: Buffer): boolean {
-  try {
-    const doc = JSON.parse(body.toString("utf8")) as Record<string, unknown>;
-    const ps = doc?.["partialSuccess"];
-    if (!ps || typeof ps !== "object" || Array.isArray(ps)) return false;
-    const obj = ps as Record<string, unknown>;
-    for (const key of [
-      "rejectedLogRecords",
-      "rejectedSpans",
-      "rejectedDataPoints",
-    ]) {
-      const val = Number(obj[key] ?? 0);
-      if (Number.isFinite(val) && val > 0) return true;
-    }
-    return false;
-  } catch {
-    return false;
-  }
-}
-
-function hasOtlpPartialRejections(body: Buffer, contentType: string): boolean {
-  if (body.length === 0) return false;
-  if (contentType.toLowerCase().includes("protobuf")) {
-    return hasProtobufPartialRejections(body);
-  }
-  return hasJsonPartialRejections(body);
-}
-
-function recordUpstreamOk(health: GatewayUpstreamHealth): void {
-  health.consecutiveErrors = 0;
-  health.lastOkAt = new Date().toISOString();
-}
-
-function recordUpstreamError(
-  counters: GatewayCounters,
-  health: GatewayUpstreamHealth,
-): void {
-  counters.upstreamErrors += 1;
-  health.consecutiveErrors += 1;
-  health.lastErrorAt = new Date().toISOString();
-}
-
-async function forwardPayloads(params: {
-  baseUrl: string;
-  signal: "logs" | "traces" | "metrics";
-  payloads: Array<{ body: Buffer; contentType: string }>;
-  poster: HttpPoster;
-  timeoutMs: number;
-  tls?: TlsConfig;
-  counters: GatewayCounters;
-  upstreamHealth: GatewayUpstreamHealth;
-}): Promise<boolean> {
-  const url = `${params.baseUrl.replace(/\/+$/, "")}/v1/${params.signal}`;
-  for (const item of params.payloads) {
-    try {
-      const resp = await params.poster({
-        url,
-        body: item.body,
-        contentType: item.contentType,
-        gzip: false,
-        timeoutMs: params.timeoutMs,
-        ...(params.tls ? { tls: params.tls } : {}),
-      });
-      if (
-        resp.status < 200 ||
-        resp.status >= 300 ||
-        hasOtlpPartialRejections(
-          resp.body,
-          String(resp.headers["content-type"] ?? ""),
-        )
-      ) {
-        recordUpstreamError(params.counters, params.upstreamHealth);
-        return false;
-      }
-      recordUpstreamOk(params.upstreamHealth);
-    } catch {
-      recordUpstreamError(params.counters, params.upstreamHealth);
-      return false;
-    }
-  }
-  return true;
-}
-
-async function emitCanonicalIfEnabled(params: {
-  config: GatewayServerConfig;
-  events: CanonicalEvent[];
-  poster: HttpPoster;
-  counters: GatewayCounters;
-  upstreamHealth: GatewayUpstreamHealth;
-}): Promise<boolean> {
-  if (!params.config.emitCanonicalV1 || params.events.length === 0) return true;
-  const body = buildCanonicalV1Otlp(params.events);
-  const ok = await forwardPayloads({
-    baseUrl: params.config.signozCollectorUrl,
-    signal: "logs",
-    payloads: [{ body, contentType: "application/json" }],
-    poster: params.poster,
-    timeoutMs: params.config.upstreamTimeoutMs,
-    ...(params.config.tls ? { tls: params.config.tls } : {}),
-    counters: params.counters,
-    upstreamHealth: params.upstreamHealth,
-  });
-  if (ok) params.counters.canonicalEmitted += params.events.length;
-  return ok;
-}
-
 function parseRelayEnvelope(
   body: Buffer,
   headerHost: string,
@@ -294,8 +181,10 @@ async function forwardAllSignals(params: {
   poster: HttpPoster;
   counters: GatewayCounters;
   upstreamHealth: GatewayUpstreamHealth;
+  errorLogger: UpstreamErrorLogger;
 }): Promise<boolean> {
-  const { config, poster, counters, upstreamHealth, enriched } = params;
+  const { config, poster, counters, upstreamHealth, errorLogger, enriched } =
+    params;
   const groups: Array<{
     signal: "logs" | "traces" | "metrics";
     payloads: Array<{ body: Buffer; contentType: string }>;
@@ -314,6 +203,7 @@ async function forwardAllSignals(params: {
       ...(config.tls ? { tls: config.tls } : {}),
       counters,
       upstreamHealth,
+      errorLogger,
     });
     if (!ok) return false;
   }
@@ -327,6 +217,7 @@ async function handleRelayRoute(params: {
   poster: HttpPoster;
   counters: GatewayCounters;
   upstreamHealth: GatewayUpstreamHealth;
+  errorLogger: UpstreamErrorLogger;
   recentDrift: string[];
 }): Promise<{ status: number; payload: Record<string, unknown> }> {
   const parsed = parseRelayEnvelope(params.body, params.headerHost);
@@ -349,6 +240,7 @@ async function handleRelayRoute(params: {
     poster: params.poster,
     counters: params.counters,
     upstreamHealth: params.upstreamHealth,
+    errorLogger: params.errorLogger,
   });
   if (!ok) {
     return {
@@ -358,11 +250,15 @@ async function handleRelayRoute(params: {
   }
 
   const canonicalOk = await emitCanonicalIfEnabled({
-    config: params.config,
+    signozCollectorUrl: params.config.signozCollectorUrl,
+    emitCanonicalV1: params.config.emitCanonicalV1,
+    upstreamTimeoutMs: params.config.upstreamTimeoutMs,
+    ...(params.config.tls ? { tls: params.config.tls } : {}),
     events: enriched.canonicalEvents,
     poster: params.poster,
     counters: params.counters,
     upstreamHealth: params.upstreamHealth,
+    errorLogger: params.errorLogger,
   });
   if (!canonicalOk) {
     return {
@@ -390,6 +286,7 @@ async function handleOtlpRoute(params: {
   poster: HttpPoster;
   counters: GatewayCounters;
   upstreamHealth: GatewayUpstreamHealth;
+  errorLogger: UpstreamErrorLogger;
   recentDrift: string[];
 }): Promise<{ status: number; payload: Record<string, unknown> }> {
   let outBody = params.body;
@@ -451,6 +348,7 @@ async function handleOtlpRoute(params: {
     ...(params.config.tls ? { tls: params.config.tls } : {}),
     counters: params.counters,
     upstreamHealth: params.upstreamHealth,
+    errorLogger: params.errorLogger,
   });
   if (!ok) {
     return {
@@ -460,11 +358,15 @@ async function handleOtlpRoute(params: {
   }
 
   const canonicalOk = await emitCanonicalIfEnabled({
-    config: params.config,
+    signozCollectorUrl: params.config.signozCollectorUrl,
+    emitCanonicalV1: params.config.emitCanonicalV1,
+    upstreamTimeoutMs: params.config.upstreamTimeoutMs,
+    ...(params.config.tls ? { tls: params.config.tls } : {}),
     events: canonical,
     poster: params.poster,
     counters: params.counters,
     upstreamHealth: params.upstreamHealth,
+    errorLogger: params.errorLogger,
   });
   if (!canonicalOk) {
     return {
@@ -513,6 +415,7 @@ async function handlePostRequest(params: {
   poster: HttpPoster;
   counters: GatewayCounters;
   upstreamHealth: GatewayUpstreamHealth;
+  errorLogger: UpstreamErrorLogger;
   recentDrift: string[];
 }): Promise<void> {
   const {
@@ -523,6 +426,7 @@ async function handlePostRequest(params: {
     poster,
     counters,
     upstreamHealth,
+    errorLogger,
     recentDrift,
   } = params;
   if (!checkBearerAuth(req, config.authTokens)) {
@@ -543,6 +447,7 @@ async function handlePostRequest(params: {
       poster,
       counters,
       upstreamHealth,
+      errorLogger,
       recentDrift,
     });
     sendJson(res, result.status, result.payload);
@@ -564,6 +469,7 @@ async function handlePostRequest(params: {
     poster,
     counters,
     upstreamHealth,
+    errorLogger,
     recentDrift,
   });
   if (result.status === 200 && contentType.toLowerCase().includes("protobuf")) {
@@ -577,43 +483,25 @@ async function handlePostRequest(params: {
   sendJson(res, result.status, result.payload);
 }
 
-function buildHealthResponse(params: {
-  startedAt: number;
-  signozCollectorUrl: string;
-  counters: GatewayCounters;
-  upstreamHealth: GatewayUpstreamHealth;
-  recentDriftWarnings: string[];
-}): { status: number; body: Record<string, unknown> } {
-  const degraded = params.upstreamHealth.consecutiveErrors > 0;
-  const upstreamStatus = degraded
-    ? "unhealthy"
-    : params.upstreamHealth.lastOkAt
-      ? "ok"
-      : "idle";
-  return {
-    status: degraded ? 503 : 200,
-    body: {
-      status: degraded ? "degraded" : "ok",
-      upstream_status: upstreamStatus,
-      service: "agent-introspection-gateway",
-      version: TELEMETRY_VERSION,
-      uptime_seconds: Math.floor((Date.now() - params.startedAt) / 1000),
-      signoz_collector: params.signozCollectorUrl,
-      consecutive_upstream_errors: params.upstreamHealth.consecutiveErrors,
-      last_upstream_ok_at: params.upstreamHealth.lastOkAt,
-      last_upstream_error_at: params.upstreamHealth.lastErrorAt,
-      counters: params.counters,
-      recent_drift_warnings: params.recentDriftWarnings.slice(-10),
-    },
-  };
-}
-
 export async function startGatewayServer(
   config: GatewayServerConfig,
-  options: { poster?: HttpPoster } = {},
+  options: {
+    poster?: HttpPoster;
+    logError?: (line: string) => void;
+    errorLogIntervalMs?: number;
+  } = {},
 ): Promise<RunningGatewayServer> {
   const { host, port } = parseListenAddress(config.listen);
   const poster = options.poster ?? httpPost;
+  const errorLogger: UpstreamErrorLogger = {
+    logError:
+      options.logError ??
+      ((line: string) => {
+        process.stderr.write(`${line}\n`);
+      }),
+    intervalMs: options.errorLogIntervalMs ?? 60_000,
+    lastLoggedAtMs: 0,
+  };
   const startedAt = Date.now();
   const counters: GatewayCounters = {
     requestsTotal: 0,
@@ -629,6 +517,7 @@ export async function startGatewayServer(
     consecutiveErrors: 0,
     lastOkAt: null,
     lastErrorAt: null,
+    lastError: null,
   };
   const recentDriftWarnings: string[] = [];
 
@@ -657,8 +546,12 @@ export async function startGatewayServer(
       poster,
       counters,
       upstreamHealth,
+      errorLogger,
       recentDrift: recentDriftWarnings,
-    }).catch(() => {
+    }).catch((err: unknown) => {
+      errorLogger.logError(
+        `${new Date().toISOString()} internal_error path=${sanitizeLogText(pathname)} reason=${formatUpstreamError(err)}`,
+      );
       if (!res.headersSent) sendJson(res, 500, { error: "internal_error" });
     });
   });
@@ -680,7 +573,11 @@ export async function startGatewayServer(
     counters,
     upstreamHealth,
     recentDriftWarnings,
-    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeIdleConnections?.();
+      }),
   };
 }
 

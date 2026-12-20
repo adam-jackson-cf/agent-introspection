@@ -1,6 +1,7 @@
 import {
   collectorEndpoint,
   DEFAULT_OTLP_ENDPOINT,
+  isLocalHost,
   otlpLogsEndpoint,
   type AppConfig,
 } from "../core/config";
@@ -101,16 +102,32 @@ async function hooksEndpointCheck(state: DoctorState): Promise<Check> {
   return check("hooks_endpoint", "pass", `${where} accepts connections`);
 }
 
+function liveErrorLabel(error: unknown): string {
+  const code =
+    error &&
+    typeof error === "object" &&
+    typeof (error as NodeJS.ErrnoException).code === "string"
+      ? (error as NodeJS.ErrnoException).code!
+      : "";
+  return code || errorName(error);
+}
+
 async function liveCheck(state: DoctorState, target: string): Promise<Check> {
   let status: number;
   try {
     status = await state.probes.postJson(target, EMPTY_LOGS_REQUEST);
   } catch (error) {
+    const label = liveErrorLabel(error);
+    const [host] = addressOf(target);
+    const resetHint =
+      label === "ECONNRESET" && isLocalHost(host)
+        ? "; if the SigNoz OTel collector container is running on Docker/OrbStack, its loopback port forwarder may be wedged — restart signoz-otel-collector"
+        : "";
     return check(
       "collector_live",
       "fail",
-      `an empty OTLP/HTTP logs request got no answer (${errorName(error)})`,
-      "start the collector, or correct [signoz] otlp_endpoint",
+      `an empty OTLP/HTTP logs request got no answer (${label})`,
+      `start the collector, or correct [signoz] otlp_endpoint${resetHint}`,
     );
   }
   if (status >= 200 && status < 300) {

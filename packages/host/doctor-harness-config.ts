@@ -28,6 +28,7 @@ import {
   type Profile,
   type Setting,
 } from "./profiles";
+import { resolveEffectiveHarnessEndpoint } from "./telemetry-install-proxy";
 
 export interface SettingCheckResult {
   readonly key: string;
@@ -203,7 +204,12 @@ export function exportCheck(
   item: LoadedFile,
   context: HarnessContext,
 ): Check {
-  const rendering = exportContext(profile, collectorEndpoint(context.config));
+  const effectiveEndpoint = resolveEffectiveHarnessEndpoint(
+    collectorEndpoint(context.config),
+    context.probes.home,
+    context.probes.environ,
+  );
+  const rendering = exportContext(profile, effectiveEndpoint);
   const results = profile.settings
     .filter(
       (setting) => setting.file === item.spec.id && setting.group === "export",

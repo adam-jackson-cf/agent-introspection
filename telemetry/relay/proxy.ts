@@ -439,12 +439,8 @@ function scrubOrDrop(
 
 function buildProxyReplayConfig(config: RelayConfig): RelayConfig {
   const upstream = config.otlpProxy.upstream.trim();
-  if (config.endpoint.trim()) return config;
-  if (!upstream) return config;
-  return {
-    ...config,
-    endpoint: upstream,
-  };
+  if (config.endpoint.trim() || !upstream) return config;
+  return { ...config, endpoint: upstream };
 }
 
 function createReplayController(
@@ -482,7 +478,10 @@ function createReplayController(
 }
 
 async function closeServerCleanly(server: net.Server): Promise<void> {
-  await new Promise<void>((resolve) => server.close(() => resolve()));
+  await new Promise<void>((resolve) => {
+    server.close(() => resolve());
+    if (server instanceof http.Server) server.closeIdleConnections?.();
+  });
 }
 
 async function closeSocketServer(

@@ -7,22 +7,28 @@
 import { existsSync } from "node:fs";
 import * as http from "node:http";
 import { gunzipSync } from "node:zlib";
-import { RELAY_BATCH_SCHEMA } from "../protocol/canonical";
 import {
   assertLoopbackListen,
   TELEMETRY_VERSION,
-  resolveAuthToken,
   type RelayConfig,
 } from "../protocol/config";
 import { httpGet, httpPost } from "../protocol/http-client";
 import { scrubOtlpLogsJson } from "../protocol/otlp-scrub";
-import { getSpoolSummary } from "./spool";
+import {
+  checkSpool,
+  checkUpstream,
+  SPOOL_BACKLOG_FAIL_AGE_SECONDS,
+  SPOOL_BACKLOG_FAIL_PENDING,
+  SPOOL_STALE_WARN_AGE_SECONDS,
+  type DoctorCheck,
+} from "./doctor-health";
 
-export interface DoctorCheck {
-  name: string;
-  status: "pass" | "warn" | "fail" | "info";
-  detail: string;
-}
+export {
+  SPOOL_BACKLOG_FAIL_AGE_SECONDS,
+  SPOOL_BACKLOG_FAIL_PENDING,
+  SPOOL_STALE_WARN_AGE_SECONDS,
+  type DoctorCheck,
+};
 
 export interface DoctorReport {
   passed: boolean;
@@ -47,70 +53,6 @@ function checkRuntimeVersion(): DoctorCheck {
     status: "fail",
     detail: `Node ${process.versions.node} is older than required Node 18`,
   };
-}
-
-function checkSpool(config: RelayConfig): DoctorCheck {
-  const summary = getSpoolSummary(config.stateDir);
-  const status = summary.rejected > 0 ? "warn" : "pass";
-  const detail =
-    `${summary.pending} pending (${summary.pendingBytes}B), ` +
-    `${summary.rejected} rejected` +
-    (summary.lastErrorClass ? `, last_error=${summary.lastErrorClass}` : "");
-  return { name: "spool", status, detail };
-}
-
-async function checkUpstream(config: RelayConfig): Promise<DoctorCheck> {
-  const base = config.endpoint.replace(
-    /\/v1\/(?:events|logs|traces|metrics)$/,
-    "",
-  );
-  const token = resolveAuthToken(config);
-  const headers: Record<string, string> = {};
-  if (token) headers["Authorization"] = `Bearer ${token}`;
-
-  const probeUrl =
-    config.mode === "gateway" ? `${base}/v1/events` : `${base}/v1/logs`;
-  const probeBody =
-    config.mode === "gateway"
-      ? Buffer.from(
-          JSON.stringify({
-            schema: RELAY_BATCH_SCHEMA,
-            host_id: config.hostId,
-            relay_version: TELEMETRY_VERSION,
-            items: [],
-          }),
-          "utf8",
-        )
-      : Buffer.from("{}", "utf8");
-  try {
-    const resp = await httpPost({
-      url: probeUrl,
-      body: probeBody,
-      contentType: "application/json",
-      headers,
-      timeoutMs: Math.min(config.httpTimeoutMs, 3000),
-      tls: config.tls,
-    });
-    if (resp.status >= 200 && resp.status < 300) {
-      return {
-        name: "upstream",
-        status: "pass",
-        detail: `${probeUrl} -> HTTP ${resp.status}`,
-      };
-    }
-    return {
-      name: "upstream",
-      status: "fail",
-      detail: `${probeUrl} -> HTTP ${resp.status}`,
-    };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    return {
-      name: "upstream",
-      status: "fail",
-      detail: `${probeUrl} unreachable (${msg})`,
-    };
-  }
 }
 
 export function runInProcessProxyCanary(config: RelayConfig): DoctorCheck {

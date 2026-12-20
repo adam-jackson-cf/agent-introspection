@@ -5,6 +5,7 @@ import {
   harnessChecksStep,
   pipelineHealthChecksStep,
   spoolCheck,
+  telemetryServiceChecks,
 } from "./doctor-checks-harnesses";
 import { dailyAnchorRollupsCheck } from "./doctor-checks-rollups";
 import {
@@ -108,6 +109,7 @@ function doctorSteps(state: DoctorState): readonly CheckStep[] {
       ["clickhouse_rbac", () => clickhouseRbacCheck(state)],
       ["facts_store", () => factsStoreCheck(state)],
       ["collector", () => collectorChecks(state)],
+      ["telemetry_services", () => telemetryServiceChecks(state)],
       ["harnesses", () => harnessChecksStep(state)],
       ["spool", () => spoolCheck(state)],
       ["pipeline_health", () => pipelineHealthChecksStep(state)],
@@ -122,6 +124,7 @@ function doctorSteps(state: DoctorState): readonly CheckStep[] {
   return [
     ["signoz", () => notOnThisMachine("signoz")],
     ["collector", () => collectorChecks(state)],
+    ["telemetry_services", () => telemetryServiceChecks(state)],
     ["harnesses", () => harnessChecksStep(state)],
     ["spool", () => spoolCheck(state)],
     ["schedule", () => notOnThisMachine("schedule")],

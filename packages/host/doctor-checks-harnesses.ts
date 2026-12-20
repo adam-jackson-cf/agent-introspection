@@ -29,10 +29,20 @@ import {
   doctorCmd,
   errorName,
   noRunReason,
+  responseText,
   type DoctorState,
 } from "./doctor-types";
+import {
+  evaluateGatewayHealthResponse,
+  resolveLocalGatewayUrl,
+} from "./gateway-health";
 import { loadProfiles, resolveProfile, type Profile } from "./profiles";
-import { relaySpoolSummary, resolveRelayStateDir } from "./telemetry-install";
+import {
+  readExistingRelayConfig,
+  relaySpoolSummary,
+  resolveRelayConfigPath,
+  resolveRelayStateDir,
+} from "./telemetry-install";
 
 async function fetchTelemetry(
   state: DoctorState,
@@ -176,6 +186,12 @@ export async function spoolCheck(state: DoctorState): Promise<Check> {
         `\`${doctorCmd(state.options, "relay flush")}\``,
     );
   }
+  if (pending > 0 && last) {
+    fixes.push(
+      `${pending} local spool file(s) are pending with last error ${last}: ` +
+        `run \`${doctorCmd(state.options, "relay doctor")}\` and \`${doctorCmd(state.options, "relay flush")}\``,
+    );
+  }
   let detail =
     `${pending} pending, ${rejected} rejected` +
     (last ? `; last send error ${last}` : "");
@@ -213,4 +229,70 @@ export async function pipelineHealthChecksStep(
     noRun: noRunReason(state.config),
     configPath: state.options.configPath,
   });
+}
+
+async function probeTelemetryEndpoint(
+  state: DoctorState,
+  name: "gateway" | "relay_proxy",
+  url: string,
+): Promise<Check> {
+  try {
+    const [st, body] = await state.probes.httpGet(`${url}/healthz`);
+    if (name === "gateway") {
+      const evaluated = evaluateGatewayHealthResponse(
+        url,
+        st,
+        responseText(body),
+      );
+      return check(
+        "gateway",
+        evaluated.status,
+        evaluated.detail,
+        evaluated.fix,
+        evaluated.extra,
+      );
+    }
+    const ok = st >= 200 && st < 300;
+    return check(
+      name,
+      ok ? "pass" : "fail",
+      ok
+        ? `relay OTLP scrubber proxy at ${url} answers /healthz (HTTP ${st})`
+        : `relay OTLP scrubber proxy at ${url}/healthz returned HTTP ${st}`,
+      ok
+        ? ""
+        : `inspect dev.agent-introspection.relay-proxy or run \`${doctorCmd(state.options, "relay install --proxy")}\``,
+      { url, http_status: st },
+    );
+  } catch (error) {
+    const isGw = name === "gateway";
+    return check(
+      name,
+      "fail",
+      `${isGw ? "telemetry gateway" : "relay OTLP scrubber proxy"} at ${url} is unreachable (${errorName(error)})`,
+      isGw
+        ? `start or reinstall with \`${doctorCmd(state.options, "gateway install --service")}\` and inspect dev.agent-introspection.gateway.err.log`
+        : `start or reinstall with \`${doctorCmd(state.options, "relay install --proxy")}\``,
+      { url },
+    );
+  }
+}
+
+export async function telemetryServiceChecks(
+  state: DoctorState,
+): Promise<Check[]> {
+  const { home, environ } = state.probes.harness;
+  const relay = readExistingRelayConfig(resolveRelayConfigPath(home, environ));
+  const checks: Check[] = [];
+  if (!state.config.machine.additional) {
+    const gwUrl = resolveLocalGatewayUrl(home, relay);
+    if (gwUrl !== null) {
+      checks.push(await probeTelemetryEndpoint(state, "gateway", gwUrl));
+    }
+  }
+  const proxyUrl = relay?.proxyEndpoint;
+  if (proxyUrl) {
+    checks.push(await probeTelemetryEndpoint(state, "relay_proxy", proxyUrl));
+  }
+  return checks;
 }
