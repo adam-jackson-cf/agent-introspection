@@ -1,6 +1,10 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import {
+  renderSharedLaunchdPlist,
+  renderSharedSystemdUnit,
+} from "../core/service-unit";
 import { loadRuntimeAsset } from "./runtime-assets";
 import { RELAY_BUNDLE } from "./runtime-constants";
 import { resolveRelayConfigPath } from "./telemetry-install-config";
@@ -16,7 +20,6 @@ import {
   resolveJsRuntime,
   runCommandSync,
   safeRealpath,
-  shlexQuote,
   whichBinary,
   writeManagedFile,
   type CommandRunner,
@@ -51,37 +54,12 @@ export function renderLaunchdPlist(
   logDir: string,
   env?: Readonly<Record<string, string>> | null,
 ): string {
-  const argsXml = programArgs
-    .map((arg) => `        <string>${arg}</string>`)
-    .join("\n");
-  let envBlock = "";
-  if (env && Object.keys(env).length > 0) {
-    const pairs = Object.keys(env)
-      .sort()
-      .map(
-        (key) =>
-          `        <key>${key}</key>\n        <string>${env[key]}</string>`,
-      )
-      .join("\n");
-    envBlock = `    <key>EnvironmentVariables</key>\n    <dict>\n${pairs}\n    </dict>\n`;
-  }
-  return (
-    '<?xml version="1.0" encoding="UTF-8"?>\n' +
-    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" ' +
-    '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n' +
-    '<plist version="1.0">\n' +
-    "<dict>\n" +
-    `    <key>Label</key>\n    <string>${label}</string>\n` +
-    envBlock +
-    `    <key>ProgramArguments</key>\n    <array>\n${argsXml}\n    </array>\n` +
-    "    <key>RunAtLoad</key>\n    <true/>\n" +
-    "    <key>KeepAlive</key>\n    <true/>\n" +
-    "    <key>ThrottleInterval</key>\n    <integer>5</integer>\n" +
-    `    <key>StandardOutPath</key>\n    <string>${join(logDir, `${label}.out.log`)}</string>\n` +
-    `    <key>StandardErrorPath</key>\n    <string>${join(logDir, `${label}.err.log`)}</string>\n` +
-    "</dict>\n" +
-    "</plist>\n"
-  );
+  return renderSharedLaunchdPlist({
+    label,
+    programArgs,
+    logDir,
+    ...(env !== undefined ? { env } : {}),
+  });
 }
 
 export function renderSystemdUnit(
@@ -89,25 +67,11 @@ export function renderSystemdUnit(
   execStart: readonly string[],
   env?: Readonly<Record<string, string>> | null,
 ): string {
-  const cmd = execStart.map((part) => shlexQuote(part)).join(" ");
-  const envEntries = env ? Object.keys(env).sort() : [];
-  const envLines = envEntries.map((key) => `Environment="${key}=${env![key]}"`);
-  return [
-    "[Unit]",
-    `Description=${description}`,
-    "After=network-online.target",
-    "",
-    "[Service]",
-    "Type=simple",
-    ...envLines,
-    `ExecStart=${cmd}`,
-    "Restart=on-failure",
-    "RestartSec=3",
-    "",
-    "[Install]",
-    "WantedBy=default.target",
-    "",
-  ].join("\n");
+  return renderSharedSystemdUnit({
+    description,
+    execStart,
+    ...(env !== undefined ? { env } : {}),
+  });
 }
 
 export function activateServiceUnit(

@@ -1,4 +1,20 @@
 SELECT
+    src.event_id,
+    src.schema,
+    src.event_type,
+    src.ts,
+    src.harness,
+    src.harness_version,
+    src.host_id,
+    src.session_id,
+    src.root_session_id,
+    src.turn_id,
+    src.workdir,
+    src.source_mode,
+    src.payload_json,
+    src.loaded_at
+FROM (
+SELECT
     coalesce(
         nullIf(attributes_string['agent_introspection.event_id'], ''),
         nullIf(JSONExtractString(body, 'event_id'), ''),
@@ -10,6 +26,7 @@ SELECT
     JSONExtractString(body, 'harness') AS harness,
     JSONExtractString(body, 'harness_version') AS harness_version,
     JSONExtractString(body, 'host_id') AS host_id,
+    JSONExtractString(body, 'session_id') AS raw_body_session_id,
     coalesce(
         nullIf(JSONExtractString(body, 'session_id'), ''),
         nullIf(attributes_string['session.id'], ''),
@@ -254,6 +271,7 @@ SELECT
 FROM signoz_logs.distributed_logs_v2
 WHERE resources_string['service.name'] = 'agent-introspection-canonical'
     AND attributes_string['agent_introspection.schema'] = 'agent-introspection/1'
-    AND JSONExtractString(body, 'schema') = 'agent-introspection/1'
-    AND NOT startsWith(JSONExtractString(body, 'session_id'), 'e2e-rollout-')
     AND ({window})
+) AS src
+WHERE src.schema = 'agent-introspection/1'
+    AND src.raw_body_session_id NOT LIKE 'e2e-rollout-%'

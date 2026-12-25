@@ -1,7 +1,8 @@
 import {
+  CREDENTIAL_FLAG_ARG_RE,
   HIGH_CONFIDENCE_SECRET_KINDS,
-  SECRET_EXPOSURE_KINDS,
   detectExposureKinds,
+  detectSecretKinds,
   redactCoreSecrets,
   redactHomePaths,
   redactOpaqueTokens,
@@ -90,10 +91,7 @@ function defaultWarn(message: string): void {
 }
 
 function secretKinds(text: string, includeEmails: boolean): string[] {
-  const kinds = detectExposureKinds(text);
-  return includeEmails
-    ? kinds
-    : kinds.filter((k) => SECRET_EXPOSURE_KINDS.has(k));
+  return detectSecretKinds(text, includeEmails);
 }
 
 function sortJsonValue(value: unknown): unknown {
@@ -231,7 +229,18 @@ function aggressiveScrubLeaf(
     return aggressiveScrubString(value, key, state);
   }
   if (Array.isArray(value)) {
-    return value.map((item) => aggressiveScrubLeaf(item, key, state));
+    return value.map((item, idx) => {
+      const prev = idx > 0 ? value[idx - 1] : null;
+      if (
+        typeof item === "string" &&
+        typeof prev === "string" &&
+        (CREDENTIAL_FLAG_ARG_RE.test(prev) || prev === "-p" || prev === "-a")
+      ) {
+        recordScrub(state, true, ["credential_flag"]);
+        return REDACTED_EGRESS;
+      }
+      return aggressiveScrubLeaf(item, key, state);
+    });
   }
   if (value !== null && typeof value === "object") {
     const out: Record<string, unknown> = {};
@@ -282,18 +291,25 @@ function verifyAndSerialize(
   ];
 }
 
-/** Recursively sanitize a payload and run a fail-closed post-serialization canary. */
-export function sanitizePayload(
+export function sanitizePayloadWithJson(
   value: unknown,
   options: SanitizePayloadOptions = {},
-): [unknown, EgressAudit] {
-  const [sanitized, , audit] = verifyAndSerialize(
+): { value: unknown; json: string; audit: EgressAudit } {
+  const [sanitized, serialized, audit] = verifyAndSerialize(
     value,
     options.includeEmails ?? false,
     options.warn ?? defaultWarn,
     options.dumps ?? ((obj) => canonicalJsonStringify(obj, { sortKeys: true })),
   );
-  return [sanitized, audit];
+  return { value: sanitized, json: serialized, audit };
+}
+
+export function sanitizePayload(
+  value: unknown,
+  options: SanitizePayloadOptions = {},
+): [unknown, EgressAudit] {
+  const result = sanitizePayloadWithJson(value, options);
+  return [result.value, result.audit];
 }
 
 /** Sanitize a payload and return its verified JSON string and audit summary. */

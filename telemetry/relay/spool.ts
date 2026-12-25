@@ -4,13 +4,9 @@
  */
 
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
 import {
-  closeSync,
-  constants,
   existsSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -51,14 +47,17 @@ import {
   scrubOtlpLogsProtobuf,
   scrubOtlpTracesJson,
   scrubOtlpTracesProtobuf,
+  upsertOtlpJsonAttr,
 } from "../protocol/otlp-scrub";
 import { sha256Hex } from "../protocol/metadata";
+import { acquireFlushLock, randomHex } from "./spool-lock";
+
+export { acquireFlushLock };
 
 export const MAX_BATCH_FILES = 50;
 export const MAX_GATEWAY_BATCH_BYTES = 12 * 1024 * 1024;
 export const MAX_SINGLE_ITEM_BYTES = 20 * 1024 * 1024;
 export const DRAIN_BUDGET_MS = 15_000;
-const STALE_LOCK_MS = 60_000;
 
 export interface SpoolState {
   sent_total: Record<string, number>;
@@ -92,10 +91,6 @@ export function rejectedDir(stateDir: string): string {
   return join(stateDir, "spool", "rejected");
 }
 
-function lockFilePath(stateDir: string): string {
-  return join(stateDir, "flush.lock");
-}
-
 function stateFilePath(stateDir: string): string {
   return join(stateDir, "spool-state.json");
 }
@@ -107,7 +102,7 @@ export function atomicWriteFile(
 ): void {
   const dir = join(destination, "..");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const tmp = `${destination}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  const tmp = `${destination}.${process.pid}.${randomHex(4)}.tmp`;
   try {
     writeFileSync(tmp, content, { encoding: "utf8", mode });
     renameSync(tmp, destination);
@@ -137,7 +132,7 @@ export function writeSpoolItem(
     relay_version: TELEMETRY_VERSION,
     payload,
   };
-  const rand = randomBytes(6).toString("hex");
+  const rand = randomHex(6);
   const filename = `${String(nowMs).padStart(14, "0")}-${process.pid}-${rand}.json`;
   const finalPath = join(dir, filename);
   const tmpPath = join(dir, `.${filename}.tmp`);
@@ -172,7 +167,7 @@ export function quarantineSpoolItem(
     relay_version: TELEMETRY_VERSION,
     payload,
   };
-  const rand = randomBytes(6).toString("hex");
+  const rand = randomHex(6);
   const finalPath = join(
     dir,
     `${String(nowMs).padStart(14, "0")}-${process.pid}-${rand}.json`,
@@ -268,74 +263,6 @@ export function enforceRingBuffer(
     }
   }
   return evicted;
-}
-
-function isProcessAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-function isLockStale(lockPath: string, nowMs: number): boolean {
-  try {
-    const st = statSync(lockPath);
-    if (nowMs - st.mtimeMs > STALE_LOCK_MS) return true;
-    const raw = readFileSync(lockPath, "utf8");
-    const parsed = JSON.parse(raw) as { pid?: unknown };
-    if (typeof parsed.pid === "number" && !isProcessAlive(parsed.pid)) {
-      return true;
-    }
-    return false;
-  } catch {
-    return true;
-  }
-}
-
-export function acquireFlushLock(
-  stateDir: string,
-  nowMs = Date.now(),
-): (() => void) | null {
-  mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  const lockPath = lockFilePath(stateDir);
-  const body = `${JSON.stringify({ pid: process.pid, ts: nowMs })}\n`;
-
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const fd = openSync(
-        lockPath,
-        constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY,
-        0o600,
-      );
-      try {
-        writeFileSync(fd, body, "utf8");
-      } finally {
-        closeSync(fd);
-      }
-      return () => {
-        try {
-          unlinkSync(lockPath);
-        } catch {
-          // ignore unlock race
-        }
-      };
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") return null;
-      if (attempt === 0 && isLockStale(lockPath, nowMs)) {
-        try {
-          unlinkSync(lockPath);
-        } catch {
-          return null;
-        }
-        continue;
-      }
-      return null;
-    }
-  }
-  return null;
 }
 
 function parseSentTotals(rawSent: unknown): Record<string, number> {
@@ -615,20 +542,6 @@ function buildDirectOtlpHookLogs(
     ],
   };
   return Buffer.from(JSON.stringify(doc), "utf8");
-}
-
-function upsertOtlpJsonAttr(
-  attrs: Array<Record<string, unknown>>,
-  key: string,
-  value: Record<string, unknown>,
-): void {
-  for (const item of attrs) {
-    if (item["key"] === key) {
-      item["value"] = value;
-      return;
-    }
-  }
-  attrs.push({ key, value });
 }
 
 function enrichDirectAgySpan(

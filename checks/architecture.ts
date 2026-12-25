@@ -76,10 +76,7 @@ function isTelemetryTestFile(filePath: string): boolean {
 
 function isAllowedCoreExternal(repoRelTarget: string): boolean {
   const clean = repoRelTarget.replace(/\.ts$/, "");
-  return (
-    clean.startsWith("telemetry/protocol/") ||
-    clean === "dashboard/server/trend-classifier"
-  );
+  return clean.startsWith("telemetry/protocol/");
 }
 
 interface PackageEdgeInput {

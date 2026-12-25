@@ -5,7 +5,6 @@ import {
   ATTRIBUTED_BUCKET_CLASSES,
   DEFAULT_BUCKET_CLASS,
   isActivityCategory,
-  isHarness,
   UNBUCKETED_VIEWS,
   WINDOW_MODES,
   type BucketClass,
@@ -24,7 +23,6 @@ import {
   displayHarnessLabel,
   HarnessSelector,
   HoverTip,
-  ViewContext,
   isPlainClick,
 } from "./components";
 import {
@@ -36,7 +34,6 @@ import {
   presetsForView,
   toInput,
 } from "./app-state";
-import { DayRangeContext } from "./charts";
 import { bucketClassLabel, fmtMs, shortTime, windowModeLabel } from "./format";
 import {
   CoverageNotice,
@@ -49,8 +46,11 @@ import {
 } from "./filter-scope";
 export { CoverageNotice, extractViewTaskScope };
 import { NAV_STAGES, stageOfLocation, VIEWS, type Location } from "./routes";
-import { Glossary } from "./views/glossary";
-import { Session, SessionMissingState } from "./views/session";
+import {
+  GlossaryPageBody,
+  SessionPageBody,
+  ViewPageBody,
+} from "./app-page-bodies";
 
 export type Navigate = (path: string, next: Filters) => void;
 
@@ -1168,62 +1168,6 @@ export function LoadingSkeleton({ hideKpis = false }: { hideKpis?: boolean }) {
   );
 }
 
-const resolveResponseFilters = (
-  viewResponse: ViewResponse,
-  filters: Filters,
-): Filters => {
-  const sameWindow =
-    viewResponse.filters.start === filters.start &&
-    viewResponse.filters.end === filters.end;
-  return {
-    ...viewResponse.filters,
-    ...(sameWindow && filters.range !== undefined
-      ? { range: filters.range }
-      : {}),
-  };
-};
-
-const isInvalidSessionLocation = (harness: string, session: string): boolean =>
-  !harness.trim() || !session.trim() || !isHarness(harness);
-
-function SessionPageBody(props: {
-  harness: string;
-  session: string;
-  registry: Registry;
-  filters: Filters;
-  sessionHref: (harness: string, session: string) => string;
-  viewHref: (id: ViewPath, next?: Filters) => string;
-  navigate: Navigate;
-  sessionResponse: SessionResponse | null;
-}) {
-  const invalidSession = isInvalidSessionLocation(props.harness, props.session);
-  if (!invalidSession && !props.sessionResponse) return null;
-  return (
-    <ViewContext.Provider
-      value={{
-        registry: props.registry,
-        contributions: {},
-        filters: props.filters,
-        sessionHref: props.sessionHref,
-        minRateN: 0,
-        viewHref: props.viewHref,
-        navigate: props.navigate,
-        errors: {},
-      }}
-    >
-      {invalidSession ? (
-        <SessionMissingState
-          harness={props.harness}
-          session={props.session}
-          registry={props.registry}
-        />
-      ) : (
-        <Session response={props.sessionResponse!} />
-      )}
-    </ViewContext.Provider>
-  );
-}
-
 export function PageBody(props: {
   location: Location;
   registry: Registry | null;
@@ -1240,52 +1184,28 @@ export function PageBody(props: {
   const { viewResponse, sessionResponse } = props;
   if (!registry) return null;
   if (location.kind === "view" && viewResponse) {
-    const responseFilters = resolveResponseFilters(viewResponse, filters);
     return (
-      <ViewContext.Provider
-        value={{
-          registry,
-          contributions: viewResponse.contributions,
-          errors: viewResponse.errors,
-          filters: responseFilters,
-          sessionHref,
-          minRateN: viewResponse.thresholds.minRateN,
-          viewHref,
-          navigate,
-          coverage: viewResponse.coverage,
-          datasetStatus: viewResponse.datasetStatus,
-          taskScope: extractViewTaskScope(viewResponse.data),
-        }}
-      >
-        <DayRangeContext.Provider value={responseFilters}>
-          {location.detail ? (
-            <location.detail.component data={viewResponse.data} />
-          ) : (
-            <location.view.component
-              data={viewResponse.data}
-              filterSlot={props.filterSlot}
-            />
-          )}
-        </DayRangeContext.Provider>
-      </ViewContext.Provider>
+      <ViewPageBody
+        location={location}
+        registry={registry}
+        filters={filters}
+        sessionHref={sessionHref}
+        viewHref={viewHref}
+        navigate={navigate}
+        viewResponse={viewResponse}
+        filterSlot={props.filterSlot}
+      />
     );
   }
   if (location.kind === "glossary") {
     return (
-      <ViewContext.Provider
-        value={{
-          registry,
-          contributions: {},
-          filters,
-          sessionHref,
-          minRateN: 0,
-          viewHref,
-          navigate,
-          errors: {},
-        }}
-      >
-        <Glossary registry={registry} />
-      </ViewContext.Provider>
+      <GlossaryPageBody
+        registry={registry}
+        filters={filters}
+        sessionHref={sessionHref}
+        viewHref={viewHref}
+        navigate={navigate}
+      />
     );
   }
   if (location.kind === "session") {

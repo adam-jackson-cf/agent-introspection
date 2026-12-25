@@ -14,6 +14,28 @@ import { dashboardPort } from "./clickhouse";
 
 const DEFAULT_HOST = "127.0.0.1";
 
+function hasInvalidHostChar(host: string): boolean {
+  for (let i = 0; i < host.length; i += 1) {
+    const code = host.charCodeAt(i);
+    if (
+      code <= 0x20 ||
+      code === 0x7f ||
+      code === 0x2f ||
+      code === 0x5c ||
+      code === 0x40
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isOriginFormPath(path: string): boolean {
+  return (
+    path.startsWith("/") && !path.startsWith("//") && !path.startsWith("/\\")
+  );
+}
+
 function toWebHeaders(raw: http.IncomingHttpHeaders): Headers {
   const headers = new Headers();
   for (const [key, val] of Object.entries(raw)) {
@@ -26,10 +48,51 @@ function toWebHeaders(raw: http.IncomingHttpHeaders): Headers {
   return headers;
 }
 
+function sendJsonError(
+  res: http.ServerResponse,
+  status: number,
+  error: string,
+): void {
+  if (res.headersSent) return;
+  res.writeHead(status, {
+    ...securityHeaders,
+    "cache-control": "no-store",
+    "content-type": "application/json; charset=utf-8",
+  });
+  res.end(JSON.stringify({ error }));
+}
+
+export function buildWebRequest(
+  req: Pick<http.IncomingMessage, "headers" | "url" | "method">,
+  signal?: AbortSignal,
+): Request | { status: number; error: string } {
+  const rawHost = req.headers.host;
+  if (typeof rawHost !== "string" || rawHost.trim() === "") {
+    return { status: 403, error: "untrusted host or origin" };
+  }
+  const host = rawHost.trim();
+  const path = req.url ?? "/";
+  if (hasInvalidHostChar(host) || !isOriginFormPath(path)) {
+    return { status: 400, error: "bad request" };
+  }
+  try {
+    const url = new URL(path, `http://${host}`);
+    const headers = toWebHeaders(req.headers);
+    return new Request(url, {
+      method: req.method ?? "GET",
+      headers,
+      ...(signal ? { signal } : {}),
+    });
+  } catch {
+    return { status: 400, error: "bad request" };
+  }
+}
+
 export async function startNodeDashboard(options?: {
   host?: string;
   port?: number;
   assetsDir?: string;
+  allowedHosts?: readonly string[];
 }): Promise<{
   server: http.Server;
   port: number;
@@ -40,28 +103,29 @@ export async function startNodeDashboard(options?: {
     options?.host ??
     process.env["INTROSPECTION_DASHBOARD_HOST"] ??
     DEFAULT_HOST;
-  const port = options?.port ?? dashboardPort();
+  const requestedPort = options?.port ?? dashboardPort();
   const assetsDir =
     options?.assetsDir ?? dirname(fileURLToPath(import.meta.url));
   const assets = await loadAssets(securityHeaders, assetsDir);
-  const app = createApp({ assets, port });
+  let actualPort = requestedPort;
+  const app = createApp({
+    assets,
+    host,
+    ...(options?.allowedHosts ? { allowedHosts: options.allowedHosts } : {}),
+    port: () => actualPort,
+  });
 
   const server = http.createServer((req, res) => {
     const controller = new AbortController();
     req.once("close", () => {
       if (!res.writableEnded) controller.abort();
     });
-    const path = req.url ?? "/";
-    const requestHost = req.headers.host ?? `${DEFAULT_HOST}:${port}`;
-    const url = new URL(path, `http://${DEFAULT_HOST}:${port}`);
-    const headers = toWebHeaders(req.headers);
-    if (!headers.has("host")) headers.set("host", requestHost);
-    const webRequest = new Request(url, {
-      method: req.method ?? "GET",
-      headers,
-      signal: controller.signal,
-    });
-    app(webRequest)
+    const built = buildWebRequest(req, controller.signal);
+    if (!(built instanceof Request)) {
+      sendJsonError(res, built.status, built.error);
+      return;
+    }
+    app(built)
       .then(async (response) => {
         const outHeaders: Record<string, string> = {};
         response.headers.forEach((v, k) => {
@@ -75,26 +139,23 @@ export async function startNodeDashboard(options?: {
         res.end(body);
       })
       .catch(() => {
-        if (!res.headersSent) {
-          res.writeHead(500, {
-            "content-type": "application/json; charset=utf-8",
-          });
-          res.end(JSON.stringify({ error: "internal error" }));
-        }
+        sendJsonError(res, 500, "internal error");
       });
   });
 
   server.requestTimeout = 120_000;
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
-    server.listen(port, host, () => {
+    server.listen(requestedPort, host, () => {
       server.removeListener("error", reject);
+      const addr = server.address();
+      if (typeof addr === "object" && addr) {
+        actualPort = addr.port;
+      }
       resolve();
     });
   });
 
-  const addr = server.address();
-  const actualPort = typeof addr === "object" && addr ? addr.port : port;
   void app(
     new Request(`http://${DEFAULT_HOST}:${actualPort}/api/registry`, {
       headers: { host: `${DEFAULT_HOST}:${actualPort}` },

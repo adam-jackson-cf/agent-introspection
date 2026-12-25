@@ -35,6 +35,8 @@ export const DASHBOARD_SQL_FILES = [
   "dashboard/server/views.ts",
   "dashboard/server/pipeline.ts",
 ] as const;
+export const DASHBOARD_VIEWS_DIR = "dashboard/server/views";
+export const DASHBOARD_PIPELINE_DIR = "dashboard/server/pipeline";
 export const DIAGNOSIS_DIR = "packages/diagnosis";
 export const FACTS_DIR = "packages/facts";
 
@@ -280,17 +282,16 @@ function listDirFiles(
     .map((name) => join(dirPath, name));
 }
 
+const isSourceTs = (name: string): boolean =>
+  name.endsWith(".ts") && !TEST_FILE_RE.test(name);
+
 export function defaultPaths(): string[] {
   return [
     ...DASHBOARD_SQL_FILES,
-    ...listDirFiles(
-      DIAGNOSIS_DIR,
-      (name) => name.endsWith(".ts") && !TEST_FILE_RE.test(name),
-    ),
-    ...listDirFiles(
-      FACTS_DIR,
-      (name) => name.endsWith(".ts") && !TEST_FILE_RE.test(name),
-    ),
+    ...listDirFiles(DASHBOARD_VIEWS_DIR, isSourceTs),
+    ...listDirFiles(DASHBOARD_PIPELINE_DIR, isSourceTs),
+    ...listDirFiles(DIAGNOSIS_DIR, isSourceTs),
+    ...listDirFiles(FACTS_DIR, isSourceTs),
   ];
 }
 

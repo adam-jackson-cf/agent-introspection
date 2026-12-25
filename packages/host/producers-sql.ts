@@ -297,11 +297,16 @@ export async function collect(
   for (const family of KEY_FAMILIES) {
     keys[family] = { names: [], distinct: 0, dropped: 0 };
   }
-  for (const source of SOURCES) {
-    Object.assign(keys, await queryKeyLists(run, source, service, days, limit));
+  const [sourceKeys, spanRows, eventRows] = await Promise.all([
+    Promise.all(
+      SOURCES.map((source) => queryKeyLists(run, source, service, days, limit)),
+    ),
+    queryRows(run, spanNamesSql(service, days, limit)),
+    queryRows(run, eventNamesSql(service, days, limit)),
+  ]);
+  for (const part of sourceKeys) {
+    Object.assign(keys, part);
   }
-  const spanRows = await queryRows(run, spanNamesSql(service, days, limit));
-  const eventRows = await queryRows(run, eventNamesSql(service, days, limit));
   return Object.freeze({
     span_names: buildNameList(spanRows),
     event_names: buildNameList(eventRows),

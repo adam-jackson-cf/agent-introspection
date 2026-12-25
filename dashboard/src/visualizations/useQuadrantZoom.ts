@@ -53,16 +53,14 @@ export function resolveActiveQuadrantDomains(opts: {
   };
 }
 
-function svgPoint(
-  svg: SVGSVGElement | null,
+function svgPointFromRect(
+  rect: DOMRect | null,
   clientX: number,
   clientY: number,
   svgW: number,
   svgH: number,
 ): { x: number; y: number } | null {
-  if (!svg) return null;
-  const rect = svg.getBoundingClientRect();
-  if (rect.width <= 0 || rect.height <= 0) return null;
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
   return {
     x: ((clientX - rect.left) / rect.width) * svgW,
     y: ((clientY - rect.top) / rect.height) * svgH,
@@ -88,6 +86,13 @@ export function useQuadrantZoom(opts: {
   const [customBox, setCustomBox] = useState<ZoomBox | null>(null);
   const [drag, setDrag] = useState<DragBox | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const rectRef = useRef<DOMRect | null>(null);
+
+  const measureRect = (): DOMRect | null => {
+    const rect = svgRef.current?.getBoundingClientRect() ?? null;
+    rectRef.current = rect;
+    return rect;
+  };
 
   const isManualZoom = customBox !== null || zoomStep > 0;
   const zoomLabel = customBox
@@ -123,16 +128,26 @@ export function useQuadrantZoom(opts: {
     hoveredId: string | null;
     onVoronoiHover: (id: string | null) => void;
   }) => ({
+    onPointerEnter: () => {
+      measureRect();
+    },
     onPointerDown: (e: PointerEvent<SVGSVGElement>) => {
       if (e.button !== 0 || pointCount === 0) return;
       if ((e.target as Element).closest(".qs-dot-group")) return;
-      const raw = svgPoint(svgRef.current, e.clientX, e.clientY, svgW, svgH);
+      const raw = svgPointFromRect(
+        measureRect(),
+        e.clientX,
+        e.clientY,
+        svgW,
+        svgH,
+      );
       if (raw && insideBounds(raw, bounds)) {
         setDrag({ x0: raw.x, y0: raw.y, x1: raw.x, y1: raw.y });
       }
     },
     onPointerMove: (e: PointerEvent<SVGSVGElement>) => {
-      const raw = svgPoint(svgRef.current, e.clientX, e.clientY, svgW, svgH);
+      const rect = rectRef.current ?? measureRect();
+      const raw = svgPointFromRect(rect, e.clientX, e.clientY, svgW, svgH);
       if (!raw) return;
       if (drag) {
         const x1 = Math.max(bounds.left, Math.min(bounds.right, raw.x));
@@ -162,6 +177,7 @@ export function useQuadrantZoom(opts: {
       }
     },
     onPointerLeave: () => {
+      rectRef.current = null;
       cfg.onVoronoiHover(null);
     },
     onPointerUp: () => {

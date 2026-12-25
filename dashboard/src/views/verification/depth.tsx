@@ -9,17 +9,16 @@ import {
   unavailableDataset,
   useView,
 } from "../../components";
-import {
-  compareNullableNumber,
-  fmtCount,
-  fmtPct,
-  maybe,
-  num,
-  plural,
-} from "../../format";
+import { fmtCount, fmtPct, maybe, num, plural } from "../../format";
 import { buildDepthTierRows, type DepthTierRow } from "./model";
-
-type DepthSortKey = "label" | "sharePct" | "correctedRate";
+import {
+  buildDiffCohorts,
+  compareDepthRows,
+  CorrectedReadoutBar,
+  DepthTierRowItem,
+  DiffCohortRowItem,
+  type DepthSortKey,
+} from "./depth-parts";
 
 const DEPTH_GUIDE = (
   <ul className="popover-bullets">
@@ -192,57 +191,6 @@ function SortHeaderButton({
   );
 }
 
-function CorrectedCell({
-  rate,
-  n,
-  den,
-  minRateN,
-}: {
-  rate: number | null;
-  n: number;
-  den: number;
-  minRateN: number;
-}) {
-  if (den <= 0 || rate === null) {
-    return <div className="verif-rate-cell" />;
-  }
-  const low = den < minRateN;
-  const tip = low
-    ? `${fmtCount(n)} of ${fmtCount(den)} Jev-labelled follow-ups triggered a correction (low sample: < ${minRateN}).`
-    : `${fmtCount(n)} of ${fmtCount(den)} Jev-labelled follow-ups triggered a correction.`;
-  return (
-    <div className="verif-rate-cell">
-      <HoverTip align="right" tip={tip}>
-        <span className={low ? "verif-rate-main is-low" : "verif-rate-main"}>
-          {fmtPct(rate)}
-          {low && (
-            <span className="verif-low-mark" aria-label="low sample">
-              ◇
-            </span>
-          )}
-        </span>
-      </HoverTip>
-      <span className="verif-rate-sub">
-        {fmtCount(n)} / {fmtCount(den)} labelled
-      </span>
-    </div>
-  );
-}
-
-function compareDepthRows(
-  a: DepthTierRow,
-  b: DepthTierRow,
-  key: DepthSortKey,
-  dir: "asc" | "desc",
-): number {
-  const mult = dir === "asc" ? 1 : -1;
-  if (key === "label") return a.label.localeCompare(b.label) * mult;
-  if (key === "correctedRate") {
-    return compareNullableNumber(a.correctedRate, b.correctedRate, dir);
-  }
-  return (a.sharePct - b.sharePct) * mult;
-}
-
 function DepthTiersPanel({
   rows,
   totalAbandonedRed,
@@ -315,29 +263,11 @@ function DepthTiersPanel({
                 </span>
               )}
             </div>
-            <div className="pm-readout" aria-live="polite">
-              {activeTier ? (
-                <span className="pm-readout-live">
-                  <strong>{activeTier.label}</strong>
-                  <span className="pm-sep">·</span>
-                  <span>
-                    {fmtPct(activeTier.sharePct)} ({fmtCount(activeTier.tasks)}{" "}
-                    / {fmtCount(totalEdited)} edited)
-                  </span>
-                  <span className="pm-sep">·</span>
-                  <span>
-                    {activeTier.correctedDen > 0 &&
-                    activeTier.correctedRate !== null
-                      ? `${fmtPct(activeTier.correctedRate)} corrected (${fmtCount(activeTier.correctedN)} / ${fmtCount(activeTier.correctedDen)} labelled)`
-                      : "0 labelled follow-ups"}
-                  </span>
-                </span>
-              ) : (
-                <span className="pm-readout-hint">
-                  Hover or click any tier to inspect
-                </span>
-              )}
-            </div>
+            <CorrectedReadoutBar
+              item={activeTier}
+              total={totalEdited}
+              emptyHint="Hover or click any tier to inspect"
+            />
           </div>
           <div className="verif-depth-layout">
             <DepthDonut
@@ -405,65 +335,16 @@ function DepthTiersPanel({
                   />
                 </div>
               </div>
-              {sorted.map((tier) => {
-                const isHot = activeDepth === tier.depth;
-                return (
-                  <div
-                    key={tier.depth}
-                    role="row"
-                    className={
-                      isHot ? "verif-tier-row active" : "verif-tier-row"
-                    }
-                    onMouseEnter={() => setActiveDepth(tier.depth)}
-                    onMouseLeave={() => setActiveDepth(null)}
-                  >
-                    <div className="verif-tier-label" role="cell">
-                      <i
-                        className="verif-card-swatch"
-                        style={{ background: tier.color }}
-                        aria-hidden="true"
-                      />
-                      <HoverTip align="left" underline tip={tier.desc}>
-                        <span tabIndex={0}>{tier.label}</span>
-                      </HoverTip>
-                    </div>
-                    <div className="verif-rate-cell" role="cell">
-                      <span className="verif-rate-main">
-                        {fmtPct(tier.sharePct)}
-                      </span>
-                      <span className="verif-rate-sub">
-                        {plural(tier.tasks, "task")}
-                      </span>
-                    </div>
-                    <div className="verif-tier-bar-wrap" role="cell">
-                      <div
-                        className="aa-scale-track"
-                        title={`${tier.label}: ${fmtCount(tier.tasks)} of ${plural(totalEdited, "edited task")} (${fmtPct(tier.sharePct)})`}
-                      >
-                        <span
-                          className="aa-scale-tick"
-                          style={{ left: "50%" }}
-                        />
-                        <span
-                          className="aa-scale-bar"
-                          style={{
-                            width: `${Math.min(100, Math.max(0, tier.sharePct))}%`,
-                            background: tier.color,
-                          }}
-                        />
-                      </div>
-                    </div>
-                    <div role="cell">
-                      <CorrectedCell
-                        rate={tier.correctedRate}
-                        n={tier.correctedN}
-                        den={tier.correctedDen}
-                        minRateN={minRateN}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+              {sorted.map((tier) => (
+                <DepthTierRowItem
+                  key={tier.depth}
+                  tier={tier}
+                  totalEdited={totalEdited}
+                  minRateN={minRateN}
+                  isHot={activeDepth === tier.depth}
+                  onHover={setActiveDepth}
+                />
+              ))}
             </div>
           </div>
           <div className="verif-panel-foot">
@@ -501,42 +382,7 @@ function DiffAdoptionPanel({
     unavailableDataset(view, "vcs_diff") !== null ||
     failedSources(view.errors, "vcs_diff").length > 0;
   const [activeCohortFlag, setActiveCohortFlag] = useState<number | null>(null);
-  const byFlag = new Map(
-    rows.map((row) => [num(row["post_edit_vcs_diff"]) === 1 ? 1 : 0, row]),
-  );
-  const total = rows.reduce((sum, row) => sum + num(row["tasks"]), 0);
-  const cohorts = [
-    {
-      flag: 1,
-      label: "Diff checked",
-      color: "var(--color-cat-1)",
-      desc: "Source-editing tasks that ran a version-control diff check after the final edit (higher adoption is better ↑).",
-    },
-    {
-      flag: 0,
-      label: "No diff check",
-      color: "var(--color-axis)",
-      desc: "Source-editing tasks that finished without a recorded post-edit VCS diff command.",
-    },
-  ].map((c) => {
-    const row = byFlag.get(c.flag);
-    const tasks = row ? num(row["tasks"]) : 0;
-    const sharePct =
-      row && maybe(row["share_rate"]) !== null
-        ? maybe(row["share_rate"])!
-        : total > 0
-          ? (tasks / total) * 100
-          : 0;
-    return {
-      ...c,
-      tasks,
-      sharePct,
-      correctedRate: row ? maybe(row["corrected_rate"]) : null,
-      correctedN: row ? num(row["corrected_n"]) : 0,
-      correctedDen: row ? num(row["corrected_den"]) : 0,
-      abandonedRed: row ? num(row["abandoned_red_verify"]) : 0,
-    };
-  });
+  const { cohorts, total } = buildDiffCohorts(rows);
   const activeCohort = cohorts.find((c) => c.flag === activeCohortFlag);
   const ceilingMinN = Math.max(DEFAULT_CEILING_MIN_N, minRateN);
   const corrMax = stableRateCeiling(
@@ -598,29 +444,11 @@ function DiffAdoptionPanel({
                 </span>
               )}
             </div>
-            <div className="pm-readout" aria-live="polite">
-              {activeCohort ? (
-                <span className="pm-readout-live">
-                  <strong>{activeCohort.label}</strong>
-                  <span className="pm-sep">·</span>
-                  <span>
-                    {fmtPct(activeCohort.sharePct)} (
-                    {fmtCount(activeCohort.tasks)} / {fmtCount(total)} edited)
-                  </span>
-                  <span className="pm-sep">·</span>
-                  <span>
-                    {activeCohort.correctedDen > 0 &&
-                    activeCohort.correctedRate !== null
-                      ? `${fmtPct(activeCohort.correctedRate)} corrected (${fmtCount(activeCohort.correctedN)} / ${fmtCount(activeCohort.correctedDen)} labelled)`
-                      : "0 labelled follow-ups"}
-                  </span>
-                </span>
-              ) : (
-                <span className="pm-readout-hint">
-                  Hover or click any cohort to inspect
-                </span>
-              )}
-            </div>
+            <CorrectedReadoutBar
+              item={activeCohort}
+              total={total}
+              emptyHint="Hover or click any cohort to inspect"
+            />
           </div>
           <div className="verif-diff-block">
             <div className="aa-whole-comp">
@@ -694,80 +522,15 @@ function DiffAdoptionPanel({
                   </HoverTip>
                 </div>
               </div>
-              {cohorts.map((c) => {
-                const barWidth =
-                  c.correctedRate !== null
-                    ? Math.min(
-                        100,
-                        Math.max(0, (c.correctedRate / corrMax) * 100),
-                      )
-                    : 0;
-                const low = c.correctedDen > 0 && c.correctedDen < minRateN;
-                return (
-                  <div
-                    key={c.flag}
-                    className="verif-diff-row"
-                    role="row"
-                    onMouseEnter={() => setActiveCohortFlag(c.flag)}
-                    onMouseLeave={() => setActiveCohortFlag(null)}
-                  >
-                    <div className="verif-tier-label" role="cell">
-                      <i
-                        className="verif-card-swatch"
-                        style={{ background: c.color }}
-                        aria-hidden="true"
-                      />
-                      <HoverTip align="left" underline tip={c.desc}>
-                        <span tabIndex={0}>{c.label}</span>
-                      </HoverTip>
-                    </div>
-                    <div className="verif-rate-cell" role="cell">
-                      <span className="verif-rate-main">
-                        {plural(c.tasks, "task")}
-                      </span>
-                    </div>
-                    <div role="cell">
-                      <div
-                        className="aa-scale-track"
-                        title={`${c.label}: ${fmtPct(c.correctedRate)} corrected (${fmtCount(c.correctedN)} / ${fmtCount(c.correctedDen)} labelled follow-ups)`}
-                      >
-                        <span
-                          className="aa-scale-tick"
-                          style={{ left: "50%" }}
-                        />
-                        {c.correctedRate !== null && (
-                          <span
-                            className="aa-scale-bar"
-                            style={{
-                              width: `${barWidth}%`,
-                              background: c.color,
-                              opacity: low ? 0.55 : 0.9,
-                            }}
-                          />
-                        )}
-                      </div>
-                    </div>
-                    <div role="cell">
-                      <CorrectedCell
-                        rate={c.correctedRate}
-                        n={c.correctedN}
-                        den={c.correctedDen}
-                        minRateN={minRateN}
-                      />
-                    </div>
-                    <div
-                      role="cell"
-                      className={
-                        c.abandonedRed > 0
-                          ? "verif-abandoned-num is-alert"
-                          : "verif-abandoned-num is-zero"
-                      }
-                    >
-                      {c.tasks > 0 ? fmtCount(c.abandonedRed) : ""}
-                    </div>
-                  </div>
-                );
-              })}
+              {cohorts.map((c) => (
+                <DiffCohortRowItem
+                  key={c.flag}
+                  cohort={c}
+                  corrMax={corrMax}
+                  minRateN={minRateN}
+                  onHover={setActiveCohortFlag}
+                />
+              ))}
             </div>
           </div>
           <div className="verif-panel-foot">

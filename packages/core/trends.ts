@@ -6,7 +6,7 @@ import {
   type ClassifyTrendOptions,
   type TrendClassification,
   type TrendDailyPoint,
-} from "../../dashboard/server/trend-classifier";
+} from "./trend-classifier";
 
 export {
   CONTINUOUS_IMPROVE_REL,
@@ -29,11 +29,13 @@ export {
   SPIKE_RATE_ADD,
   SPIKE_RATE_MEDIAN_DRIFT_MAX,
   SPIKE_RATE_MULT,
+  TREND_STATES,
   classifyTrend,
   classifyTrendWindows,
   erfc,
   mannKendallTest,
   selectActiveDayWindows,
+  selectCalendarWindows,
   theilSenSlope,
   weightedRatioInterval,
   wilsonInterval,
@@ -42,20 +44,10 @@ export {
   type TrendClassification,
   type TrendDailyPoint,
   type TrendMetricKind,
+  type TrendState,
   type TrendWeightKind,
   type TrendWindowMode,
-} from "../../dashboard/server/trend-classifier";
-
-export const TREND_STATES = [
-  "improving_resolved",
-  "improving_partial",
-  "persistent_flat",
-  "worsening_emerging",
-  "episodic_spike",
-  "insufficient_history",
-] as const;
-
-export type TrendState = (typeof TREND_STATES)[number];
+} from "./trend-classifier";
 
 export const NOT_APPLICABLE_ROUTE = "not_applicable" as const;
 

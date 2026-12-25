@@ -25,7 +25,11 @@ import {
   type QuadrantPoint,
 } from "../../visualizations/QuadrantScatter";
 import { CHART_GUIDES } from "../chart-guides";
-import { harnessSignalAbsence } from "./harness-scorecard";
+import {
+  HARNESS_LENS_COPY as LENS_COPY,
+  harnessSignalAbsence,
+  type SignalId,
+} from "./harness-signal-absence";
 
 type HarnessLens = "execution" | "context";
 
@@ -33,7 +37,7 @@ type PillarDef = {
   id: string;
   label: string;
   shortLabel: string;
-  signal: string;
+  signal: SignalId;
   view: ViewId;
   color: string;
   desc: string;
@@ -158,11 +162,10 @@ function pillarScore(
   rawText: string;
   missingLabel?: string | undefined;
 } {
-  const absence = harnessSignalAbsence(
-    registry,
-    pillar.signal,
-    String(row["harness"] ?? ""),
-  );
+  const raw = String(row["harness"] ?? "");
+  const absence = isHarness(raw)
+    ? harnessSignalAbsence(registry, pillar.signal, raw)
+    : null;
   if (absence)
     return { score: null, rawText: absence.label, missingLabel: absence.label };
   const spec = RATE_PILLAR_SPECS[pillar.id];
@@ -205,6 +208,23 @@ function buildRadarSpokes(
   });
 }
 
+function executionPoint(
+  row: Row,
+  id: string,
+  registry: Registry,
+  minRateN: number,
+): QuadrantPoint | null {
+  if (isHarness(id) && harnessSignalAbsence(registry, "intent.corrected", id))
+    return null;
+  const x = maybe(row["failure_rate"]);
+  const y = maybe(row["assistant_correction_rate"]);
+  if (x === null || y === null) return null;
+  const tasks = num(row["tasks"]);
+  const lowHistory =
+    num(row["assistant_correction_den"]) < minRateN || tasks < minRateN;
+  return { id, label: harnessLabel(id), x, y, tasks, lowHistory };
+}
+
 function toLensPoint(
   row: Row,
   lens: HarnessLens,
@@ -213,28 +233,19 @@ function toLensPoint(
 ): QuadrantPoint | null {
   const id = String(row["harness"] ?? "");
   if (!id) return null;
-  const tasks = num(row["tasks"]);
-  if (lens === "execution") {
-    if (harnessSignalAbsence(registry, id, "intent.corrected") !== null)
-      return null;
-    const x = maybe(row["failure_rate"]);
-    const y = maybe(row["assistant_correction_rate"]);
-    if (x === null || y === null) return null;
-    return {
-      id,
-      label: harnessLabel(id),
-      x,
-      y,
-      tasks,
-      lowHistory:
-        num(row["assistant_correction_den"]) < minRateN || tasks < minRateN,
-    };
-  }
+  if (lens === "execution") return executionPoint(row, id, registry, minRateN);
   const x = maybe(row["cache_cliff_rate"]);
   const y = maybe(row["tokens_per_task"]);
-  return x !== null && y !== null
-    ? { id, label: harnessLabel(id), x, y, tasks, lowHistory: tasks < minRateN }
-    : null;
+  if (x === null || y === null) return null;
+  const tasks = num(row["tasks"]);
+  return {
+    id,
+    label: harnessLabel(id),
+    x,
+    y,
+    tasks,
+    lowHistory: tasks < minRateN,
+  };
 }
 
 function buildLensPoints(
@@ -247,51 +258,6 @@ function buildLensPoints(
     .map((r) => toLensPoint(r, lens, registry, minRateN))
     .filter((p): p is QuadrantPoint => p !== null);
 }
-
-const LENS_COPY = {
-  execution: {
-    aria: "Harnesses vs themes (tool failure rate vs assistant corrections)",
-    xAxis: {
-      label: "Tool failure rate (cleaner right →)",
-      lowerRight: true,
-      format: (v: number) => fmtPct(v),
-      readoutFormat: (v: number) => `${fmtPct(v)} tool fail`,
-    },
-    yAxis: {
-      label: "Assistant corrections (cleaner up ↑)",
-      higherUp: false,
-      format: (v: number) => fmtPct(v),
-      readoutFormat: (v: number) => `${fmtPct(v)} corrections`,
-    },
-    quadrants: {
-      topRight: "Exemplars",
-      topLeft: "Tool drag",
-      bottomRight: "Alignment friction",
-      bottomLeft: "Needs intervention",
-    },
-  },
-  context: {
-    aria: "Harnesses vs themes (cache cliffs vs tokens per task)",
-    xAxis: {
-      label: "Cache cliff rate (cleaner right →)",
-      lowerRight: true,
-      format: (v: number) => fmtPct(v),
-      readoutFormat: (v: number) => `${fmtPct(v)} cache cliffs`,
-    },
-    yAxis: {
-      label: "Tokens per task (leaner up ↑)",
-      higherUp: false,
-      format: (v: number) => fmtTokens(v),
-      readoutFormat: (v: number) => `${fmtTokens(v)}/task`,
-    },
-    quadrants: {
-      topRight: "Lean & cached",
-      topLeft: "Cache churn",
-      bottomRight: "Heavy context",
-      bottomLeft: "Needs intervention",
-    },
-  },
-};
 
 function renderPillarLink(spoke: RadarSpoke, activeValid: Harness | null) {
   const p = PILLARS.find((item) => item.id === spoke.id);

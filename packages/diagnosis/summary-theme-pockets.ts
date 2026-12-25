@@ -2,6 +2,7 @@ import {
   type TrendDailyPoint,
   type TrendWindowMode,
   selectActiveDayWindowsWithAsOf,
+  selectCalendarWindows,
 } from "../core/trends";
 import { compareCodePoint, roundHalfEven } from "./sql";
 import { type RollupTotals, portfolioThemePair } from "./summary-theme-meta";
@@ -32,35 +33,6 @@ export function shiftIsoDate(isoDate: string, deltaDays: number): string {
   return new Date(ms + deltaDays * DAY_MS).toISOString().slice(0, 10);
 }
 
-function isActiveTrendPoint(pt: TrendDailyPoint): boolean {
-  return Number(pt.denominator ?? 0) > 0 || Number(pt.tasks ?? 0) > 0;
-}
-
-function selectCalendarWindowPoints(
-  points: readonly TrendDailyPoint[],
-  recentDays: number,
-  priorDays: number,
-  asOf: string,
-): readonly [TrendDailyPoint[], TrendDailyPoint[]] {
-  const dated = points
-    .filter((pt) => pt.date.length >= 10 && isActiveTrendPoint(pt))
-    .map((pt): readonly [string, TrendDailyPoint] => [pt.date.slice(0, 10), pt])
-    .sort((a, b) => compareCodePoint(a[0], b[0]));
-  if (dated.length === 0) return [[], []];
-  const endMs = Date.parse(`${asOf}T00:00:00.000Z`);
-  const recentStartMs = endMs - (recentDays - 1) * DAY_MS;
-  const priorEndMs = recentStartMs - DAY_MS;
-  const priorStartMs = priorEndMs - (priorDays - 1) * DAY_MS;
-  const recent: TrendDailyPoint[] = [];
-  const prior: TrendDailyPoint[] = [];
-  for (const [isoDay, pt] of dated) {
-    const dayMs = Date.parse(`${isoDay}T00:00:00.000Z`);
-    if (dayMs >= recentStartMs && dayMs <= endMs) recent.push(pt);
-    else if (dayMs >= priorStartMs && dayMs <= priorEndMs) prior.push(pt);
-  }
-  return [recent, prior];
-}
-
 export function selectWindowPoints(
   points: readonly TrendDailyPoint[],
   windowMode: TrendWindowMode,
@@ -75,7 +47,7 @@ export function selectWindowPoints(
       asOf: endIso,
     });
   }
-  return selectCalendarWindowPoints(points, recentDays, priorDays, endIso);
+  return selectCalendarWindows(points, recentDays, priorDays, endIso);
 }
 
 export function bucketPocketSummary(

@@ -1,4 +1,7 @@
 import type { Row } from "../src/contracts";
+import { toNullableCount as numOrNull } from "./record-route";
+
+export { numOrNull };
 
 export const POCKET_MIN_DEN = 10;
 
@@ -16,7 +19,7 @@ type ProjectMetric = {
   rate: number;
 };
 
-const toNum = (value: unknown): number => {
+export const toNum = (value: unknown): number => {
   const parsed = Number(value ?? 0);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 };
@@ -143,12 +146,6 @@ export function buildThemePockets(
 ): Row[] {
   return specs.map((spec) => summarizePocket(spec, rows, minDen));
 }
-
-const numOrNull = (val: unknown): number | null => {
-  if (val === null || val === undefined || val === "") return null;
-  const parsed = Number(val);
-  return Number.isFinite(parsed) ? parsed : null;
-};
 
 const themeUrgency = (state: string): number => {
   if (state === "worsening_emerging") return 0;

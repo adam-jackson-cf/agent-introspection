@@ -7,6 +7,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { xmlEscape } from "../core/service-unit";
 
 export const LABEL = "dev.agent-introspection.sync";
 export const LEGACY_LABEL = "com.adamjackson.agent-introspection.sync";
@@ -71,13 +72,6 @@ export function launchdLogFile(home?: string): string {
 
 export function backupsDir(home?: string): string {
   return join(dirname(logFile(home)), "schedule-backups");
-}
-
-function xmlEscape(text: string): string {
-  return text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
 }
 
 function renderPlistValue(value: PlistValue, indent: string): string {

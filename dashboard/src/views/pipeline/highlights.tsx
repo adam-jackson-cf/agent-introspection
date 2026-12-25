@@ -26,7 +26,7 @@ import {
   type PipelineData,
   type PipelineTab,
 } from "./model";
-import { coverageHref } from "./Coverage";
+import { coverageHref } from "./coverage-model";
 
 export function StatusBadge({
   tone,

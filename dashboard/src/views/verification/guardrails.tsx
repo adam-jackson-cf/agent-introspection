@@ -5,7 +5,7 @@ import {
   type Harness,
   type Row,
 } from "../../contracts";
-import { columnTipFor } from "../../visualizations/column-tips";
+import { SortableTableHead } from "../../visualizations/SortableTableHead";
 import {
   displayHarnessLabel,
   failedSources,
@@ -601,68 +601,6 @@ const cellClass = (col: AuditColumn): string | undefined => {
   return undefined;
 };
 
-function AuditTableHead({
-  columns,
-  sortKey,
-  sortDir,
-  onToggle,
-}: {
-  columns: AuditColumn[];
-  sortKey: string;
-  sortDir: "asc" | "desc";
-  onToggle: (col: AuditColumn) => void;
-}) {
-  return (
-    <thead>
-      <tr>
-        {columns.map((col) => {
-          const isActive = sortKey === col.key;
-          const glyph = isActive ? (sortDir === "asc" ? "↑" : "↓") : "↕";
-          const ariaSort = isActive
-            ? sortDir === "asc"
-              ? "ascending"
-              : "descending"
-            : "none";
-          return (
-            <th
-              key={col.key}
-              scope="col"
-              className={col.numeric ? "num" : undefined}
-              aria-sort={ariaSort}
-            >
-              <button
-                type="button"
-                className={
-                  isActive ? "spark-sort-btn active" : "spark-sort-btn"
-                }
-                onClick={() => onToggle(col)}
-              >
-                {(() => {
-                  const resolved = col.tip ?? columnTipFor(col.label);
-                  return resolved ? (
-                    <HoverTip
-                      align={col.numeric ? "right" : "left"}
-                      underline
-                      tip={resolved}
-                    >
-                      <span>{col.label}</span>
-                    </HoverTip>
-                  ) : (
-                    <span>{col.label}</span>
-                  );
-                })()}
-                <span className="spark-sort-mark" aria-hidden="true">
-                  {glyph}
-                </span>
-              </button>
-            </th>
-          );
-        })}
-      </tr>
-    </thead>
-  );
-}
-
 function AuditTableFoot({
   total,
   visibleCount,
@@ -745,7 +683,7 @@ function AuditTableBody({
         aria-label={spec.tableLabel}
       >
         <table className={tableClass} aria-label={spec.tableLabel}>
-          <AuditTableHead
+          <SortableTableHead
             columns={spec.columns}
             sortKey={sortKey}
             sortDir={sortDir}

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import type { Row } from "../../contracts";
 import { HoverTip, Panel, Section, useView, ViewLink } from "../../components";
 import {
@@ -10,6 +10,10 @@ import {
   maybe,
   num,
 } from "../../format";
+import {
+  SortableTableHead,
+  type SortableColumnSpec,
+} from "../../visualizations/SortableTableHead";
 import { VerificationMapVisuals } from "./map-visuals";
 
 type ProjectSortKey =
@@ -22,12 +26,7 @@ type ProjectSortKey =
   | "verify_calls"
   | "verify_duration_s";
 
-type ProjectColSpec = {
-  key: ProjectSortKey;
-  label: string;
-  numeric?: boolean;
-  tip: ReactNode;
-};
+type ProjectColSpec = SortableColumnSpec<ProjectSortKey>;
 
 const PAGE_LIMIT = 15;
 
@@ -207,57 +206,6 @@ function VerifyDurationCell({ row }: { row: Row }) {
   );
 }
 
-function ProjectsTableHead({
-  sortKey,
-  sortDir,
-  onToggle,
-}: {
-  sortKey: ProjectSortKey;
-  sortDir: "asc" | "desc";
-  onToggle: (col: ProjectColSpec) => void;
-}) {
-  return (
-    <thead>
-      <tr>
-        {PROJECT_COLUMNS.map((col) => {
-          const active = sortKey === col.key;
-          const glyph = active ? (sortDir === "asc" ? "↑" : "↓") : "↕";
-          const ariaSort = active
-            ? sortDir === "asc"
-              ? "ascending"
-              : "descending"
-            : "none";
-          return (
-            <th
-              key={col.key}
-              scope="col"
-              className={col.numeric ? "num" : undefined}
-              aria-sort={ariaSort}
-            >
-              <button
-                type="button"
-                className={active ? "spark-sort-btn active" : "spark-sort-btn"}
-                onClick={() => onToggle(col)}
-              >
-                <HoverTip
-                  align={col.numeric ? "right" : "left"}
-                  underline
-                  tip={col.tip}
-                >
-                  <span>{col.label}</span>
-                </HoverTip>
-                <span className="spark-sort-mark" aria-hidden="true">
-                  {glyph}
-                </span>
-              </button>
-            </th>
-          );
-        })}
-      </tr>
-    </thead>
-  );
-}
-
 function ProjectComplianceRow({
   row,
   minRateN,
@@ -416,7 +364,8 @@ export function VerificationProjectsSection({
                 className="verif-audit-table verif-projects-table"
                 aria-label="Project verification compliance and bypasses"
               >
-                <ProjectsTableHead
+                <SortableTableHead
+                  columns={PROJECT_COLUMNS}
                   sortKey={sortKey}
                   sortDir={sortDir}
                   onToggle={toggleSort}

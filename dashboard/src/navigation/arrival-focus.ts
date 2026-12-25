@@ -45,8 +45,10 @@ function findFocusTarget(focusId: string): HTMLElement | null {
   if (typeof document === "undefined") return null;
   const byId = document.getElementById(focusId);
   if (byId) return byId;
-  const escaped = focusId.replaceAll('"', '\\"');
-  return document.querySelector<HTMLElement>(`[data-focus-id="${escaped}"]`);
+  for (const el of document.querySelectorAll<HTMLElement>("[data-focus-id]")) {
+    if (el.getAttribute("data-focus-id") === focusId) return el;
+  }
+  return null;
 }
 
 function applyHighlight(el: HTMLElement): () => void {
@@ -104,14 +106,16 @@ export function useSyncUrlParam<T extends string>(
 ): void {
   const onSyncRef = useRef(onSync);
   onSyncRef.current = onSync;
+  const validRef = useRef(valid);
+  validRef.current = valid;
   const validKey = valid.join("\0");
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const allowed = new Set<string>(validRef.current);
     const sync = () => {
       const raw = new URLSearchParams(window.location.search).get(param);
       if (!raw) return;
-      const mapped =
-        aliases?.[raw] ?? (valid.includes(raw as T) ? (raw as T) : null);
+      const mapped = aliases?.[raw] ?? (allowed.has(raw) ? (raw as T) : null);
       if (mapped !== null) onSyncRef.current(mapped);
     };
     window.addEventListener("popstate", sync);

@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import type { Row } from "../../contracts";
 import { Panel, useView } from "../../components";
 import { fmtCount, fmtPct } from "../../format";
@@ -9,8 +8,8 @@ import {
 } from "../../visualizations/QuadrantScatter";
 import {
   RadarProjectSelect,
-  resolveRadarProjectSelection,
   toAllProjectsMedianSpokes,
+  useRadarProjectSelection,
 } from "../../visualizations/radar-picker";
 import { buildVerifRadarSpokes, toVerifProjectStats } from "./map-model";
 
@@ -87,22 +86,11 @@ export function VerificationMapVisuals({
       detail: `${fmtCount(s.abandonedCount)} red · ${fmtCount(s.bypassCount)} bypasses`,
     }));
 
-  const scopedProject = filters.project_bucket ?? "";
-  const [selectedId, setSelectedId] = useState<string>(() => scopedProject);
-  const sel = resolveRadarProjectSelection({
+  const { sel, setSelectedId } = useRadarProjectSelection({
     items: stats,
     getId: (s) => s.bucket,
-    selectedId,
     globalProjectFilter: filters.project_bucket,
   });
-  useEffect(() => {
-    setSelectedId(scopedProject);
-  }, [scopedProject]);
-  useEffect(() => {
-    if (selectedId !== "" && !stats.some((s) => s.bucket === selectedId)) {
-      setSelectedId("");
-    }
-  }, [selectedId, stats]);
 
   const baseSpokes = buildVerifRadarSpokes(sel.anchor, stats);
   const spokes = sel.isAllMode

@@ -307,6 +307,15 @@ describe("discoverTraces and importTraces", () => {
     expect(dry.mode).toBe("dry_run");
     expect(dry.totals.sessions_imported).toBe(1);
     expect(queries.some((q) => q.startsWith("INSERT INTO"))).toBe(false);
+    const existingQuery = queries.find((q) =>
+      q.startsWith("SELECT DISTINCT sid"),
+    );
+    expect(existingQuery).toBeDefined();
+    const unionBranches = existingQuery!.split(/\bUNION\s+ALL\b/i);
+    expect(unionBranches.length).toBeGreaterThanOrEqual(2);
+    for (const branch of unionBranches) {
+      expect(branch).toMatch(/\bts\s*>=\s*toDateTime64\(/);
+    }
 
     queries.length = 0;
     let refreshed = false;

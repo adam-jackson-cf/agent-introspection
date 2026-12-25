@@ -4,7 +4,7 @@ import {
   EVALUATION_PATH,
   expandBucketClassFilter,
 } from "../facts/project-buckets";
-import { DATABASE } from "../facts/store";
+import { DATABASE } from "../facts/registry";
 import { harnessClause as sqlHarnessClause } from "./sql";
 
 export const THEME_TASK_PAGE_ROWS = 50_000;

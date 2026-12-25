@@ -10,7 +10,7 @@ import {
   loadRegistry,
   type Registry,
 } from "../facts/registry";
-import { runner } from "../facts/store";
+import { runner } from "../core/clickhouse";
 import {
   DEFAULT_DAYS,
   FINGERPRINT_LIMIT,

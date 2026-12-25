@@ -21,7 +21,7 @@ import {
   summarizeErrorClusters,
   type ErrorRecord,
 } from "../facts/error-clustering";
-import { DATABASE } from "../facts/store";
+import { DATABASE } from "../facts/registry";
 import {
   CliValidationError,
   boolArg,

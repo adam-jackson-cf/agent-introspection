@@ -23,7 +23,7 @@ import {
   num,
   plural,
 } from "../../format";
-import { VIEWS } from "../../routes";
+import { VIEW_TITLES } from "../../routes-types";
 import {
   buildCellLookup,
   buildRouteDescriptions,
@@ -2102,10 +2102,7 @@ function CoverageSummaryTab({
   );
 }
 
-const initialStateFilter = (): string =>
-  typeof window === "undefined"
-    ? ""
-    : readCoverageStateFilter(window.location.search);
+const EMPTY_COVERAGE_ROWS: Row[] = [];
 
 export function PipelineCoverage({
   data,
@@ -2119,7 +2116,11 @@ export function PipelineCoverage({
     initialTab ?? "matrix",
   );
   const [viewFilter, setViewFilter] = useState<string>("");
-  const [stateFilter, setStateFilter] = useState<string>(initialStateFilter);
+  const [stateFilter, setStateFilter] = useState<string>(() =>
+    typeof window === "undefined"
+      ? ""
+      : readCoverageStateFilter(window.location.search),
+  );
   const [search, setSearch] = useState<string>("");
 
   useEffect(() => {
@@ -2132,12 +2133,11 @@ export function PipelineCoverage({
 
   const updateStateFilter = (nextState: string) => {
     setStateFilter(nextState);
-    if (typeof window !== "undefined") {
+    if (typeof window !== "undefined")
       navigate(coverageHref(viewHref, filters, nextState), filters);
-    }
   };
 
-  const rawRows = data["coverage"] ?? [];
+  const rawRows = data["coverage"] ?? EMPTY_COVERAGE_ROWS;
   const harnesses = useMemo(
     () => scopedCoverageHarnesses(registry, rawRows, filters.harness),
     [registry, rawRows, filters.harness],
@@ -2153,7 +2153,7 @@ export function PipelineCoverage({
   );
   const titleFor = (view: string): string =>
     registry.signals.find((entry) => entry.view === view)?.view_title ??
-    VIEWS.find((entry) => entry.id === view)?.title ??
+    VIEW_TITLES[view as keyof typeof VIEW_TITLES] ??
     view;
 
   const allSignals = useMemo(

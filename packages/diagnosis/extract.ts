@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
-import { DATABASE, type SqlRunner } from "../facts/store";
+import type { SqlRunner } from "../core/clickhouse";
+import { DATABASE } from "../facts/registry";
 import type { CommandRunner } from "./bridges";
 import {
   attachTaskProvenance,

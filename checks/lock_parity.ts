@@ -2,6 +2,10 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
 import { parseToml } from "../packages/core/toml";
 import {
+  checkWorkflowSecurity,
+  checkWorkflowSecurityText,
+} from "./workflow_security";
+import {
   BunLockError,
   extractSetupBunSteps,
   isPlainRecord,
@@ -10,7 +14,13 @@ import {
   walkProjectFiles,
 } from "./bun_lock";
 
-export { BunLockError, extractSetupBunSteps, readBunLock };
+export {
+  BunLockError,
+  checkWorkflowSecurity,
+  checkWorkflowSecurityText,
+  extractSetupBunSteps,
+  readBunLock,
+};
 
 const PACKAGE_MANAGER_RE = /^bun@(\d+\.\d+\.\d+)$/;
 const FOREIGN_LOCKS = [
@@ -187,7 +197,7 @@ function checkWorkflow(
 ): string[] {
   const steps = extractSetupBunSteps(readFileSync(workflowPath, "utf8"));
   const firstPin = Array.from(pins.keys()).toSorted()[0] ?? "<package.json>";
-  const problems: string[] = [];
+  const problems: string[] = [...checkWorkflowSecurity(workflowPath)];
   for (const step of steps) {
     if (step.bunVersionFile === null || !pins.has(step.bunVersionFile)) {
       problems.push(

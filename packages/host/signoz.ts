@@ -233,10 +233,13 @@ export async function detect(
   const chUrl = clickhouseUrl ?? null;
   const otlp = otlpEndpoint ?? null;
   const [docker, containers] = dockerState(access);
-  const ports: Record<string, boolean> = {};
-  for (const port of PORTS) {
-    ports[String(port)] = await portOpen(port, LOOPBACK, access);
-  }
+  const portEntries = await Promise.all(
+    PORTS.map(
+      async (port) =>
+        [String(port), await portOpen(port, LOOPBACK, access)] as const,
+    ),
+  );
+  const ports: Record<string, boolean> = Object.fromEntries(portEntries);
   const ping = chUrl
     ? await clickhouseAnswers(chUrl, access)
     : Boolean(ports[String(CLICKHOUSE_HTTP_PORT)]) &&

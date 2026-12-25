@@ -1,6 +1,6 @@
 import { type TrendWindowMode } from "../core/trends";
 import { expandBucketClassFilter } from "../facts/project-buckets";
-import { DATABASE } from "../facts/store";
+import { DATABASE } from "../facts/registry";
 import { validateDb, validatePositive } from "./sql";
 import {
   type AsyncJevSliceRunner,

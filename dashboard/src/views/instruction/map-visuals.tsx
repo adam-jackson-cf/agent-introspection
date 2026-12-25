@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { Panel, useView } from "../../components";
 import { fmtCount, fmtPct } from "../../format";
 import { ComparisonRadar } from "../../visualizations/ComparisonRadar";
@@ -8,8 +7,8 @@ import {
 } from "../../visualizations/QuadrantScatter";
 import {
   RadarProjectSelect,
-  resolveRadarProjectSelection,
   toAllProjectsMedianSpokes,
+  useRadarProjectSelection,
 } from "../../visualizations/radar-picker";
 import {
   buildInstructionRadarSpokes,
@@ -90,22 +89,11 @@ export function InstructionMapVisuals({
       detail: `${fmtCount(i.labelled)} labelled prompts`,
     }));
 
-  const scopedProject = filters.project_bucket ?? "";
-  const [selectedId, setSelectedId] = useState<string>(() => scopedProject);
-  const sel = resolveRadarProjectSelection({
+  const { sel, setSelectedId } = useRadarProjectSelection({
     items,
     getId: (i) => i.bucket,
-    selectedId,
     globalProjectFilter: filters.project_bucket,
   });
-  useEffect(() => {
-    setSelectedId(scopedProject);
-  }, [scopedProject]);
-  useEffect(() => {
-    if (selectedId !== "" && !items.some((i) => i.bucket === selectedId)) {
-      setSelectedId("");
-    }
-  }, [items, selectedId]);
 
   const baseSpokes = buildInstructionRadarSpokes(sel.anchor, items);
   const spokes = sel.isAllMode

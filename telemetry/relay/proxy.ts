@@ -10,11 +10,10 @@
  * hook delivery when enabled.
  */
 
-import { existsSync, mkdirSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, unlinkSync } from "node:fs";
 import * as http from "node:http";
 import * as net from "node:net";
 import { dirname } from "node:path";
-import { gunzipSync } from "node:zlib";
 import {
   assertLoopbackListen,
   TELEMETRY_VERSION,
@@ -32,6 +31,17 @@ import {
   type ScrubStats,
 } from "../protocol/otlp-scrub";
 import {
+  decodeGzipBody,
+  firstHeaderValue,
+  isAllowedOtlpContentType,
+  isProtobufContentType,
+  MAX_REQUEST_BYTES,
+  readBoundedBody,
+  sendJson,
+  sendOtlpAck,
+  validateProxyTrust,
+} from "./proxy-http";
+import {
   enforceRingBuffer,
   flushSpool,
   hasPartialSuccessRejections,
@@ -39,8 +49,6 @@ import {
   writeSpoolItem,
   type HttpPoster,
 } from "./spool";
-
-const MAX_REQUEST_BYTES = 16 * 1024 * 1024;
 
 export interface ProxyCounters {
   requestsTotal: number;
@@ -61,49 +69,6 @@ export interface RunningRelayProxy {
   url: string;
   counters: ProxyCounters;
   close(): Promise<void>;
-}
-
-function readBoundedBody(
-  req: http.IncomingMessage,
-  maxBytes: number,
-): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    req.on("data", (chunk: Buffer) => {
-      total += chunk.length;
-      if (total > maxBytes) {
-        req.destroy(new Error("request body too large"));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
-  });
-}
-
-function isProtobufContentType(contentType: string): boolean {
-  const lower = contentType.toLowerCase();
-  return (
-    lower.includes("application/x-protobuf") ||
-    lower.includes("application/protobuf")
-  );
-}
-
-function decodeBody(raw: Buffer, contentEncoding: string): Buffer {
-  if (contentEncoding.toLowerCase().includes("gzip")) {
-    try {
-      return gunzipSync(raw, { maxOutputLength: MAX_REQUEST_BYTES });
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code;
-      if (err instanceof RangeError || code === "ERR_BUFFER_TOO_LARGE") {
-        throw new Error("request body too large", { cause: err });
-      }
-      throw err;
-    }
-  }
-  return raw;
 }
 
 function scrubBySignal(
@@ -251,31 +216,6 @@ function parseSignalPath(
   return null;
 }
 
-function sendJson(
-  res: http.ServerResponse,
-  status: number,
-  body: Record<string, unknown>,
-): void {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
-    "Content-Type": "application/json",
-    "Content-Length": Buffer.byteLength(payload),
-  });
-  res.end(payload);
-}
-
-function sendOtlpAck(res: http.ServerResponse, isProtobuf: boolean): void {
-  if (isProtobuf) {
-    res.writeHead(200, {
-      "Content-Type": "application/x-protobuf",
-      "Content-Length": 0,
-    });
-    res.end();
-    return;
-  }
-  sendJson(res, 200, { partialSuccess: {} });
-}
-
 function startSocketListener(
   config: RelayConfig,
   counters: ProxyCounters,
@@ -303,15 +243,21 @@ function startSocketListener(
         if (line) {
           try {
             const parsed = JSON.parse(line) as {
-              kind?: string;
-              payload?: Record<string, unknown>;
+              kind?: unknown;
+              payload?: unknown;
             };
-            if (parsed.kind && parsed.payload) {
+            if (
+              parsed.kind === "hook_event" &&
+              parsed.payload !== null &&
+              typeof parsed.payload === "object" &&
+              !Array.isArray(parsed.payload)
+            ) {
               writeSpoolItem(
                 config,
-                parsed.kind as "hook_event",
-                parsed.payload,
+                "hook_event",
+                parsed.payload as Record<string, unknown>,
               );
+              enforceRingBuffer(config);
               counters.socketEvents += 1;
             }
           } catch {
@@ -325,7 +271,13 @@ function startSocketListener(
   server.on("error", () => {
     // non-fatal: hooks fall back to direct file spool
   });
-  server.listen(socketPath);
+  server.listen(socketPath, () => {
+    try {
+      chmodSync(socketPath, 0o600);
+    } catch {
+      void socketPath;
+    }
+  });
   return server;
 }
 
@@ -337,6 +289,11 @@ async function handleProxyRequest(params: {
   counters: ProxyCounters;
 }): Promise<void> {
   const { req, res, config, poster, counters } = params;
+  const untrusted = validateProxyTrust(req);
+  if (untrusted) {
+    sendJson(res, untrusted.status, { error: untrusted.error });
+    return;
+  }
   const pathname = (req.url ?? "/").split("?")[0] ?? "/";
   if (req.method === "GET" && pathname === "/healthz") {
     sendJson(res, 200, {
@@ -353,6 +310,13 @@ async function handleProxyRequest(params: {
   const signal = req.method === "POST" ? parseSignalPath(pathname) : null;
   if (!signal) {
     sendJson(res, 404, { error: "not_found" });
+    return;
+  }
+
+  if (
+    !isAllowedOtlpContentType(firstHeaderValue(req.headers["content-type"]))
+  ) {
+    sendJson(res, 415, { error: "unsupported_media_type" });
     return;
   }
 
@@ -381,10 +345,8 @@ async function processProxySignal(params: {
   const isProtobuf = isProtobufContentType(contentType);
   let decoded: Buffer;
   try {
-    decoded = decodeBody(
-      rawBody,
-      String(req.headers["content-encoding"] ?? ""),
-    );
+    const enc = String(req.headers["content-encoding"] ?? "");
+    decoded = await decodeGzipBody(rawBody, enc, MAX_REQUEST_BYTES);
   } catch (err) {
     if (err instanceof Error && err.message === "request body too large") {
       sendJson(res, 413, { error: "payload_too_large" });

@@ -1,26 +1,9 @@
-import { type ComponentType, type ReactNode } from "react";
-import { type Row, type ViewId, type ViewPath } from "./contracts";
+import { type ViewId, type ViewPath } from "./contracts";
 import { HEALTH_VIEWS } from "./routes-health";
 import { OUTCOME_VIEWS } from "./routes-outcomes";
+import type { DetailSpec, ViewSpec } from "./routes-types";
 
-export type DetailSpec = {
-  id: string;
-  title: string;
-  question: string;
-  component: ComponentType<{ data: Record<string, Row[]> }>;
-};
-
-export type ViewSpec = {
-  id: ViewId;
-  title: string;
-  navTitle?: string;
-  question: string;
-  component: ComponentType<{
-    data: Record<string, Row[]>;
-    filterSlot?: ReactNode;
-  }>;
-  details?: DetailSpec[];
-};
+export type { DetailSpec, ViewSpec };
 
 export type StageId = "overview" | "themes" | "health";
 

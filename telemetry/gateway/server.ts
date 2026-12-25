@@ -10,16 +10,15 @@
  *   POST /v1/metrics   — OTLP metrics pass-through
  */
 
-import { timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as http from "node:http";
-import { gunzipSync } from "node:zlib";
 import {
   RELAY_BATCH_SCHEMA,
   type CanonicalEvent,
   type RelaySpoolItem,
 } from "../protocol/canonical";
 import {
+  isLoopbackHost,
   TELEMETRY_VERSION,
   parseListenAddress,
   type TlsConfig,
@@ -31,6 +30,13 @@ import {
   processIncomingOtlpMetrics,
   processIncomingOtlpTraces,
 } from "./enrich";
+import {
+  checkBearerAuth,
+  decodeGzipBody,
+  MAX_BODY_BYTES,
+  readBoundedBody,
+  sendJson,
+} from "./http-utils";
 import {
   buildHealthResponse,
   emitCanonicalIfEnabled,
@@ -44,12 +50,11 @@ import {
 
 export type { GatewayCounters, GatewayUpstreamHealth };
 
-const MAX_BODY_BYTES = 24 * 1024 * 1024;
-
 export interface GatewayServerConfig {
   listen: string;
   signozCollectorUrl: string;
   authTokens: string[];
+  allowUnauthenticated?: boolean;
   promptExport: boolean;
   emitCanonicalV1: boolean;
   upstreamTimeoutMs: number;
@@ -63,76 +68,6 @@ export interface RunningGatewayServer {
   upstreamHealth: GatewayUpstreamHealth;
   recentDriftWarnings: string[];
   close(): Promise<void>;
-}
-
-function sendJson(
-  res: http.ServerResponse,
-  status: number,
-  body: Record<string, unknown>,
-): void {
-  const payload = JSON.stringify(body);
-  res.writeHead(status, {
-    "Content-Type": "application/json",
-    "Content-Length": Buffer.byteLength(payload),
-  });
-  res.end(payload);
-}
-
-function readBoundedBody(
-  req: http.IncomingMessage,
-  maxBytes: number,
-): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    let total = 0;
-    req.on("data", (chunk: Buffer) => {
-      total += chunk.length;
-      if (total > maxBytes) {
-        req.destroy(new Error("request body too large"));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
-  });
-}
-
-function constantTimeTokenMatch(candidate: string, allowed: string[]): boolean {
-  if (allowed.length === 0) return true;
-  const candBuf = Buffer.from(candidate, "utf8");
-  let matched = false;
-  for (const token of allowed) {
-    const tokBuf = Buffer.from(token, "utf8");
-    if (candBuf.length === tokBuf.length && timingSafeEqual(candBuf, tokBuf)) {
-      matched = true;
-    }
-  }
-  return matched;
-}
-
-function checkBearerAuth(
-  req: http.IncomingMessage,
-  authTokens: string[],
-): boolean {
-  if (authTokens.length === 0) return true;
-  const header = String(req.headers["authorization"] ?? "").trim();
-  if (!header.toLowerCase().startsWith("bearer ")) return false;
-  const candidate = header.slice(7).trim();
-  return candidate.length > 0 && constantTimeTokenMatch(candidate, authTokens);
-}
-
-function decodeGzipIfNeeded(raw: Buffer, encoding: string): Buffer {
-  if (!encoding.toLowerCase().includes("gzip")) return raw;
-  try {
-    return gunzipSync(raw, { maxOutputLength: MAX_BODY_BYTES });
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (err instanceof RangeError || code === "ERR_BUFFER_TOO_LARGE") {
-      throw new Error("request body too large", { cause: err });
-    }
-    throw err;
-  }
 }
 
 function recordDrift(
@@ -193,21 +128,24 @@ async function forwardAllSignals(params: {
     { signal: "traces", payloads: enriched.otlpTracesPayloads },
     { signal: "metrics", payloads: enriched.otlpMetricsPayloads },
   ];
-  for (const group of groups) {
-    const ok = await forwardPayloads({
-      baseUrl: config.signozCollectorUrl,
-      signal: group.signal,
-      payloads: group.payloads,
-      poster,
-      timeoutMs: config.upstreamTimeoutMs,
-      ...(config.tls ? { tls: config.tls } : {}),
-      counters,
-      upstreamHealth,
-      errorLogger,
-    });
-    if (!ok) return false;
-  }
-  return true;
+  const nonEmpty = groups.filter((group) => group.payloads.length > 0);
+  if (nonEmpty.length === 0) return true;
+  const results = await Promise.all(
+    nonEmpty.map((group) =>
+      forwardPayloads({
+        baseUrl: config.signozCollectorUrl,
+        signal: group.signal,
+        payloads: group.payloads,
+        poster,
+        timeoutMs: config.upstreamTimeoutMs,
+        ...(config.tls ? { tls: config.tls } : {}),
+        counters,
+        upstreamHealth,
+        errorLogger,
+      }),
+    ),
+  );
+  return results.every(Boolean);
 }
 
 async function handleRelayRoute(params: {
@@ -391,10 +329,8 @@ async function decodeRequestBody(
 ): Promise<Buffer | null> {
   try {
     const rawBody = await readBoundedBody(req, MAX_BODY_BYTES);
-    return decodeGzipIfNeeded(
-      rawBody,
-      String(req.headers["content-encoding"] ?? ""),
-    );
+    const enc = String(req.headers["content-encoding"] ?? "");
+    return await decodeGzipBody(rawBody, enc, MAX_BODY_BYTES);
   } catch (err) {
     const isTooLarge =
       err instanceof Error && err.message === "request body too large";
@@ -412,6 +348,7 @@ async function handlePostRequest(params: {
   res: http.ServerResponse;
   pathname: string;
   config: GatewayServerConfig;
+  requireAuth: boolean;
   poster: HttpPoster;
   counters: GatewayCounters;
   upstreamHealth: GatewayUpstreamHealth;
@@ -423,13 +360,14 @@ async function handlePostRequest(params: {
     res,
     pathname,
     config,
+    requireAuth,
     poster,
     counters,
     upstreamHealth,
     errorLogger,
     recentDrift,
   } = params;
-  if (!checkBearerAuth(req, config.authTokens)) {
+  if (!checkBearerAuth(req, config.authTokens, requireAuth)) {
     counters.authRejected += 1;
     sendJson(res, 401, { error: "unauthorized" });
     return;
@@ -483,6 +421,26 @@ async function handlePostRequest(params: {
   sendJson(res, result.status, result.payload);
 }
 
+function resolveGatewayAuthPolicy(
+  config: GatewayServerConfig,
+  host: string,
+): boolean {
+  const nonLoopback = !isLoopbackHost(host);
+  if (
+    nonLoopback &&
+    config.authTokens.length === 0 &&
+    config.allowUnauthenticated !== true
+  ) {
+    throw new Error(
+      `refusing to bind telemetry gateway to non-loopback address ${host} without configured authTokens`,
+    );
+  }
+  return (
+    config.authTokens.length > 0 ||
+    (nonLoopback && config.allowUnauthenticated !== true)
+  );
+}
+
 export async function startGatewayServer(
   config: GatewayServerConfig,
   options: {
@@ -492,6 +450,7 @@ export async function startGatewayServer(
   } = {},
 ): Promise<RunningGatewayServer> {
   const { host, port } = parseListenAddress(config.listen);
+  const requireAuth = resolveGatewayAuthPolicy(config, host);
   const poster = options.poster ?? httpPost;
   const errorLogger: UpstreamErrorLogger = {
     logError:
@@ -543,6 +502,7 @@ export async function startGatewayServer(
       res,
       pathname,
       config,
+      requireAuth,
       poster,
       counters,
       upstreamHealth,
@@ -618,6 +578,7 @@ function applyCliArg(
   }
   if (arg === "--no-prompt-export") cfg.promptExport = false;
   else if (arg === "--no-canonical-v1") cfg.emitCanonicalV1 = false;
+  else if (arg === "--allow-unauthenticated") cfg.allowUnauthenticated = true;
   return 0;
 }
 
@@ -654,6 +615,8 @@ export function parseServerCli(
     signozCollectorUrl:
       env["INTROSPECTION_GATEWAY_UPSTREAM"] ?? "http://127.0.0.1:4318",
     authTokens,
+    allowUnauthenticated:
+      env["INTROSPECTION_GATEWAY_ALLOW_UNAUTHENTICATED"] === "1",
     promptExport: env["INTROSPECTION_GATEWAY_PROMPT_EXPORT"] !== "0",
     emitCanonicalV1: env["INTROSPECTION_GATEWAY_CANONICAL_V1"] !== "0",
     upstreamTimeoutMs: 5000,

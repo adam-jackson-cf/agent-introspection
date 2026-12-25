@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
+import { createInterface } from "node:readline";
 
 export const SCHEMA_VERSION = "agent-introspection.facts-backup/1";
 export const BACKUP_FORMAT = "JSONEachRow";
@@ -168,6 +169,102 @@ export function loadManifest(manifestPath: string): LoadedManifest {
     cutoff_utc: cutoffUtc,
     tables,
   };
+}
+
+function validateJsonlRow(
+  entry: ManifestTable,
+  line: string,
+  lineNum: number,
+): void {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(line);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new BackupError(
+      `${entry.file} line ${lineNum} is invalid JSON: ${reason}`,
+    );
+  }
+  if (!isPlainObject(parsed)) {
+    throw new BackupError(
+      `${entry.file} line ${lineNum} must be a JSON object`,
+    );
+  }
+}
+
+export async function validateTableRowsStreaming(
+  sourceDir: string,
+  entry: ManifestTable,
+): Promise<number> {
+  const dataPath = join(sourceDir, entry.file);
+  if (!isFile(dataPath)) {
+    throw new BackupError(
+      `backup data file missing for ${entry.name}: ${dataPath}`,
+    );
+  }
+  const stream = createReadStream(dataPath, { encoding: "utf8" });
+  const rl = createInterface({ input: stream, crlfDelay: Infinity });
+  let count = 0;
+  try {
+    for await (const rawLine of rl) {
+      const line = rawLine.trim();
+      if (line === "") continue;
+      count += 1;
+      validateJsonlRow(entry, line, count);
+    }
+  } catch (error) {
+    if (error instanceof BackupError) throw error;
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new BackupError(
+      `backup data file unreadable for ${entry.name}: ${reason}`,
+    );
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
+  if (count !== entry.rows) {
+    throw new BackupError(
+      `${entry.file} has ${count} row(s), but manifest expects ${entry.rows}`,
+    );
+  }
+  return count;
+}
+
+export async function streamTableBatches(
+  sourceDir: string,
+  entry: ManifestTable,
+  batchSize: number,
+  onBatch: (lines: readonly string[]) => Promise<void>,
+): Promise<number> {
+  const dataPath = join(sourceDir, entry.file);
+  if (!isFile(dataPath)) {
+    throw new BackupError(
+      `backup data file missing for ${entry.name}: ${dataPath}`,
+    );
+  }
+  const stream = createReadStream(dataPath, { encoding: "utf8" });
+  const rl = createInterface({ input: stream, crlfDelay: Infinity });
+  let batch: string[] = [];
+  let total = 0;
+  try {
+    for await (const rawLine of rl) {
+      const line = rawLine.trim();
+      if (line === "") continue;
+      total += 1;
+      batch.push(line);
+      if (batch.length >= batchSize) {
+        await onBatch(batch);
+        batch = [];
+      }
+    }
+    if (batch.length > 0) {
+      await onBatch(batch);
+    }
+  } finally {
+    rl.close();
+    stream.destroy();
+  }
+  return total;
 }
 
 export function readTableRows(

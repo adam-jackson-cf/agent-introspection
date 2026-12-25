@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { fmtCount } from "../format";
 import type { RadarSpoke } from "./radar-math";
 
@@ -60,6 +61,33 @@ export function resolveRadarProjectSelection<T>(opts: {
     selectedId: bucket ?? "",
     subjectLabel: resolveSubjectLabel(isAllMode, bucket, globalProjectFilter),
   };
+}
+
+export function useRadarProjectSelection<T>(opts: {
+  items: readonly T[];
+  getId: (item: T) => string;
+  globalProjectFilter?: string | undefined;
+}) {
+  const scope = opts.globalProjectFilter ?? "";
+  const [localPick, setLocalPick] = useState<{
+    scope: string;
+    id: string;
+  } | null>(null);
+  const rawSelectedId =
+    localPick && localPick.scope === scope ? localPick.id : scope;
+  const validSelectedId =
+    rawSelectedId !== "" &&
+    opts.items.some((item) => opts.getId(item) === rawSelectedId)
+      ? rawSelectedId
+      : "";
+  const sel = resolveRadarProjectSelection({
+    items: opts.items,
+    getId: opts.getId,
+    selectedId: validSelectedId,
+    globalProjectFilter: opts.globalProjectFilter,
+  });
+  const setSelectedId = (id: string) => setLocalPick({ scope, id });
+  return { sel, setSelectedId };
 }
 
 export function RadarProjectSelect({

@@ -1,22 +1,19 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { COMMON_SQL_PATTERNS } from "./sql_lint_patterns";
 
 export const DASHBOARD_SQL_FILES = [
   "dashboard/server/views.ts",
   "dashboard/server/pipeline.ts",
 ] as const;
+export const DASHBOARD_VIEWS_DIR = "dashboard/server/views";
+export const DASHBOARD_PIPELINE_DIR = "dashboard/server/pipeline";
 export const DIAGNOSIS_DIR = "packages/diagnosis";
 export const FACTS_DIR = "packages/facts";
 export const FACTS_SQL_DIR = "packages/facts/sql";
 
 const LEGACY_RE =
   /\b(?:task_labels|clean_completion|quick_follow_up|session_project|project_root)\b|\bhook_rows\s+FINAL\b/g;
-const COMPACTION_DOUBLE_RE =
-  /\b(?:r\.)?compaction_count\s*\+\s*(?:r\.)?inferred_compaction_count\b/g;
-const RAW_TOOL_FAIL_RATE_RE =
-  /failed_tool_calls\s*\)\s*\/\s*(?:nullIf\s*\(\s*)?sum\s*\(\s*(?:r\.)?tool_calls\b/gi;
-const ZERO_REFRESH_OFFSET_RE =
-  /\bREFRESH\s+EVERY\s+(?:\d+|\$\{[^}]+\})\s+(?:SECOND|MINUTE|HOUR|DAY)\s+OFFSET\s+0\s+(?:SECOND|MINUTE|HOUR|DAY)\b/gi;
 const RMT_TABLE_RE =
   /\bFROM\s+introspection\.(spans|logs|hook_events|canonical_events)\b(?!\s+(?:AS\s+\w+\s+)?FINAL\b)(?!\s+FINAL\b)/gi;
 const BACKTICK_SQL_RE = /`([^`]{40,})`/g;
@@ -147,28 +144,14 @@ function checkSessionBucketsCacheHarness(
 
 function checkCommonPatterns(filePath: string, text: string): string[] {
   const violations: string[] = [];
-  for (const match of text.matchAll(COMPACTION_DOUBLE_RE)) {
-    const pos = match.index ?? 0;
-    if (!hasAllow(text, pos, "no-compaction-double-count")) {
-      violations.push(
-        `${filePath}:${lineNo(text, pos)}: compaction_count already includes inferred_compaction_count (no-compaction-double-count)`,
-      );
-    }
-  }
-  for (const match of text.matchAll(RAW_TOOL_FAIL_RATE_RE)) {
-    const pos = match.index ?? 0;
-    if (!hasAllow(text, pos, "explicit-outcome-den")) {
-      violations.push(
-        `${filePath}:${lineNo(text, pos)}: divide failed_tool_calls by explicit_outcome_calls/EXPLICIT_OUTCOME_DEN, not tool_calls`,
-      );
-    }
-  }
-  for (const match of text.matchAll(ZERO_REFRESH_OFFSET_RE)) {
-    const pos = match.index ?? 0;
-    if (!hasAllow(text, pos, "no-zero-refresh-offset")) {
-      violations.push(
-        `${filePath}:${lineNo(text, pos)}: omit OFFSET 0 in REFRESH schedules (ClickHouse 25.5 serializes zero offsets as invalid metadata on restart)`,
-      );
+  for (const rule of COMMON_SQL_PATTERNS) {
+    for (const match of text.matchAll(rule.regex)) {
+      const pos = match.index ?? 0;
+      if (!hasAllow(text, pos, rule.allowKey)) {
+        violations.push(
+          `${filePath}:${lineNo(text, pos)}: ${rule.message(match)}`,
+        );
+      }
     }
   }
   violations.push(...checkSessionBucketsCacheHarness(filePath, text));
@@ -266,14 +249,32 @@ export function checkDashboardPipeline(
   ];
 }
 
+function isDashboardViewSqlFile(posix: string): boolean {
+  return (
+    posix === "dashboard/server/views.ts" ||
+    posix.endsWith("/dashboard/server/views.ts") ||
+    posix.startsWith("dashboard/server/views/") ||
+    posix.includes("/dashboard/server/views/")
+  );
+}
+
+function isDashboardPipelineSqlFile(posix: string): boolean {
+  return (
+    posix === "dashboard/server/pipeline.ts" ||
+    posix.endsWith("/dashboard/server/pipeline.ts") ||
+    posix.startsWith("dashboard/server/pipeline/") ||
+    posix.includes("/dashboard/server/pipeline/")
+  );
+}
+
 function lintFile(filePath: string): string[] {
   if (!existsSync(filePath) || !statSync(filePath).isFile()) return [];
   const text = readFileSync(filePath, "utf8");
   const violations = checkCommonPatterns(filePath, text);
   const posix = toPosix(filePath);
-  if (posix === "dashboard/server/views.ts") {
+  if (isDashboardViewSqlFile(posix)) {
     violations.push(...checkDashboardViews(filePath, text));
-  } else if (posix === "dashboard/server/pipeline.ts") {
+  } else if (isDashboardPipelineSqlFile(posix)) {
     violations.push(...checkDashboardPipeline(filePath, text));
   }
   return violations;
@@ -290,17 +291,16 @@ function listDirFiles(
     .map((name) => join(dirPath, name));
 }
 
+const isSourceTs = (name: string): boolean =>
+  name.endsWith(".ts") && !TEST_FILE_RE.test(name);
+
 export function defaultPaths(): string[] {
   return [
     ...DASHBOARD_SQL_FILES,
-    ...listDirFiles(
-      DIAGNOSIS_DIR,
-      (name) => name.endsWith(".ts") && !TEST_FILE_RE.test(name),
-    ),
-    ...listDirFiles(
-      FACTS_DIR,
-      (name) => name.endsWith(".ts") && !TEST_FILE_RE.test(name),
-    ),
+    ...listDirFiles(DASHBOARD_VIEWS_DIR, isSourceTs),
+    ...listDirFiles(DASHBOARD_PIPELINE_DIR, isSourceTs),
+    ...listDirFiles(DIAGNOSIS_DIR, isSourceTs),
+    ...listDirFiles(FACTS_DIR, isSourceTs),
     ...listDirFiles(FACTS_SQL_DIR, (name) => name.endsWith(".sql")),
   ];
 }

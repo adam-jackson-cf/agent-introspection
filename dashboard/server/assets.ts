@@ -23,24 +23,28 @@ export async function loadAssets(
   const root = rootDir ?? defaultDistDir();
   const assets = new Map<string, Response>();
   async function add(directory: string): Promise<void> {
-    for (const entry of await readdir(directory, { withFileTypes: true })) {
-      const file = join(directory, entry.name);
-      if (entry.isDirectory()) await add(file);
-      else if (entry.isFile() && entry.name !== "server.mjs") {
-        const path = `/${relative(root, file).replaceAll("\\", "/")}`;
-        const bytes = await readFile(file);
-        assets.set(
-          path,
-          new Response(bytes, {
-            headers: {
-              ...headers,
-              "content-type":
-                MEDIA_TYPES[extname(path)] ?? "application/octet-stream",
-            },
-          }),
-        );
-      }
-    }
+    const entries = await readdir(directory, { withFileTypes: true });
+    await Promise.all(
+      entries.map(async (entry) => {
+        const file = join(directory, entry.name);
+        if (entry.isDirectory()) {
+          await add(file);
+        } else if (entry.isFile() && entry.name !== "server.mjs") {
+          const path = `/${relative(root, file).replaceAll("\\", "/")}`;
+          const bytes = await readFile(file);
+          assets.set(
+            path,
+            new Response(bytes, {
+              headers: {
+                ...headers,
+                "content-type":
+                  MEDIA_TYPES[extname(path)] ?? "application/octet-stream",
+              },
+            }),
+          );
+        }
+      }),
+    );
   }
   await add(root);
   return assets;

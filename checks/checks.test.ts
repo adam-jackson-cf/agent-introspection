@@ -9,6 +9,7 @@ import * as sqlLint from "./sql_lint";
 import * as sqlSchema from "./sql_schema";
 import {
   BAD_SQL_LINT_FIXTURE,
+  BAD_WORKFLOW_FIXTURE,
   checkFormalSpecs,
   clickhouseLocalSmoke,
   hasIssue,
@@ -138,6 +139,17 @@ describe("lock_parity", () => {
       expect(hasIssue(lockParity.checkFiles([manifest]), "yarn.lock")).toBe(
         true,
       );
+      const wfIssues = lockParity.checkWorkflowSecurityText(
+        ".github/workflows/bad.yml",
+        BAD_WORKFLOW_FIXTURE,
+      );
+      for (const needle of [
+        "top-level permissions must not grant write",
+        "mutable ref 'v4'",
+        "pass through env:",
+      ]) {
+        expect(hasIssue(wfIssues, needle)).toBe(true);
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -158,8 +170,23 @@ describe("sql_lint", () => {
       expect(hasIssue(issues, "session_buckets_cache has no harness")).toBe(
         true,
       );
-      expect(hasIssue(issues, "alias 'sb'")).toBe(true);
-      expect(hasIssue(issues, "omit OFFSET 0")).toBe(true);
+      for (const needle of [
+        "alias 'sb'",
+        "omit OFFSET 0",
+        "leading-wildcard-like",
+        "not-in-subquery",
+        "rate-scale",
+      ]) {
+        expect(hasIssue(issues, needle)).toBe(true);
+      }
+      for (const paths of [sqlLint.defaultPaths(), sqlSchema.defaultPaths()]) {
+        expect(paths.some((p) => p.includes("dashboard/server/views/"))).toBe(
+          true,
+        );
+        expect(
+          paths.some((p) => p.includes("dashboard/server/pipeline/")),
+        ).toBe(true);
+      }
 
       const badTsTemplate = writeFixture(
         root,
@@ -255,6 +282,7 @@ describe("signal_refs and render_harnesses", () => {
         root,
         "dashboard/src/views/sample.tsx",
         'export const X = () => <Strip signals={["tool.missing"]} title="Prior 42d AE-19" />;\n' +
+          'export const Y = (tok: string) => document.querySelector(`[data-focus-id="${tok}"]`);\n' +
           "export const cmp = (a: number | null, b: number | null) => [a, b].toSorted((x, y) => (x ?? -1) - (y ?? -1));\n",
       );
       const issues = signalRefs.checkAll(root);
@@ -262,6 +290,7 @@ describe("signal_refs and render_harnesses", () => {
       expect(hasIssue(issues, "Prior 42d")).toBe(true);
       expect(hasIssue(issues, "AE-19")).toBe(true);
       expect(hasIssue(issues, "?? -1")).toBe(true);
+      expect(hasIssue(issues, "interpolated-selector")).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

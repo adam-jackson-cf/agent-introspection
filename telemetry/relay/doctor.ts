@@ -6,7 +6,10 @@
 
 import { existsSync } from "node:fs";
 import * as http from "node:http";
-import { gunzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { gunzip } from "node:zlib";
+
+const gunzipAsync = promisify(gunzip);
 import {
   assertLoopbackListen,
   TELEMETRY_VERSION,
@@ -151,13 +154,16 @@ async function checkProxyLoop(config: RelayConfig): Promise<DoctorCheck> {
   }
 }
 
-function decodeCapturedBody(buf: Buffer, encoding?: string): Buffer | null {
+async function decodeCapturedBody(
+  buf: Buffer,
+  encoding?: string,
+): Promise<Buffer | null> {
   const isGzip =
     (encoding ?? "").toLowerCase().includes("gzip") ||
     (buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b);
   if (!isGzip) return buf;
   try {
-    return gunzipSync(buf);
+    return await gunzipAsync(buf);
   } catch {
     return null;
   }
@@ -220,7 +226,7 @@ export async function runLiveProxyCanary(
   });
   if (captureServer.captured.length <= beforeCount) return false;
   for (let i = beforeCount; i < captureServer.captured.length; i += 1) {
-    const decoded = decodeCapturedBody(
+    const decoded = await decodeCapturedBody(
       captureServer.captured[i]!,
       captureServer.capturedEncodings?.[i],
     );

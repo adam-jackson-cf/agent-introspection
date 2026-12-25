@@ -230,22 +230,35 @@ export async function attachAsyncJevSlices(
   jevRunner: AsyncJevSliceRunner | null | undefined,
 ): Promise<BucketData[]> {
   if (!jevRunner) return [...bucketModels];
-  const out: BucketData[] = [];
-  for (const bucket of bucketModels) {
-    const slices: Record<string, Readonly<Record<string, unknown>>[]> = {};
-    for (const themeId of selectedThemes) {
-      const spec = THEME_REGISTRY[themeId]!;
-      for (const actionId of spec.optional_jev_actions) {
-        const candidates = bucket.jev_candidates[actionId];
-        if (candidates && candidates.length > 0) {
-          const evaluated = await jevRunner(actionId, candidates);
-          (slices[themeId] ??= []).push(evaluated);
+  return Promise.all(
+    bucketModels.map(async (bucket) => {
+      const jobs: Array<{
+        themeId: string;
+        actionId: string;
+        candidates: readonly Readonly<Record<string, unknown>>[];
+      }> = [];
+      for (const themeId of selectedThemes) {
+        const spec = THEME_REGISTRY[themeId]!;
+        for (const actionId of spec.optional_jev_actions) {
+          const candidates = bucket.jev_candidates[actionId];
+          if (candidates && candidates.length > 0) {
+            jobs.push({ themeId, actionId, candidates });
+          }
         }
       }
-    }
-    out.push({ ...bucket, jev_slices: slices });
-  }
-  return out;
+      const results = await Promise.all(
+        jobs.map(async (job) => ({
+          themeId: job.themeId,
+          evaluated: await jevRunner(job.actionId, job.candidates),
+        })),
+      );
+      const slices: Record<string, Readonly<Record<string, unknown>>[]> = {};
+      for (const { themeId, evaluated } of results) {
+        (slices[themeId] ??= []).push(evaluated);
+      }
+      return { ...bucket, jev_slices: slices };
+    }),
+  );
 }
 
 export function buildPortfolioHealth(

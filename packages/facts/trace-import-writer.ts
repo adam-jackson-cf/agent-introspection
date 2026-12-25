@@ -220,21 +220,32 @@ export async function checkFactsTables(
   }
 }
 
+function sinceNsPredicate(sinceNs: bigint | null | undefined): string {
+  if (sinceNs === null || sinceNs === undefined || sinceNs <= 0n) return "";
+  const iso = new Date(Number(sinceNs / 1_000_000n))
+    .toISOString()
+    .replace("T", " ")
+    .replace("Z", "");
+  return ` AND ts >= toDateTime64('${iso}', 9, 'UTC')`;
+}
+
 export async function fetchExistingSessions(
   run: SqlRunner,
   database: string,
+  sinceNs?: bigint | null,
 ): Promise<Set<string>> {
+  const timeClause = sinceNsPredicate(sinceNs);
   const sql =
     "SELECT DISTINCT sid FROM (" +
-    `SELECT attrs_string['session.id'] AS sid FROM ${database}.spans WHERE attrs_string['session.id'] != '' ` +
+    `SELECT attrs_string['session.id'] AS sid FROM ${database}.spans WHERE attrs_string['session.id'] != ''${timeClause} ` +
     "UNION ALL " +
-    `SELECT attrs_string['thread.id'] AS sid FROM ${database}.spans WHERE attrs_string['thread.id'] != '' ` +
+    `SELECT attrs_string['thread.id'] AS sid FROM ${database}.spans WHERE attrs_string['thread.id'] != ''${timeClause} ` +
     "UNION ALL " +
-    `SELECT attrs_string['gen_ai.conversation.id'] AS sid FROM ${database}.spans WHERE attrs_string['gen_ai.conversation.id'] != '' ` +
+    `SELECT attrs_string['gen_ai.conversation.id'] AS sid FROM ${database}.spans WHERE attrs_string['gen_ai.conversation.id'] != ''${timeClause} ` +
     "UNION ALL " +
-    `SELECT attrs_string['conversation.id'] AS sid FROM ${database}.logs WHERE attrs_string['conversation.id'] != '' ` +
+    `SELECT attrs_string['conversation.id'] AS sid FROM ${database}.logs WHERE attrs_string['conversation.id'] != ''${timeClause} ` +
     "UNION ALL " +
-    `SELECT attrs_string['session.id'] AS sid FROM ${database}.logs WHERE attrs_string['session.id'] != ''` +
+    `SELECT attrs_string['session.id'] AS sid FROM ${database}.logs WHERE attrs_string['session.id'] != ''${timeClause}` +
     ") FORMAT JSONEachRow";
   const existing = new Set<string>();
   const output = await run(sql);

@@ -42,10 +42,6 @@ export const SIMPLE_ESCAPES: Readonly<Record<string, string>> = {
   "\\": "\\",
 };
 
-export function isPlainTable(value: unknown): value is TomlTable {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 export function setTableProp(
   target: TomlTable,
   key: string,
@@ -93,7 +89,7 @@ export function parseTomlNumber(raw: string): number | undefined {
   return undefined;
 }
 
-function isValidCalendarDate(
+export function isValidCalendarDate(
   year: number,
   month: number,
   day: number,

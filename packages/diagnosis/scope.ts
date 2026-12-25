@@ -1,5 +1,6 @@
 import { bucketClassFor } from "../facts/project-buckets";
-import { DATABASE, type SqlRunner } from "../facts/store";
+import type { SqlRunner } from "../core/clickhouse";
+import { DATABASE } from "../facts/registry";
 import { compareCodePoints, formatTimestampUtc } from "./fault-linkage-time";
 import { runGit } from "./git-extract-git";
 import {

@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import type { Row, SignalSupport } from "../../contracts";
 import { Panel, useView } from "../../components";
 import { fmtCount } from "../../format";
@@ -10,8 +9,8 @@ import {
 } from "../../visualizations/QuadrantScatter";
 import {
   RadarProjectSelect,
-  resolveRadarProjectSelection,
   toAllProjectsMedianSpokes,
+  useRadarProjectSelection,
 } from "../../visualizations/radar-picker";
 import {
   buildSafetyMixSlices,
@@ -121,22 +120,11 @@ export function SafetyMapVisuals({
     detail: s.secrets > 0 ? `${fmtCount(s.secrets)} secrets` : undefined,
   }));
 
-  const scopedProject = filters.project_bucket ?? "";
-  const [selectedId, setSelectedId] = useState<string>(() => scopedProject);
-  const sel = resolveRadarProjectSelection({
+  const { sel, setSelectedId } = useRadarProjectSelection({
     items: stats,
     getId: (s) => s.bucket,
-    selectedId,
     globalProjectFilter: filters.project_bucket,
   });
-  useEffect(() => {
-    setSelectedId(scopedProject);
-  }, [scopedProject]);
-  useEffect(() => {
-    if (selectedId !== "" && !stats.some((s) => s.bucket === selectedId)) {
-      setSelectedId("");
-    }
-  }, [selectedId, stats]);
 
   const baseSpokes = buildSafetyRadarSpokes(
     sel.anchor,

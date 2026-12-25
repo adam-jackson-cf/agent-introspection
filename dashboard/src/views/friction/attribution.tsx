@@ -13,7 +13,6 @@ import {
   maybe,
   num,
   outcomeLabel,
-  plural,
   regimeLabel,
 } from "../../format";
 import { FrictionKindsQuadrant } from "../../visualizations/theme-quadrants";
@@ -24,17 +23,20 @@ import {
   correctionKindMeta,
   FRICTION_COLORS,
   niceRateCeiling,
-  outcomeDesc,
-  rankSearchMatch,
   regimeDesc,
   type TargetSlice,
 } from "./model";
+import {
+  filterAndSortRegimes,
+  RegimeRowItem,
+  type RegimeItem,
+  type RegimeSortKey,
+} from "./attribution-regime-row";
 
 type TargetScope = "all" | "friction_only";
 type TargetSortKey =
   "label" | "sharePct" | "tasks" | "correctedN" | "frustratedN";
 type KindSortKey = "label" | "sharePct" | "severity" | "tasks";
-type RegimeSortKey = "regime" | "sharePct" | "tasks" | "correctedRate";
 type SortDir = "asc" | "desc";
 
 const TARGETS_GUIDE = (
@@ -786,21 +788,6 @@ function CorrectionKindsPanel({
   );
 }
 
-type RegimeItem = {
-  key: string;
-  rawRegime: string;
-  rawOutcome: string;
-  regime: string;
-  outcome: string;
-  desc: string;
-  tasks: number;
-  sharePct: number;
-  correctedN: number;
-  correctedDen: number;
-  correctedRate: number | null;
-  circularOutcome: "always_100" | "always_0" | null;
-};
-
 const NON_CORRECTED_OUTCOMES = new Set([
   "accepted",
   "clean_accepted",
@@ -852,92 +839,6 @@ function toRegimeItems(rows: Row[]): { items: RegimeItem[]; total: number } {
   return { items, total };
 }
 
-function compareNullable(
-  a: number | null,
-  b: number | null,
-  mult: number,
-): number {
-  if (a === null && b === null) return 0;
-  if (a === null) return 1;
-  if (b === null) return -1;
-  return mult * (a - b);
-}
-
-function regimeCircularInfo(item: RegimeItem): {
-  isTautological: boolean;
-  note: string;
-} {
-  if (item.correctedRate === null) return { isTautological: false, note: "" };
-  if (item.circularOutcome === "always_100") {
-    return {
-      isTautological: item.correctedRate >= 99.9,
-      note: " · 100% by outcome definition",
-    };
-  }
-  if (item.circularOutcome === "always_0" && item.correctedRate <= 0.01) {
-    return {
-      isTautological: true,
-      note: " · 0% by outcome definition (non-corrected outcome tier)",
-    };
-  }
-  return { isTautological: false, note: "" };
-}
-
-function RegimeCorrectedCell({
-  item,
-  minRateN,
-}: {
-  item: RegimeItem;
-  minRateN: number;
-}) {
-  if (item.correctedRate === null || item.correctedDen <= 0) {
-    return (
-      <div
-        className="fric-unmeasured"
-        aria-label="Unmeasured: 0 labelled follow-ups"
-      />
-    );
-  }
-  const lowSample = item.correctedDen < minRateN;
-  const width = pctWidth(item.correctedRate, 100);
-  const lowNote = lowSample ? ` · low sample (< ${minRateN})` : "";
-  const { isTautological, note: circularNote } = regimeCircularInfo(item);
-  const tip = `${fmtPct(item.correctedRate)} corrected (${fmtCount(item.correctedN)} / ${plural(item.correctedDen, "labelled follow-up")})${lowNote}${circularNote}`;
-  const muted = lowSample || isTautological;
-  return (
-    <HoverTip align="right" tip={tip}>
-      <div className="fric-bar-cell" style={{ width: "100%" }} tabIndex={0}>
-        <div className="fric-bar-track" aria-hidden="true">
-          {width > 0 && (
-            <span
-              className={
-                lowSample
-                  ? "fric-bar-fill fric-bar-fill-muted"
-                  : "fric-bar-fill"
-              }
-              style={{
-                width: `${width}%`,
-                background: FRICTION_COLORS.assistantCorrection,
-              }}
-            />
-          )}
-        </div>
-        <span
-          className={
-            muted
-              ? "fric-bar-val fric-bar-val-wide fric-bar-val-muted"
-              : "fric-bar-val fric-bar-val-wide"
-          }
-        >
-          {lowSample && <i className="fric-low-diamond" aria-hidden="true" />}
-          {fmtPct(item.correctedRate)} ({fmtCount(item.correctedN)}/
-          {fmtCount(item.correctedDen)}){isTautological ? " by def." : ""}
-        </span>
-      </div>
-    </HoverTip>
-  );
-}
-
 function BehavioralRegimesPanel({
   regimes,
   rollupTasksTotal,
@@ -965,41 +866,7 @@ function BehavioralRegimesPanel({
     items.map((i) => i.sharePct),
     20,
   );
-
-  const trimmed = search.trim();
-  const mult = sort.dir === "asc" ? 1 : -1;
-  const filtered = items
-    .filter((i) => !outcomeFilter || i.rawOutcome === outcomeFilter)
-    .map((item) => ({
-      item,
-      rank: rankSearchMatch(trimmed, item.regime, item.outcome),
-    }))
-    .filter((entry) => entry.rank >= 0)
-    .toSorted((a, b) => {
-      if (trimmed && b.rank !== a.rank) return b.rank - a.rank;
-      if (sort.key === "regime") {
-        return (
-          mult *
-          `${a.item.regime} ${a.item.outcome}`.localeCompare(
-            `${b.item.regime} ${b.item.outcome}`,
-          )
-        );
-      }
-      if (sort.key === "sharePct") {
-        return mult * (a.item.sharePct - b.item.sharePct);
-      }
-      if (sort.key === "correctedRate") {
-        const diff = compareNullable(
-          a.item.correctedRate,
-          b.item.correctedRate,
-          mult,
-        );
-        return diff !== 0 ? diff : b.item.correctedDen - a.item.correctedDen;
-      }
-      return mult * (a.item.tasks - b.item.tasks);
-    })
-    .map((entry) => entry.item);
-
+  const filtered = filterAndSortRegimes(items, search, outcomeFilter, sort);
   const visible = showAll ? filtered : filtered.slice(0, 10);
 
   return (
@@ -1123,93 +990,20 @@ function BehavioralRegimesPanel({
             {visible.length === 0 ? (
               <p className="empty">No regimes match your filter.</p>
             ) : (
-              visible.map((item) => {
-                const expanded = expandedKey === item.key;
-                const shareW = pctWidth(item.sharePct, maxShare);
-                return (
-                  <div
-                    key={item.key}
-                    className={
-                      expanded ? "fric-row-wrap is-expanded" : "fric-row-wrap"
-                    }
-                    role="rowgroup"
-                  >
-                    <div className="fric-regimes-row" role="row">
-                      <div className="fric-label-cell" role="cell">
-                        <button
-                          type="button"
-                          className="spark-expand-btn"
-                          aria-expanded={expanded}
-                          aria-label={`${expanded ? "Collapse" : "Expand"} details for ${item.regime} (${item.outcome})`}
-                          onClick={() =>
-                            setExpandedKey((prev) =>
-                              prev === item.key ? null : item.key,
-                            )
-                          }
-                        >
-                          <ExpandChevron open={expanded} />
-                        </button>
-                        <div className="fric-label-stack">
-                          <span className="fric-label-primary-text">
-                            {item.regime}
-                          </span>
-                          <span className="fric-label-sub">{item.outcome}</span>
-                        </div>
-                      </div>
-
-                      <div className="fric-bar-cell" role="cell">
-                        <div className="fric-bar-track" aria-hidden="true">
-                          {shareW > 0 && (
-                            <span
-                              className="fric-bar-fill"
-                              style={{
-                                width: `${shareW}%`,
-                                background: FRICTION_COLORS.regimeBar,
-                              }}
-                            />
-                          )}
-                        </div>
-                        <span className="fric-bar-val">
-                          {fmtPct(item.sharePct)}
-                        </span>
-                      </div>
-
-                      <div className="fric-num-cell" role="cell">
-                        {fmtCount(item.tasks)}
-                      </div>
-
-                      <div className="fric-bar-host" role="cell">
-                        <RegimeCorrectedCell item={item} minRateN={minRateN} />
-                      </div>
-                    </div>
-                    {expanded && (
-                      <div className="fric-row-drawer">
-                        <dl className="fric-drawer-dl">
-                          <div className="fric-drawer-item fric-drawer-item-prose">
-                            <dt>Regime meaning</dt>
-                            <dd>{item.desc}</dd>
-                          </div>
-                          <div className="fric-drawer-item fric-drawer-item-prose">
-                            <dt>Outcome meaning</dt>
-                            <dd>{outcomeDesc(item.rawOutcome)}</dd>
-                          </div>
-                          <div className="fric-drawer-item">
-                            <dt>Labelled coverage</dt>
-                            <dd>
-                              {fmtCount(item.correctedDen)} of{" "}
-                              {fmtCount(item.tasks)} tasks (
-                              {fmtCount(
-                                Math.max(0, item.tasks - item.correctedDen),
-                              )}{" "}
-                              unlabelled)
-                            </dd>
-                          </div>
-                        </dl>
-                      </div>
-                    )}
-                  </div>
-                );
-              })
+              visible.map((item) => (
+                <RegimeRowItem
+                  key={item.key}
+                  item={item}
+                  maxShare={maxShare}
+                  minRateN={minRateN}
+                  expanded={expandedKey === item.key}
+                  onToggle={() =>
+                    setExpandedKey((prev) =>
+                      prev === item.key ? null : item.key,
+                    )
+                  }
+                />
+              ))
             )}
           </div>
 

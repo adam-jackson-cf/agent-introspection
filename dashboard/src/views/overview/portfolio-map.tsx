@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
   toTrendState,
   type Row,
@@ -21,8 +21,8 @@ import {
 } from "../../visualizations/ComparisonRadar";
 import {
   RadarProjectSelect,
-  resolveRadarProjectSelection,
   toAllProjectsMedianSpokes,
+  useRadarProjectSelection,
 } from "../../visualizations/radar-picker";
 import { medianOf, niceCeiling } from "../../visualizations/quadrant-math";
 import {
@@ -463,14 +463,9 @@ export function OverviewPortfolioMapSection({
   const profiles = profileRows
     .map((r) => toProjectProfile(r, trendMap))
     .filter((p) => p.bucket !== "");
-  const [selectedKey, setSelectedKey] = useState<string>(() => scopedBucket);
-  useEffect(() => {
-    setSelectedKey(scopedBucket);
-  }, [scopedBucket]);
-  const sel = resolveRadarProjectSelection({
+  const { sel, setSelectedId: setSelectedKey } = useRadarProjectSelection({
     items: profiles,
     getId: (p) => p.bucket,
-    selectedId: selectedKey,
     globalProjectFilter: scopedBucket || undefined,
   });
   const anchorProfile = sel.anchor;

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import {
   isHarness,
   type Harness,
@@ -22,7 +22,17 @@ import {
   maybe,
   num,
 } from "../../format";
+import {
+  SortableTableHead,
+  type SortableColumnSpec,
+} from "../../visualizations/SortableTableHead";
+import {
+  harnessSignalAbsence,
+  type SignalAbsence,
+} from "./harness-signal-absence";
 import { OverviewHarnessVisuals } from "./harness-visuals";
+
+export { harnessSignalAbsence };
 
 type ScorecardSortKey =
   | "harness"
@@ -34,18 +44,7 @@ type ScorecardSortKey =
   | "cache_cliff_rate"
   | "tokens_per_task";
 
-type SignalAbsence = {
-  kind: "not-emitted" | "not-applicable";
-  label: "Not emitted" | "N/A";
-  note: string;
-};
-
-type ScorecardColSpec = {
-  key: ScorecardSortKey;
-  label: string;
-  numeric?: boolean;
-  tip: ReactNode;
-};
+type ScorecardColSpec = SortableColumnSpec<ScorecardSortKey>;
 
 const SCORECARD_COLUMNS: readonly ScorecardColSpec[] = [
   {
@@ -119,37 +118,6 @@ const SCORECARD_GUIDE = (
     </li>
   </ul>
 );
-
-export function harnessSignalAbsence(
-  registry: Registry,
-  signal: string,
-  harness: string,
-): SignalAbsence | null {
-  if (!isHarness(harness)) return null;
-  const entry = registry.support.find(
-    (item) => item.signal === signal && item.harness === harness,
-  );
-  if (!entry) return null;
-  if (entry.alignment === "not emitted") {
-    return {
-      kind: "not-emitted",
-      label: "Not emitted",
-      note:
-        entry.note ||
-        `${displayHarnessLabel(harness)} does not emit ${signal}.`,
-    };
-  }
-  if (entry.alignment === "not applicable") {
-    return {
-      kind: "not-applicable",
-      label: "N/A",
-      note:
-        entry.note ||
-        `${signal} is not applicable to ${displayHarnessLabel(harness)}.`,
-    };
-  }
-  return null;
-}
 
 function compareScorecardRows(
   a: Row,
@@ -305,57 +273,6 @@ function TokensCell({
   );
 }
 
-function ScorecardHead({
-  sortKey,
-  sortDir,
-  onToggle,
-}: {
-  sortKey: ScorecardSortKey;
-  sortDir: "asc" | "desc";
-  onToggle: (col: ScorecardColSpec) => void;
-}) {
-  return (
-    <thead>
-      <tr>
-        {SCORECARD_COLUMNS.map((col) => {
-          const active = sortKey === col.key;
-          const glyph = active ? (sortDir === "asc" ? "↑" : "↓") : "↕";
-          const ariaSort = active
-            ? sortDir === "asc"
-              ? "ascending"
-              : "descending"
-            : "none";
-          return (
-            <th
-              key={col.key}
-              scope="col"
-              className={col.numeric ? "num" : undefined}
-              aria-sort={ariaSort}
-            >
-              <button
-                type="button"
-                className={active ? "spark-sort-btn active" : "spark-sort-btn"}
-                onClick={() => onToggle(col)}
-              >
-                <HoverTip
-                  align={col.numeric ? "right" : "left"}
-                  underline
-                  tip={col.tip}
-                >
-                  <span>{col.label}</span>
-                </HoverTip>
-                <span className="spark-sort-mark" aria-hidden="true">
-                  {glyph}
-                </span>
-              </button>
-            </th>
-          );
-        })}
-      </tr>
-    </thead>
-  );
-}
-
 function ScorecardRow({
   row,
   registry,
@@ -375,6 +292,10 @@ function ScorecardRow({
   const isSelected = activeHarness !== "" && activeHarness === rawHarness;
   const isInspected = inspectedHarness === rawHarness;
   const abandonedRed = num(row["abandoned_red_verify_tasks"]);
+  const absenceFor = (signal: `${string}.${string}`) =>
+    isHarness(rawHarness)
+      ? harnessSignalAbsence(registry, signal, rawHarness)
+      : null;
   const redNote =
     abandonedRed > 0 ? `${fmtCount(abandonedRed)} red` : undefined;
   return (
@@ -408,11 +329,7 @@ function ScorecardRow({
           denominator={num(row["explicit_outcome_calls"])}
           unit="explicit calls"
           minRateN={minRateN}
-          absence={harnessSignalAbsence(
-            registry,
-            "tools.failure_rate",
-            rawHarness,
-          )}
+          absence={absenceFor("tools.failure_rate")}
         />
       </td>
       <td className="num">
@@ -422,11 +339,7 @@ function ScorecardRow({
           denominator={num(row["edited_source_tasks"])}
           unit="edited tasks"
           minRateN={minRateN}
-          absence={harnessSignalAbsence(
-            registry,
-            "verification.depth",
-            rawHarness,
-          )}
+          absence={absenceFor("verification.depth")}
           extraNote={redNote}
         />
       </td>
@@ -437,11 +350,7 @@ function ScorecardRow({
           denominator={num(row["assistant_correction_den"])}
           unit="labelled prompts"
           minRateN={minRateN}
-          absence={harnessSignalAbsence(
-            registry,
-            "intent.corrected",
-            rawHarness,
-          )}
+          absence={absenceFor("intent.corrected")}
         />
       </td>
       <td className="num">
@@ -451,11 +360,7 @@ function ScorecardRow({
           denominator={num(row["corrected_next_den"])}
           unit="labelled prompts"
           minRateN={minRateN}
-          absence={harnessSignalAbsence(
-            registry,
-            "instruction.ignored",
-            rawHarness,
-          )}
+          absence={absenceFor("instruction.ignored")}
         />
       </td>
       <td className="num">
@@ -465,22 +370,11 @@ function ScorecardRow({
           denominator={num(row["tasks"])}
           unit="root tasks"
           minRateN={minRateN}
-          absence={harnessSignalAbsence(
-            registry,
-            "context.cache_cliff",
-            rawHarness,
-          )}
+          absence={absenceFor("context.cache_cliff")}
         />
       </td>
       <td className="num">
-        <TokensCell
-          row={row}
-          absence={harnessSignalAbsence(
-            registry,
-            "usage.input_tokens",
-            rawHarness,
-          )}
-        />
+        <TokensCell row={row} absence={absenceFor("usage.input_tokens")} />
       </td>
     </tr>
   );
@@ -587,7 +481,8 @@ export function OverviewHarnessScorecardSection({
                   className="scorecard-table"
                   aria-label="Cross-harness comparison scorecard"
                 >
-                  <ScorecardHead
+                  <SortableTableHead
+                    columns={SCORECARD_COLUMNS}
                     sortKey={sortKey}
                     sortDir={sortDir}
                     onToggle={toggleSort}

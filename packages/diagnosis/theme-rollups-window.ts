@@ -1,4 +1,4 @@
-import { SNAPSHOT_DAYS } from "../facts/store";
+import { SNAPSHOT_DAYS } from "../facts/schema-constants";
 import {
   type ThemeFilterSpec,
   normalizeThemeFilterSpec,

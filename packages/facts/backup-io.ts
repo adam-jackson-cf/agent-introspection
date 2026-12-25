@@ -1,10 +1,17 @@
-import { existsSync, mkdirSync, renameSync, unlinkSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  renameSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
 import type { SqlRunner } from "../core/clickhouse";
 import { dataDir } from "../core/config";
-import { atomicWrite } from "../core/config-writers";
 import {
   BACKUP_FORMAT,
   BACKUP_TABLES,
@@ -65,6 +72,50 @@ export function protectedCountsQuery(cutoff: Date): string {
   return `SELECT table, rows FROM (${branches.join(" UNION ALL ")}) FORMAT JSONEachRow`;
 }
 
+const WRITE_CHUNK_LINES = 512;
+
+function writeJsonlStreamed(destPath: string, output: string): number {
+  const tmpPath = `${destPath}.${process.pid}.tmp`;
+  const fd = openSync(tmpPath, "w", 0o600);
+  let rows = 0;
+  try {
+    let pos = 0;
+    const len = output.length;
+    const chunk: string[] = [];
+    while (pos < len) {
+      let nl = output.indexOf("\n", pos);
+      if (nl === -1) nl = len;
+      const line =
+        nl > pos && output.charCodeAt(nl - 1) === 13
+          ? output.slice(pos, nl - 1)
+          : output.slice(pos, nl);
+      if (line.trim() !== "") {
+        chunk.push(line);
+        rows += 1;
+        if (chunk.length >= WRITE_CHUNK_LINES) {
+          writeSync(fd, `${chunk.join("\n")}\n`, null, "utf8");
+          chunk.length = 0;
+        }
+      }
+      pos = nl + 1;
+    }
+    if (chunk.length > 0) {
+      writeSync(fd, `${chunk.join("\n")}\n`, null, "utf8");
+    }
+  } catch (error) {
+    closeSync(fd);
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      void tmpPath;
+    }
+    throw error;
+  }
+  closeSync(fd);
+  renameSync(tmpPath, destPath);
+  return rows;
+}
+
 export async function stageTables(
   run: SqlRunner,
   staging: string,
@@ -73,14 +124,12 @@ export async function stageTables(
   const entries: StagedTableEntry[] = [];
   for (const table of BACKUP_TABLES) {
     const output = await run(exportQuery(table, cutoff));
-    const lines = output.split(/\r?\n/).filter((line) => line.trim() !== "");
     const filename = `${table.name}.jsonl`;
-    const payload = lines.length > 0 ? `${lines.join("\n")}\n` : "";
-    atomicWrite(join(staging, filename), payload, 0o600);
+    const rows = writeJsonlStreamed(join(staging, filename), output);
     entries.push({
       file: filename,
       name: table.name,
-      rows: lines.length,
+      rows,
       time_column: table.time_column,
     });
   }

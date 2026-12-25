@@ -22,6 +22,13 @@ import {
   detectGateBypass,
 } from "./command-shape";
 import {
+  anyToString,
+  getAttr,
+  parseStringArrayJson,
+  upsertAttr,
+  upsertOtlpJsonAttr,
+} from "./otlp-attrs";
+import {
   decodeExportLogsRequest,
   decodeExportMetricsRequest,
   decodeExportTracesRequest,
@@ -37,7 +44,7 @@ import {
   type ProtoSpan,
 } from "./otlp-proto";
 
-export { hasProtobufPartialRejections, isCredentialKey };
+export { hasProtobufPartialRejections, isCredentialKey, upsertOtlpJsonAttr };
 import {
   buildExposureSnippet,
   detectExposureKinds,
@@ -147,37 +154,6 @@ function isStrippedKey(key: string, promptExport: boolean): boolean {
   if (!promptExport && isPromptKey(key)) return true;
   if (key.endsWith(".tool.call.intent")) return true;
   return isCredentialKey(key);
-}
-
-function anyToString(val: ProtoAnyValue | undefined): string {
-  if (!val) return "";
-  if (typeof val.stringValue === "string") return val.stringValue;
-  if (typeof val.intValue === "string") return val.intValue;
-  if (typeof val.doubleValue === "number") return String(val.doubleValue);
-  if (typeof val.boolValue === "boolean")
-    return val.boolValue ? "true" : "false";
-  return "";
-}
-
-function getAttr(attrs: ProtoKeyValue[], key: string): string {
-  for (const kv of attrs) {
-    if (kv.key === key) return anyToString(kv.value);
-  }
-  return "";
-}
-
-function upsertAttr(
-  attrs: ProtoKeyValue[],
-  key: string,
-  value: ProtoAnyValue,
-): void {
-  for (const kv of attrs) {
-    if (kv.key === key) {
-      kv.value = value;
-      return;
-    }
-  }
-  attrs.push({ key, value });
 }
 
 function ensureHostResource(
@@ -485,7 +461,7 @@ function sanitizeHookValue(
   return val;
 }
 
-function sanitizeHookAttrsMap(
+export function sanitizeHookAttrsMap(
   attrs: Record<string, unknown>,
   promptExport: boolean,
   stripCommandPreview: boolean,
@@ -583,17 +559,6 @@ function scrubLogBody(
     return;
   }
   record.body = scrubAnyValue("body", record.body, promptExport, stats);
-}
-
-function parseStringArrayJson(raw: string): string[] {
-  try {
-    const parsed = JSON.parse(raw || "[]") as unknown;
-    return Array.isArray(parsed)
-      ? parsed.filter((x): x is string => typeof x === "string")
-      : [];
-  } catch {
-    return [];
-  }
 }
 
 function applyDirectCodexEnrichment(record: ProtoLogRecord): void {

@@ -216,12 +216,24 @@ export const BAD_SQL_LINT_FIXTURE =
   "sum(failed_tool_calls) / sum(r.tool_calls) FROM introspection.daily_anchor_rollups;\n" +
   "SELECT harness, session_id FROM introspection.session_buckets_cache;\n" +
   "SELECT sb.harness FROM introspection.events AS r LEFT JOIN introspection.session_buckets_cache AS sb ON sb.session_id = r.session_id;\n" +
-  "CREATE MATERIALIZED VIEW introspection.bad_mv REFRESH EVERY 20 MINUTE OFFSET 0 MINUTE TO introspection.dst AS SELECT 1;\n";
+  "CREATE MATERIALIZED VIEW introspection.bad_mv REFRESH EVERY 20 MINUTE OFFSET 0 MINUTE TO introspection.dst AS SELECT 1;\n" +
+  "SELECT * FROM introspection.events WHERE name LIKE '%secret%' AND id NOT IN (SELECT id FROM introspection.logs);\n" +
+  "SELECT round(1000.0 * sum(a) / nullIf(sum(b), 0), 2) AS refusal_rate FROM introspection.daily_anchor_rollups;\n";
+
+export const BAD_WORKFLOW_FIXTURE = [
+  "permissions:",
+  "  contents: write",
+  "jobs:",
+  "  build:",
+  "    steps:",
+  "      - uses: actions/checkout@v4",
+  "      - run: echo ${{ inputs.time_limit }}",
+].join("\n");
 
 export function setupBunWorkflow(bunOption: string): string {
   return (
-    "jobs:\n  ci:\n    steps:\n" +
-    `      - uses: oven-sh/setup-bun@v2\n        with:\n          ${bunOption}\n`
+    "permissions:\n  contents: read\njobs:\n  ci:\n    steps:\n" +
+    `      - uses: oven-sh/setup-bun@3d267786b128fe76c2f16a390aa2448b815359f3\n        with:\n          ${bunOption}\n`
   );
 }
 

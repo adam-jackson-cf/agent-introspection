@@ -17,10 +17,14 @@ import {
 import { fmtCount, fmtPct, fmtPp, fmtTokens, num } from "../../format";
 import { SubTabBar, SubTabContextBar } from "../../subtab-header";
 import { CostDragQuadrant } from "./cost-drag-quadrant";
+import {
+  WorkTypeControls,
+  workScopeSubtitle,
+  type WorkMetric,
+  type WorkScope,
+} from "./cost-drag-controls";
 
 type CostFocus = "work" | "drivers" | "drag" | "quadrant";
-type WorkMetric = "tokens" | "time";
-type WorkScope = "all" | "classified";
 type CostTrendKind =
   "worsening" | "improving" | "rising" | "falling" | "stable" | "low_history";
 
@@ -843,25 +847,18 @@ function WorkTypeRow({
   );
 }
 
-function workScopeSubtitle(opts: {
-  scope: WorkScope;
-  metric: WorkMetric;
-  totalTasks: number;
-  hasUnlabelled: boolean;
-  classifiedPct: number | null;
-}): string {
-  const { scope, metric, totalTasks, hasUnlabelled, classifiedPct } = opts;
-  if (scope === "all") {
-    const shareNote =
-      classifiedPct !== null && hasUnlabelled
-        ? ` · ${fmtPct(classifiedPct)} classified, ${fmtPct(100 - classifiedPct)} unlabelled / automated`
-        : "";
-    return `Root tasks (${fmtCount(totalTasks)} tasks${shareNote})`;
-  }
-  const unit = metric === "tokens" ? "tokens" : "time";
-  const shareNote =
-    classifiedPct !== null ? ` · ${fmtPct(classifiedPct)} of root ${unit}` : "";
-  return `Classified root tasks (${fmtCount(totalTasks)} tasks${shareNote})`;
+function computeClassifiedSharePct(
+  rows: Row[],
+  metric: WorkMetric,
+): number | null {
+  const metricKey = metric === "tokens" ? "total_tokens" : "duration_seconds";
+  const allMetricTotal = sumField(rows, metricKey);
+  if (allMetricTotal <= 0) return null;
+  const classifiedMetricTotal = sumField(
+    rows.filter((r) => String(r["task_type"] ?? "").trim() !== ""),
+    metricKey,
+  );
+  return (classifiedMetricTotal / allMetricTotal) * 100;
 }
 
 function WorkTypeSpendView({ rows }: { rows: Row[] }) {
@@ -869,17 +866,6 @@ function WorkTypeSpendView({ rows }: { rows: Row[] }) {
   const [scope, setScope] = useState<WorkScope>("all");
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const { slices, totalVal, totalTasks } = buildWorkSlices(rows, metric, scope);
-  const hasUnlabelled = rows.some(
-    (r) => String(r["task_type"] ?? "").trim() === "" && num(r["tasks"]) > 0,
-  );
-  const metricKey = metric === "tokens" ? "total_tokens" : "duration_seconds";
-  const allMetricTotal = sumField(rows, metricKey);
-  const classifiedMetricTotal = sumField(
-    rows.filter((r) => String(r["task_type"] ?? "").trim() !== ""),
-    metricKey,
-  );
-  const classifiedPct =
-    allMetricTotal > 0 ? (classifiedMetricTotal / allMetricTotal) * 100 : null;
   if (slices.length === 0) {
     return (
       <p className="empty">
@@ -887,74 +873,28 @@ function WorkTypeSpendView({ rows }: { rows: Row[] }) {
       </p>
     );
   }
+  const hasUnlabelled = rows.some(
+    (r) => String(r["task_type"] ?? "").trim() === "" && num(r["tasks"]) > 0,
+  );
   const subtitle = workScopeSubtitle({
     scope,
     metric,
     totalTasks,
     hasUnlabelled,
-    classifiedPct,
+    classifiedPct: computeClassifiedSharePct(rows, metric),
   });
   return (
     <div className="aa-drag-block">
       <SubTabContextBar
         summary={subtitle}
         controls={
-          <>
-            {hasUnlabelled && (
-              <div
-                className="aa-segmented"
-                role="group"
-                aria-label="Token volume scope"
-              >
-                <button
-                  type="button"
-                  className={
-                    scope === "all" ? "aa-seg-btn active" : "aa-seg-btn"
-                  }
-                  aria-pressed={scope === "all"}
-                  onClick={() => setScope("all")}
-                >
-                  All token volume
-                </button>
-                <button
-                  type="button"
-                  className={
-                    scope === "classified" ? "aa-seg-btn active" : "aa-seg-btn"
-                  }
-                  aria-pressed={scope === "classified"}
-                  onClick={() => setScope("classified")}
-                >
-                  Classified only
-                </button>
-              </div>
-            )}
-            <div
-              className="aa-segmented"
-              role="group"
-              aria-label="Weight metric"
-            >
-              <button
-                type="button"
-                className={
-                  metric === "tokens" ? "aa-seg-btn active" : "aa-seg-btn"
-                }
-                aria-pressed={metric === "tokens"}
-                onClick={() => setMetric("tokens")}
-              >
-                By tokens
-              </button>
-              <button
-                type="button"
-                className={
-                  metric === "time" ? "aa-seg-btn active" : "aa-seg-btn"
-                }
-                aria-pressed={metric === "time"}
-                onClick={() => setMetric("time")}
-              >
-                By time
-              </button>
-            </div>
-          </>
+          <WorkTypeControls
+            hasUnlabelled={hasUnlabelled}
+            scope={scope}
+            metric={metric}
+            onScope={setScope}
+            onMetric={setMetric}
+          />
         }
       />
       <div className="aa-work-layout">

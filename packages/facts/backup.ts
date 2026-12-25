@@ -7,6 +7,7 @@ import {
   BACKUP_FORMAT,
   BackupError,
   DEFAULT_RETENTION_DAYS,
+  INSERT_BATCH_SIZE,
   MANIFEST_NAME,
   SCHEMA_VERSION,
   expandBackupPath,
@@ -15,9 +16,10 @@ import {
   isDir,
   loadManifest,
   publishStaged,
-  readTableRows,
   stageTables,
+  streamTableBatches,
   validateNonNegativeInt,
+  validateTableRowsStreaming,
   type StagedTableEntry,
 } from "./backup-io";
 import { DATABASE } from "./registry";
@@ -138,18 +140,22 @@ export async function restoreFacts(
     throw new BackupError(`backup directory does not exist: ${source}`);
   }
   const manifest = loadManifest(join(source, MANIFEST_NAME));
-  const payloads = manifest.tables.map((entry) => ({
-    entry,
-    lines: readTableRows(source, entry),
-  }));
+  for (const entry of manifest.tables) {
+    await validateTableRowsStreaming(source, entry);
+  }
   const restored: Record<string, number> = {};
   let totalRows = 0;
-  for (const { entry, lines } of payloads) {
-    if (lines.length > 0) {
-      await insertBatches(run, entry.name, lines);
-    }
-    restored[entry.name] = lines.length;
-    totalRows += lines.length;
+  for (const entry of manifest.tables) {
+    const count = await streamTableBatches(
+      source,
+      entry,
+      INSERT_BATCH_SIZE,
+      async (batch) => {
+        await insertBatches(run, entry.name, batch);
+      },
+    );
+    restored[entry.name] = count;
+    totalRows += count;
   }
   return {
     source_dir: source,

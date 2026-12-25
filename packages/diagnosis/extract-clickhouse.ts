@@ -1,4 +1,5 @@
-import { SNAPSHOT_DAYS, sqlString, type SqlRunner } from "../facts/store";
+import { sqlString, type SqlRunner } from "../core/clickhouse";
+import { SNAPSHOT_DAYS } from "../facts/schema-constants";
 import type { RawRecord } from "./extract-bridges-paths";
 import {
   EXTRACT_PAGE_ROWS,

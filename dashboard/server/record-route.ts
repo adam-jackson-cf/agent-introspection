@@ -45,7 +45,7 @@ const gapStage = (signozGap: boolean, factsGap: boolean): string => {
   return "";
 };
 
-const toNullableCount = (value: unknown): number | null => {
+export const toNullableCount = (value: unknown): number | null => {
   if (value === null || value === undefined || value === "") return null;
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : null;

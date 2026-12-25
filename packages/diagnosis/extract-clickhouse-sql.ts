@@ -1,4 +1,4 @@
-import { sqlString } from "../facts/store";
+import { sqlString } from "../core/clickhouse";
 import type { RawRecord } from "./extract-bridges-paths";
 import { cursorClause } from "./sql";
 

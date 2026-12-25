@@ -1,4 +1,4 @@
-import type { ViewSpec } from "./routes";
+import type { ViewSpec } from "./routes-types";
 import { Context } from "./views/context";
 import Cost from "./views/cost";
 import { Models } from "./views/models";

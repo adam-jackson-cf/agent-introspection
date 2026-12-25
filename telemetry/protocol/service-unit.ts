@@ -28,11 +28,33 @@ export interface ServiceUnitResult {
   state: string;
 }
 
-function xmlEscape(value: string): string {
+export function xmlEscape(value: string): string {
   return value
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+function escapeSystemdUnitLine(value: string): string {
+  return value.replaceAll("\0", " ").replace(/[\r\n]+/g, " ");
+}
+
+function escapeSystemdEnvEntry(key: string, value: string): string {
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+    throw new Error(`invalid systemd environment variable name: ${key}`);
+  }
+  if (value.includes("\r") || value.includes("\n") || value.includes("\0")) {
+    throw new Error(
+      `systemd environment value for ${key} must not contain newlines or NUL bytes`,
+    );
+  }
+  const escaped = value
+    .replaceAll("\\", "\\\\")
+    .replaceAll('"', '\\"')
+    .replaceAll("%", "%%");
+  return `Environment="${key}=${escaped}"`;
 }
 
 function shellQuote(value: string): string {
@@ -42,9 +64,9 @@ function shellQuote(value: string): string {
 
 export function renderLaunchdPlist(options: {
   label: string;
-  programArgs: string[];
+  programArgs: readonly string[];
   logDir: string;
-  env?: Record<string, string>;
+  env?: Readonly<Record<string, string>> | null;
 }): string {
   const argsXml = options.programArgs
     .map((arg) => `        <string>${xmlEscape(arg)}</string>`)
@@ -85,16 +107,16 @@ export function renderLaunchdPlist(options: {
 
 export function renderSystemdUnit(options: {
   description: string;
-  execStart: string[];
-  env?: Record<string, string>;
+  execStart: readonly string[];
+  env?: Readonly<Record<string, string>> | null;
 }): string {
   const cmd = options.execStart.map(shellQuote).join(" ");
   const envLines = Object.entries(options.env ?? {})
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([k, v]) => `Environment="${k}=${v}"`);
+    .map(([k, v]) => escapeSystemdEnvEntry(k, v));
   return [
     "[Unit]",
-    `Description=${options.description}`,
+    `Description=${escapeSystemdUnitLine(options.description)}`,
     "After=network-online.target",
     "",
     "[Service]",

@@ -1,5 +1,5 @@
 import { type SqlRunner, sqlString } from "../core/clickhouse";
-import { SNAPSHOT_DAYS } from "../facts/store";
+import { SNAPSHOT_DAYS } from "../facts/schema-constants";
 import { type SqlRow, queryRows } from "./sql";
 import { type ThemeQueryCaveat } from "./theme-queries-safety-daily";
 import {

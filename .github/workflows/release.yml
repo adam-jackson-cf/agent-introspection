@@ -16,26 +16,27 @@ on:
         default: true
 
 permissions:
-  contents: write
-  packages: write
+  contents: read
 
 jobs:
   package:
     name: Build & verify scoped npm tarball and fleet bundles
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       is_dry_run: ${{ steps.meta.outputs.is_dry_run }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version-file: dashboard/package.json
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "22"
 
@@ -63,17 +64,21 @@ jobs:
           echo "is_dry_run=${is_dry_run}" >> "$GITHUB_OUTPUT"
 
       - name: Prepare dependencies and build release artifacts
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           bash checks/run.sh prepare
-          bun scripts/build-release.ts --out dist/release --version "${{ steps.meta.outputs.version }}"
+          bun scripts/build-release.ts --out dist/release --version "${RELEASE_VERSION}"
 
       - name: Verify checksums and smoke-test npm tarball (Node 22)
+        env:
+          RELEASE_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           (cd dist/release && sha256sum -c SHA256SUMS)
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
           npm install --prefix "$tmp/prefix" --no-audit --no-fund \
-            "dist/release/adam-jackson-cf-agent-introspection-${{ steps.meta.outputs.version }}.tgz"
+            "dist/release/adam-jackson-cf-agent-introspection-${RELEASE_VERSION}.tgz"
           cli="$tmp/prefix/node_modules/.bin/agent-introspection"
           "$cli" --help >/dev/null
           "$cli" probe list | grep -q '"count"'
@@ -86,7 +91,7 @@ jobs:
           node --check "$pkg/telemetry/gateway.mjs"
 
       - name: Upload release bundle artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: release-artifacts
           path: |
@@ -103,50 +108,60 @@ jobs:
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "18"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: release-artifacts
           path: dist/release
       - name: Install and exercise packaged CLI on Node 18
+        env:
+          RELEASE_VERSION: ${{ needs.package.outputs.version }}
         run: |
           (cd dist/release && sha256sum -c SHA256SUMS)
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
           npm install --prefix "$tmp/prefix" --no-audit --no-fund \
-            "dist/release/adam-jackson-cf-agent-introspection-${{ needs.package.outputs.version }}.tgz"
+            "dist/release/adam-jackson-cf-agent-introspection-${RELEASE_VERSION}.tgz"
           cli="$tmp/prefix/node_modules/.bin/agent-introspection"
           "$cli" probe list | grep -q '"count"'
           HOME="$tmp/home" "$cli" skills install --copy | grep -q '"copy"'
           HOME="$tmp/home" "$cli" skills status | grep -q '"installed"'
-          node dist/release/relay.mjs version | grep -q "${{ needs.package.outputs.version }}"
-          node dist/release/gateway.mjs version | grep -q "${{ needs.package.outputs.version }}"
+          node dist/release/relay.mjs version | grep -Fq "${RELEASE_VERSION}"
+          node dist/release/gateway.mjs version | grep -Fq "${RELEASE_VERSION}"
 
   container:
     name: Build & publish OCI image (GHCR)
     needs: package
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Build and smoke-test minimal Node 22 Alpine image
+        env:
+          RELEASE_VERSION: ${{ needs.package.outputs.version }}
         run: |
           docker build -f deploy/Dockerfile -t agent-introspection:smoke .
           docker run --rm agent-introspection:smoke /opt/agent-introspection/bin/agent-introspection.mjs probe list | grep -q '"count"'
-          docker run --rm agent-introspection:smoke /opt/agent-introspection/telemetry/gateway.mjs version | grep -q "${{ needs.package.outputs.version }}"
+          docker run --rm agent-introspection:smoke /opt/agent-introspection/telemetry/gateway.mjs version | grep -Fq "${RELEASE_VERSION}"
           docker run --rm agent-introspection:smoke --check /opt/agent-introspection/dashboard/server.mjs
 
       - name: Push OCI image to GHCR
         if: ${{ needs.package.outputs.is_dry_run != 'true' }}
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_ACTOR: ${{ github.actor }}
           IMAGE: ghcr.io/${{ github.repository }}
           VERSION: ${{ needs.package.outputs.version }}
         run: |
-          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          printf '%s\n' "$GHCR_TOKEN" | docker login ghcr.io -u "${GHCR_ACTOR}" --password-stdin
           image_lower="$(printf '%s' "$IMAGE" | tr '[:upper:]' '[:lower:]')"
           docker tag agent-introspection:smoke "${image_lower}:${VERSION}"
           docker tag agent-introspection:smoke "${image_lower}:latest"
@@ -162,11 +177,14 @@ jobs:
     if: ${{ needs.package.outputs.is_dry_run != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
     steps:
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "22"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: release-artifacts
           path: dist/release

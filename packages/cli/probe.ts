@@ -18,7 +18,7 @@ import {
   type Executor,
   type ProbeRunConfig,
 } from "../facts/probes";
-import { runner } from "../facts/store";
+import { runner } from "../core/clickhouse";
 import {
   CliValidationError,
   boolArg,

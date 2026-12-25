@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { basename, isAbsolute, relative } from "node:path";
 import { canonRepoToken, normalizePath } from "../facts/project-buckets";
-import type { SqlRunner } from "../facts/store";
+import type { SqlRunner } from "../core/clickhouse";
 import { resolveRealPath, toPosixPath } from "./extract-bridges-paths";
 import {
   extractRepoCommits,

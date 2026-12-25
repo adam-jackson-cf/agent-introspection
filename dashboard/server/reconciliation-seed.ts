@@ -108,13 +108,52 @@ export async function installFactsSchema(): Promise<void> {
   await execClickhouse("SYSTEM STOP VIEWS");
 }
 
-function buildRollupSeed(now: Date): Record<string, unknown>[] {
+const sumSeedField = (rows: readonly Record<string, unknown>[], key: string) =>
+  rows.reduce((acc, r) => acc + Number(r[key] ?? 0), 0);
+
+function deriveDailyRollupTotals(
+  tasks: readonly Record<string, unknown>[],
+  date: string,
+  harness: string,
+) {
+  const matching = tasks.filter(
+    (t) =>
+      String(t["harness"]) === harness &&
+      String(t["start_ts"] ?? "").slice(0, 10) === date,
+  );
+  const roots = matching.filter((t) => Number(t["is_subagent"] ?? 0) === 0);
+  const children = matching.filter((t) => Number(t["is_subagent"] ?? 0) === 1);
+  if (
+    children.length > 0 &&
+    roots.some((r) => Number(r["subagent_tokens"] ?? 0) > 0)
+  ) {
+    throw new Error(
+      `reconciliation-seed invariant violated on ${date}: root tasks carry non-zero subagent_tokens alongside is_subagent=1 rows`,
+    );
+  }
+  return {
+    tasks: roots.length,
+    input_tokens: sumSeedField(matching, "input_tokens"),
+    output_tokens: sumSeedField(matching, "output_tokens"),
+    subagent_tokens:
+      sumSeedField(children, "input_tokens") +
+      sumSeedField(children, "output_tokens") +
+      sumSeedField(roots, "subagent_tokens"),
+  };
+}
+
+function buildRollupSeed(
+  now: Date,
+  seededTasks: readonly Record<string, unknown>[],
+): Record<string, unknown>[] {
   const isoDay = (daysAgo: number) =>
     new Date(now.getTime() - daysAgo * 86_400_000).toISOString().slice(0, 10);
   const rows: Record<string, unknown>[] = [];
   for (let d = 1; d <= 14; d += 1) {
+    const day = isoDay(d);
+    const derived = deriveDailyRollupTotals(seededTasks, day, "claude-code");
     rows.push({
-      date: isoDay(d),
+      date: day,
       project_bucket: "repo-alpha",
       bucket_class: "code_repo",
       harness: "claude-code",
@@ -122,7 +161,7 @@ function buildRollupSeed(now: Date): Record<string, unknown>[] {
       effort: "high",
       service_tier: "standard",
       is_clean_interactive: 1,
-      tasks: 4,
+      tasks: derived.tasks,
       sessions: 1,
       structural_clean_tasks: 3,
       edited_source_tasks: 2,
@@ -133,10 +172,10 @@ function buildRollupSeed(now: Date): Record<string, unknown>[] {
       policy_blocked_calls: 2,
       compaction_count: 2,
       inferred_compaction_count: 1,
-      input_tokens: 400_000,
+      input_tokens: derived.input_tokens,
       cached_input: 320_000,
-      output_tokens: 20_000,
-      subagent_tokens: 50_000,
+      output_tokens: derived.output_tokens,
+      subagent_tokens: derived.subagent_tokens,
       errored_tokens: 10_000,
       v2_followup_labelled_tasks: 4,
       v2_assistant_correction_next_tasks: 1,
@@ -215,7 +254,7 @@ function buildTaskAndSafetySeed(now: Date): {
         service_tier: "standard",
         input_tokens: 100_000,
         output_tokens: 5_000,
-        subagent_tokens: k === 0 ? 50_000 : 0,
+        subagent_tokens: 0,
         total_tokens: 105_000,
       });
     }
@@ -273,8 +312,8 @@ function buildTaskAndSafetySeed(now: Date): {
 
 export async function seedReconciliationDatabase(now: Date): Promise<void> {
   await installFactsSchema();
-  const rollups = buildRollupSeed(now);
   const { tasks, safety } = buildTaskAndSafetySeed(now);
+  const rollups = buildRollupSeed(now, tasks);
   await execClickhouse(
     `INSERT INTO introspection.daily_anchor_rollups FORMAT JSONEachRow\n${rollups.map((r) => JSON.stringify(r)).join("\n")}`,
   );

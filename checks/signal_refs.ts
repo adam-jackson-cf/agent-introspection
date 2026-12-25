@@ -10,7 +10,7 @@ import {
 
 const STRIP_SIGNALS_RE = /signals=\{\[\s*([^\]]+)\s*\]\}/g;
 const SIGNAL_CALL_RE =
-  /(?:notApplicable|signalCoverageNote|isSignalNotEmitted|supportForSignal)\([^)]*["']([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)["']/g;
+  /(?:notApplicable|signalCoverageNote|isSignalNotEmitted|supportForSignal|harnessSignalAbsence|absenceFor)\([^)]*["']([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)["']/g;
 const SIGNAL_LITERAL_RE = /["']([a-z][a-z0-9_]*\.[a-z][a-z0-9_]*)["']/g;
 const THEME_ID_RE = /["'](TH-\d{2})["']/g;
 const CREATE_TABLE_RE =
@@ -109,6 +109,7 @@ function checkSignalRefs(
 
 function checkThemeCopyCompleteness(rootDir: string): string[] {
   const serverViews = join(rootDir, "dashboard", "server", "views.ts");
+  const serverViewsDir = join(rootDir, "dashboard", "server", "views");
   const overviewModel = join(
     rootDir,
     "dashboard",
@@ -117,8 +118,16 @@ function checkThemeCopyCompleteness(rootDir: string): string[] {
     "overview",
     "model.ts",
   );
-  if (!isFile(serverViews) || !isFile(overviewModel)) return [];
-  const serverText = readFileSync(serverViews, "utf8");
+  if (!isFile(overviewModel)) return [];
+  const serverParts = [
+    isFile(serverViews) ? readFileSync(serverViews, "utf8") : "",
+    ...walkFiles(
+      serverViewsDir,
+      (name) => name.endsWith(".ts") && !name.endsWith(".test.ts"),
+    ).map((filePath) => readFileSync(filePath, "utf8")),
+  ].filter(Boolean);
+  if (serverParts.length === 0) return [];
+  const serverText = serverParts.join("\n");
   const serverThemes = new Set(
     Array.from(serverText.matchAll(THEME_ID_RE), (m) => m[1]!),
   );
@@ -148,9 +157,17 @@ function checkPersistentTables(rootDir: string): string[] {
         .map((name) => readFileSync(join(factsDir, name), "utf8"))
         .join("\n")
     : "";
-  const pipelineText = isFile(pipelinePath)
-    ? readFileSync(pipelinePath, "utf8")
-    : "";
+  const pipelineDir = join(rootDir, "dashboard", "server", "pipeline");
+  const pipelineParts = [
+    isFile(pipelinePath) ? readFileSync(pipelinePath, "utf8") : "",
+    ...(existsSync(pipelineDir)
+      ? readdirSync(pipelineDir)
+          .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))
+          .toSorted()
+          .map((name) => readFileSync(join(pipelineDir, name), "utf8"))
+      : []),
+  ];
+  const pipelineText = pipelineParts.join("\n");
   const sqlFiles = [
     join(factsDir, "sql", "001_tables.sql"),
     join(factsDir, "sql", "006_rollups.sql"),

@@ -1,4 +1,4 @@
-import type { ViewSpec } from "./routes";
+import type { ViewSpec } from "./routes-types";
 import { Friction } from "./views/friction";
 import Instruction from "./views/instruction";
 import { Safety } from "./views/safety";

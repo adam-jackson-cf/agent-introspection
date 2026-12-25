@@ -1,6 +1,7 @@
 import * as http from "node:http";
 import * as https from "node:https";
-import { gzipSync } from "node:zlib";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
 import type { TlsConfig } from "./config";
 import {
   buildTlsOptions,
@@ -16,6 +17,16 @@ import {
 export { HttpTransportError, matchesNoProxy };
 
 const MAX_RESPONSE_BYTES = 64 * 1024;
+const gzipAsync = promisify(gzip);
+const VALID_HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+function hasHeaderControlChar(value: string): boolean {
+  return value.includes("\r") || value.includes("\n") || value.includes("\0");
+}
+
+function stripHeaderControlChars(value: string): string {
+  return value.replaceAll("\r", "").replaceAll("\n", "").replaceAll("\0", "");
+}
 
 export interface HttpPostOptions {
   url: string;
@@ -97,7 +108,7 @@ function decodeChunkedBody(raw: Buffer): Buffer {
   return Buffer.concat(parts);
 }
 
-function formatHttpRequestHead(
+export function formatHttpRequestHead(
   target: URL,
   method: "GET" | "POST",
   headers: Record<string, string>,
@@ -106,10 +117,22 @@ function formatHttpRequestHead(
     ? `${target.hostname}:${target.port}`
     : target.hostname;
   const path = `${target.pathname || "/"}${target.search}`;
+  if (hasHeaderControlChar(path) || hasHeaderControlChar(hostHeader)) {
+    throw new HttpTransportError(
+      "InvalidHeader",
+      "request target contains illegal control characters",
+    );
+  }
   const lines = [`${method} ${path} HTTP/1.1`, `Host: ${hostHeader}`];
   for (const [k, v] of Object.entries(headers)) {
     const lower = k.toLowerCase();
     if (lower === "host" || lower === "connection") continue;
+    if (!VALID_HEADER_NAME_RE.test(k) || hasHeaderControlChar(v)) {
+      throw new HttpTransportError(
+        "InvalidHeader",
+        `invalid HTTP header: ${stripHeaderControlChars(k)}`,
+      );
+    }
     lines.push(`${k}: ${v}`);
   }
   lines.push("Connection: close", "", "");
@@ -141,6 +164,7 @@ async function requestViaConnectProxy(
   payload: Buffer | null,
   options: { timeoutMs: number; tls?: TlsConfig; proxyUrl: URL },
 ): Promise<HttpResponse> {
+  const head = formatHttpRequestHead(target, method, headers);
   const tlsSocket = await openConnectTunnel(
     options.proxyUrl,
     target,
@@ -180,7 +204,7 @@ async function requestViaConnectProxy(
         (err as NodeJS.ErrnoException).code ?? err.name ?? "NetworkError";
       finishErr(code, err.message);
     });
-    tlsSocket.write(formatHttpRequestHead(target, method, headers));
+    tlsSocket.write(head);
     if (payload && payload.length > 0) tlsSocket.write(payload);
   });
 }
@@ -273,7 +297,7 @@ export async function httpPost(
       `unsupported protocol: ${target.protocol}`,
     );
   }
-  const payload = options.gzip ? gzipSync(options.body) : options.body;
+  const payload = options.gzip ? await gzipAsync(options.body) : options.body;
   const headers: Record<string, string> = {
     "Content-Type": options.contentType,
     "Content-Length": String(payload.length),
@@ -305,6 +329,12 @@ export async function httpGet(
     throw new HttpTransportError(
       "endpoint_misconfigured",
       `invalid URL: ${url}`,
+    );
+  }
+  if (target.protocol !== "http:" && target.protocol !== "https:") {
+    throw new HttpTransportError(
+      "endpoint_misconfigured",
+      `unsupported protocol: ${target.protocol}`,
     );
   }
   const proxyUrl = resolveProxyUrl(target);

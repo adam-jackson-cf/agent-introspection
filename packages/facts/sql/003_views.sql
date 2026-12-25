@@ -102,8 +102,8 @@ SELECT
     s.harness,
     s.attrs_string['gen_ai.conversation.id'],
     multiIf(
-        lower(s.attrs_string['gen_ai.provider.name']) LIKE '%anthropic%', 'Anthropic',
-        lower(s.attrs_string['gen_ai.provider.name']) LIKE '%openai%', 'OpenAI',
+        positionCaseInsensitive(s.attrs_string['gen_ai.provider.name'], 'anthropic') > 0, 'Anthropic',
+        positionCaseInsensitive(s.attrs_string['gen_ai.provider.name'], 'openai') > 0, 'OpenAI',
         s.attrs_string['gen_ai.provider.name']
     ),
     s.attrs_string['gen_ai.request.model'],
@@ -605,8 +605,8 @@ WITH
                 AND attrs_string['model'] NOT IN ('', 'codex-auto-review')
             GROUP BY harness, log_id
         ) AS r
-        WHERE (r.harness, r.session_id) NOT IN (SELECT harness, session_id FROM codex_tasks)
-            AND (r.harness, r.session_id) NOT IN (SELECT harness, child_session_id FROM codex_spawned_children)
+        LEFT ANTI JOIN codex_tasks AS ct ON ct.harness = r.harness AND ct.session_id = r.session_id
+        LEFT ANTI JOIN codex_spawned_children AS cs ON cs.harness = r.harness AND cs.child_session_id = r.session_id
         GROUP BY r.harness, r.session_id
     ),
     omp_chats AS (
@@ -692,8 +692,8 @@ WITH
             r.attrs_string['gen_ai.conversation.id'] AS session_id,
             r.span_id AS task_id,
             multiIf(
-                lower(r.attrs_string['gen_ai.provider.name']) LIKE '%anthropic%', 'Anthropic',
-                lower(r.attrs_string['gen_ai.provider.name']) LIKE '%openai%', 'OpenAI',
+                positionCaseInsensitive(r.attrs_string['gen_ai.provider.name'], 'anthropic') > 0, 'Anthropic',
+                positionCaseInsensitive(r.attrs_string['gen_ai.provider.name'], 'openai') > 0, 'OpenAI',
                 r.attrs_string['gen_ai.provider.name']
             ) AS provider,
             r.attrs_string['gen_ai.request.model'] AS model,
@@ -748,8 +748,8 @@ WITH
             c.session_id AS session_id,
             coalesce(nullIf(anyIf(c.parent_span_id, c.parent_span_id != ''), ''), concat('orphan:', c.trace_id)) AS task_id,
             multiIf(
-                lower(anyIf(c.provider_raw, c.provider_raw != '')) LIKE '%anthropic%', 'Anthropic',
-                lower(anyIf(c.provider_raw, c.provider_raw != '')) LIKE '%openai%', 'OpenAI',
+                positionCaseInsensitive(anyIf(c.provider_raw, c.provider_raw != ''), 'anthropic') > 0, 'Anthropic',
+                positionCaseInsensitive(anyIf(c.provider_raw, c.provider_raw != ''), 'openai') > 0, 'OpenAI',
                 anyIf(c.provider_raw, c.provider_raw != '')
             ) AS provider,
             anyIf(c.model, c.model != '') AS model,
@@ -774,9 +774,9 @@ WITH
             c.trace_id AS trace_id,
             toLowCardinality(anyIf(c.service_tier, c.service_tier != '')) AS raw_service_tier
         FROM omp_chats AS c
+        LEFT ANTI JOIN omp_invoke_traces AS oit ON oit.trace_id = c.trace_id
         WHERE c.session_id != ''
             AND c.model != ''
-            AND c.trace_id NOT IN (SELECT trace_id FROM omp_invoke_traces)
         GROUP BY c.trace_id, c.session_id
     ),
     claude_interactions AS (
@@ -1325,8 +1325,8 @@ SELECT
     harness,
     attrs_string['gen_ai.conversation.id'],
     multiIf(
-        lower(attrs_string['gen_ai.provider.name']) LIKE '%anthropic%', 'Anthropic',
-        lower(attrs_string['gen_ai.provider.name']) LIKE '%openai%', 'OpenAI',
+        positionCaseInsensitive(attrs_string['gen_ai.provider.name'], 'anthropic') > 0, 'Anthropic',
+        positionCaseInsensitive(attrs_string['gen_ai.provider.name'], 'openai') > 0, 'OpenAI',
         attrs_string['gen_ai.provider.name']
     ),
     attrs_string['gen_ai.request.model'],

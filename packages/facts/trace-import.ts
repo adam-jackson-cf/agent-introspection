@@ -203,6 +203,7 @@ async function prepareExistingSessions(
   database: string,
   dryRun: boolean,
   includeExisting: boolean,
+  sinceNs: bigint | null,
 ): Promise<Set<string>> {
   if (run === null) {
     if (!dryRun) {
@@ -215,7 +216,7 @@ async function prepareExistingSessions(
   await checkFactsTables(run, database);
   return includeExisting
     ? new Set<string>()
-    : fetchExistingSessions(run, database);
+    : fetchExistingSessions(run, database, sinceNs);
 }
 
 async function maybeRefreshImport(
@@ -267,6 +268,7 @@ export async function importTraces(
     database,
     dryRun,
     includeExisting,
+    sinceNs,
   );
   const writer = createWriter(run, dryRun, database);
   const [summaries, minTsNs, maxTsNs] = await collectSummaries(

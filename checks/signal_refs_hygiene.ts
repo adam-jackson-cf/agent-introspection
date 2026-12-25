@@ -7,6 +7,8 @@ const AE19_RE = /\bAE-19\b/g;
 const NULL_SENTINEL_RE = /\?\?\s*-1\b/g;
 const SORT_FN_RE =
   /(?:function\s+compare\w*|\.(?:sort|toSorted)\s*\()[\s\S]{0,600}/g;
+const INTERPOLATED_SELECTOR_RE =
+  /\bquerySelector(?:All)?\s*\(\s*`[^`]*\$\{[^}]+\}[^`]*`/g;
 const CSS_FORBIDDEN_HIDDEN_RE =
   /(\.highlight-dl-row\s+dt|\.highlight-meta-dd)[^{]*\{[^}]*overflow\s*:\s*hidden/g;
 const PANEL_POPOVER_BLOCK_RE = /\.panel-popover\s*\{([^}]*)\}/g;
@@ -98,22 +100,48 @@ function checkNullSentinelSort(filePath: string, text: string): string[] {
   return violations;
 }
 
+function checkInterpolatedSelectors(filePath: string, text: string): string[] {
+  const violations: string[] = [];
+  for (const m of text.matchAll(INTERPOLATED_SELECTOR_RE)) {
+    const pos = m.index ?? 0;
+    if (lineText(text, pos).includes("ui-lint: allow(interpolated-selector)")) {
+      continue;
+    }
+    violations.push(
+      `${filePath}:${lineNo(text, pos)}: avoid template interpolation in querySelector/querySelectorAll; match via getAttribute() or CSS.escape() (interpolated-selector)`,
+    );
+  }
+  return violations;
+}
+
 export function checkViewUiHygiene(rootDir: string): string[] {
-  const viewsDir = join(rootDir, "dashboard", "src", "views");
-  const files = walkFiles(
+  const dashboardSrc = join(rootDir, "dashboard", "src");
+  const viewsDir = join(dashboardSrc, "views");
+  const viewFiles = walkFiles(
     viewsDir,
     (name) =>
       (name.endsWith(".ts") || name.endsWith(".tsx")) &&
       !name.includes(".test."),
   );
-  return files.flatMap((filePath) => {
-    const text = readFileSync(filePath, "utf8");
-    return [
-      ...checkCalendarCopy(filePath, text),
-      ...checkAe19Leak(filePath, text),
-      ...checkNullSentinelSort(filePath, text),
-    ];
-  });
+  const allSrcFiles = walkFiles(
+    dashboardSrc,
+    (name) =>
+      (name.endsWith(".ts") || name.endsWith(".tsx")) &&
+      !name.includes(".test."),
+  );
+  return [
+    ...viewFiles.flatMap((filePath) => {
+      const text = readFileSync(filePath, "utf8");
+      return [
+        ...checkCalendarCopy(filePath, text),
+        ...checkAe19Leak(filePath, text),
+        ...checkNullSentinelSort(filePath, text),
+      ];
+    }),
+    ...allSrcFiles.flatMap((filePath) =>
+      checkInterpolatedSelectors(filePath, readFileSync(filePath, "utf8")),
+    ),
+  ];
 }
 
 export function checkCssSafety(rootDir: string): string[] {

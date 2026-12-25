@@ -7,6 +7,7 @@ import {
   useCallback,
   useContext,
   useId,
+  useMemo,
   useState,
   type MouseEvent,
   type ReactNode,
@@ -28,6 +29,7 @@ import {
   type ViewVerdict,
   type WindowMode,
 } from "./contracts";
+import { bandSignals, SectionHead } from "./section-helpers";
 import {
   fmtCount,
   fmtRatio,
@@ -787,15 +789,25 @@ export function Panel({
   const supported = signals.filter((signal) =>
     isPanelSignalSupported(context, signal),
   );
-  if (signals.length > 0 && supported.length === 0) return null;
-  const missing = notApplicable(context, supported);
   const shown = signals.filter((signal) => !isHidden(context.registry, signal));
   const chipSignals = shown.length > 0 ? shown : supported;
   const chips = panelChips(context, chipSignals);
+  const hasChips = chips.length > 0;
+  const hasKeyStrip = hasKeyStripChild(children);
+  const panelContextValue = useMemo(
+    () => ({
+      label: title,
+      harnessChips: hasChips && !parts,
+      hasKeyStrip,
+      reportSeries,
+    }),
+    [title, hasChips, parts, hasKeyStrip, reportSeries],
+  );
+  if (signals.length > 0 && supported.length === 0) return null;
+  const missing = notApplicable(context, supported);
   const failed = failedSources(context.errors, source);
   const unavailable = unavailableDataset(context, source);
   const ownRow = showOwnContributorRow(band, chips, parts, hideContributors);
-  const hasKeyStrip = hasKeyStripChild(children);
   const resolvedScope = resolvePanelScope(
     scope,
     Boolean(missing || failed.length > 0 || unavailable),
@@ -822,14 +834,7 @@ export function Panel({
       />
       {ownRow && <Contributors signals={chipSignals} neutral={parts} />}
       <div className="panel-body">
-        <PanelContext.Provider
-          value={{
-            label: title,
-            harnessChips: chips.length > 0 && !parts,
-            hasKeyStrip,
-            reportSeries,
-          }}
-        >
+        <PanelContext.Provider value={panelContextValue}>
           <Boundary label={title}>
             <PanelBody
               missing={missing}
@@ -842,37 +847,6 @@ export function Panel({
         </PanelContext.Provider>
       </div>
     </article>
-  );
-}
-
-const bandSignals = (
-  children: ReactNode,
-  supported: (s: string) => boolean,
-): string[][] =>
-  Children.toArray(children).flatMap((child): string[][] => {
-    if (!isValidElement<{ signals?: string[]; children?: ReactNode }>(child))
-      return [];
-    if (child.type === Fragment)
-      return bandSignals(child.props.children, supported);
-    const signals = child.props.signals;
-    if (!Array.isArray(signals)) return [];
-    const active = signals.filter((signal) => supported(signal));
-    return active.length > 0 ? [active] : [];
-  });
-
-function SectionHead({
-  title,
-  keySlot,
-}: {
-  title?: string | undefined;
-  keySlot?: ReactNode;
-}) {
-  if (!title && !keySlot) return null;
-  return (
-    <div className="section-head">
-      {title && <h2>{title}</h2>}
-      {keySlot}
-    </div>
   );
 }
 
@@ -917,13 +891,15 @@ export function Section({
     });
   }, []);
   const neutral = partPanels.size > 0;
+  const bandValue = useMemo(
+    () => (shared ? { chips, neutral, reportParts } : null),
+    [shared, chips, neutral, reportParts],
+  );
   return (
     <section className="view-section" data-zone={zone} data-q={dataQ ?? title}>
       <SectionHead title={title} keySlot={keySlot} />
       {shared && <Contributors signals={union} neutral={neutral} />}
-      <BandContext.Provider
-        value={shared ? { chips, neutral, reportParts } : null}
-      >
+      <BandContext.Provider value={bandValue}>
         <div
           className={strip ? "grid grid-strip strip-grid" : "grid"}
           data-columns={columns}

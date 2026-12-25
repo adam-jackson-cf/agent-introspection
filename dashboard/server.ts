@@ -70,9 +70,17 @@ import {
   type ViewQueries,
 } from "./server/views";
 import { loadAssets } from "./server/assets";
-import { sanitizeResponsePayload } from "./server/egress-redact";
+import {
+  isTrustedRequest,
+  jsonResponse as json,
+  LOOPBACK_ADDRESS,
+  resolveAllowedHosts,
+  securityHeaders,
+} from "./server/trust";
 
-const ADDRESS = "127.0.0.1";
+export { resolveAllowedHosts, securityHeaders };
+
+const ADDRESS = LOOPBACK_ADDRESS;
 const DAY_MS = 86_400_000;
 const RAW_MAX_RANGE_DAYS = 92;
 const WHOLE_UTC_DAY_SNAP_DAYS = 1;
@@ -81,39 +89,15 @@ const REGISTRY_TTL_MS = 60_000;
 const SHARED_TTL_MS = 600_000;
 const CACHE_ENTRIES = 32;
 const UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
-const CSP =
-  "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; connect-src 'self'; img-src 'self'; script-src 'self'; style-src 'self';";
-export const securityHeaders = {
-  "content-security-policy": CSP,
-  "x-content-type-options": "nosniff",
-  "referrer-policy": "no-referrer",
-};
 
 type Dependencies = {
   query: Query;
   assets: Map<string, Response>;
   now: () => Date;
-  port: number;
+  port: number | (() => number);
+  host?: string;
+  allowedHosts?: readonly string[];
 };
-
-function json(body: unknown, status = 200): Response {
-  let safeBody: unknown;
-  let effectiveStatus = status;
-  try {
-    safeBody = sanitizeResponsePayload(body);
-  } catch {
-    safeBody = { error: "Response blocked by fail-closed egress sanitization" };
-    effectiveStatus = 500;
-  }
-  return Response.json(safeBody, {
-    status: effectiveStatus,
-    headers: {
-      ...securityHeaders,
-      "cache-control": "no-store",
-      "content-type": "application/json; charset=utf-8",
-    },
-  });
-}
 
 const badRequest = (message: string) => json({ error: message }, 400);
 
@@ -281,15 +265,6 @@ function parseSessionIdentity(url: URL):
   if (!isHarness(harness) || session === "" || session.length > 256)
     return badRequest("harness and session are required");
   return { harness, session };
-}
-
-function isTrustedRequest(request: Request, port: number): boolean {
-  const url = new URL(request.url);
-  const expectedHost = `${ADDRESS}:${url.port || port}`;
-  if (url.hostname !== ADDRESS || request.headers.get("host") !== expectedHost)
-    return false;
-  const origin = request.headers.get("origin");
-  return origin === null || origin === `http://${expectedHost}`;
 }
 
 function maxRangeDaysFor(
@@ -1083,6 +1058,16 @@ export function createApp(
     port: overrides.port ?? dashboardPort(),
     ...overrides,
   };
+  const allowedHosts = new Set(
+    resolveAllowedHosts(
+      dependencies.host ?? ADDRESS,
+      dependencies.allowedHosts,
+    ),
+  );
+  const currentPort = (): number =>
+    typeof dependencies.port === "function"
+      ? dependencies.port()
+      : dependencies.port;
   const { query } = dependencies;
   const clock = () => dependencies.now().getTime();
   const registryCache = ttlCache<Registry>(REGISTRY_TTL_MS, 1, clock);
@@ -1427,7 +1412,7 @@ export function createApp(
   }
 
   return async (request) => {
-    if (!isTrustedRequest(request, dependencies.port))
+    if (!isTrustedRequest(request, currentPort(), allowedHosts))
       return json({ error: "untrusted host or origin" }, 403);
     if (request.method !== "GET" && request.method !== "HEAD")
       return json({ error: "method not allowed" }, 405);

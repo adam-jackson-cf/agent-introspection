@@ -1,6 +1,6 @@
 import * as study from "../diagnosis/study";
 import * as diagnose from "../diagnosis/summary";
-import { runner as factsRunner, type SqlRunner } from "../facts/store";
+import { runner as factsRunner, type SqlRunner } from "../core/clickhouse";
 import {
   CliValidationError,
   boolArg,

@@ -45,13 +45,19 @@ interface RelayDirectApi {
 
 let relayModulePromise: Promise<RelayDirectApi | null> | null = null;
 
-function loadDirectRelay(): Promise<RelayDirectApi | null> {
+function loadDirectRelay(event: LoggedEvent): Promise<RelayDirectApi | null> {
   if (!existsSync(relayPath)) {
     return Promise.resolve(null);
   }
-  relayModulePromise ??= import(pathToFileURL(relayPath).href)
-    .then((mod: unknown) => (mod as RelayDirectApi) ?? null)
-    .catch(() => null);
+  if (relayModulePromise === null) {
+    relayModulePromise = import(pathToFileURL(relayPath).href)
+      .then((mod: unknown) => (mod as RelayDirectApi) ?? null)
+      .catch((error: unknown) => {
+        relayModulePromise = null;
+        logFailure(event, error);
+        return null;
+      });
+  }
   return relayModulePromise;
 }
 
@@ -184,7 +190,7 @@ function emit(
     if (session === undefined) return;
     const cwd = typeof context.cwd === "string" ? context.cwd : "";
     const payload = { session_id: session, cwd, ...fields };
-    loadDirectRelay()
+    loadDirectRelay(event)
       .then((relay) => {
         relay?.emitOmpEventDirect?.(event, payload, {
           relayScriptPath: relayPath,
@@ -202,7 +208,7 @@ function dispatchPromptExport(prompt: unknown, context: OmpContext): void {
     return;
   }
   const cwd = typeof context.cwd === "string" ? context.cwd : "";
-  loadDirectRelay()
+  loadDirectRelay("before_agent_start")
     .then((relay) => {
       relay?.emitOmpPromptDirect?.(session, prompt, {
         relayScriptPath: relayPath,

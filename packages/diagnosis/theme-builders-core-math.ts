@@ -1,4 +1,5 @@
 import { SAFE_EXACT_KEYS, sanitizeFieldValue } from "../core/egress";
+import { isValidCalendarDate } from "../core/toml";
 import { sanitizeText } from "./jev-actions";
 import {
   compareCodePoint as compareStrings,
@@ -215,16 +216,6 @@ export function caveat(
 const ISO_RE =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?)?(Z|z|[+-]\d{2}:?\d{2})?$/;
 
-function validCalendarDate(year: number, month: number, day: number): boolean {
-  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
-  const check = new Date(Date.UTC(year, month - 1, day));
-  return (
-    check.getUTCFullYear() === year &&
-    check.getUTCMonth() === month - 1 &&
-    check.getUTCDate() === day
-  );
-}
-
 function parseTzOffsetSeconds(tz: string | undefined): number {
   if (!tz || tz === "Z" || tz === "z") return 0;
   const sign = tz.startsWith("-") ? -1 : 1;
@@ -252,7 +243,7 @@ export function parseIsoUtc(value: unknown): number | null {
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
-  if (!validCalendarDate(year, month, day)) return null;
+  if (!isValidCalendarDate(year, month, day)) return null;
   const hms = parseHmsParts(match);
   if (!hms) return null;
   const [hour, minute, second, fracSec] = hms;
