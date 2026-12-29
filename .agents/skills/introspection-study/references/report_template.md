@@ -3,6 +3,8 @@
 > **Plain-English Orientation (2–3 lines):** Over the past `<N>` days (`<start>` to `<as-of>`), we observed `<X>` interactive requests across `<Y>` coding sessions spanning `<list of harnesses>`. Here, a **harness** is the runtime wrapper connecting a model to files and tools, and an **agent** is the combined harness plus model. Unless noted, figures below cover attributable governed software engineering work and exclude automated test bots, throwaway sandboxes, and unlinked logs.
 >
 > **Evidence vs. Perspective:** Each section separates **Observed Evidence** (measured telemetry), **Counter-Evidence & Limits** (confounders or thin samples), and **Author Perspective** (subjective engineering calls or hypotheses).
+>
+> **Writing & Layout Hygiene:** Lead with unified trends across harnesses before naming a single-harness/effort outlier; pair bold-lead claims directly with 1–3 anchor numbers inline (no duplicate "evidence snapshot" boxes); translate raw schema names (`is_clean_interactive`, `bucket_class`, `TH-01..TH-13`, `abandoned_red_verify`) into plain English and tuck technical definitions into the `<details>` glossary below. Keep **Engineering Workflow** separate from **Telemetry & Pipeline Fixes**, and never treat missing instrumentation or broken hooks as good news.
 
 ## Snapshot & Data Health
 
