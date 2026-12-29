@@ -111,7 +111,10 @@ describe("request handling", () => {
       seen.push({ sql, params });
       return registryRows(registry(), sql);
     };
-    const app = createApp({ query });
+    const app = createApp({
+      query,
+      now: () => new Date("2026-09-30T12:00:10.000Z"),
+    });
     const response = await app(
       new Request(
         `http://127.0.0.1:4173/api/view?view=context&start=${START}&end=${END}&harness=oh-my-pi`,
@@ -374,7 +377,10 @@ describe("registry", () => {
       seen.push(sql);
       return registryRows(reg, sql);
     };
-    const app = createApp({ query });
+    const app = createApp({
+      query,
+      now: () => new Date("2026-09-30T12:00:10.000Z"),
+    });
     const served = (await (
       await app(
         new Request("http://127.0.0.1:4173/api/registry", { headers: HOST }),
@@ -407,7 +413,10 @@ describe("registry", () => {
       seen.push(sql);
       return registryRows(reg, sql);
     };
-    const app = createApp({ query });
+    const app = createApp({
+      query,
+      now: () => new Date("2026-09-30T12:00:10.000Z"),
+    });
     const served = (await (
       await app(
         new Request("http://127.0.0.1:4173/api/registry", { headers: HOST }),
@@ -686,7 +695,10 @@ describe("dashboard v2 filters, facets, and views", () => {
         return bound?.["harness"] === "claude-code" ? [] : trendRows;
       return registryRows(registry(), sql);
     };
-    const app = createApp({ query });
+    const app = createApp({
+      query,
+      now: () => new Date("2026-09-30T12:00:10.000Z"),
+    });
     const response = await app(
       new Request(
         `http://127.0.0.1:4173/api/view?view=overview&start=${START}&end=${END}&harness=oh-my-pi&project_bucket=agent-introspection&bucket_class=code_repo&window_mode=active`,
@@ -1612,7 +1624,10 @@ describe("dashboard v2 filters, facets, and views", () => {
       }
       return [];
     };
-    const app = createApp({ query });
+    const app = createApp({
+      query,
+      now: () => new Date("2026-09-30T12:00:10.000Z"),
+    });
     const urls = [
       `http://127.0.0.1:4173/api/view?view=safety&start=${START}&end=${END}&harness=`,
       "http://127.0.0.1:4173/api/session?harness=codex_exec&session=sess-canary-1",
