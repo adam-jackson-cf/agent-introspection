@@ -12,6 +12,7 @@ import {
 } from "../protocol/command-shape";
 import { parseServerCli, startGatewayServer } from "./server";
 import {
+  countCloseIdleCalls,
   createKeepAliveClient,
   createTempTracker,
   decodeExportLogsRequest,
@@ -1040,9 +1041,19 @@ describe("Telemetry Gateway enrichment, auth, parity & concurrency", () => {
         "utf8",
       ).toString("base64"),
     });
-    const proxy = await startRelayProxy(cfg, { replayIntervalMs: 40 });
+    let resolveReplayed!: () => void;
+    const replayed = new Promise<void>((resolve) => {
+      resolveReplayed = resolve;
+    });
+    const proxy = await startRelayProxy(cfg, {
+      replayIntervalMs: 40,
+      scheduleInterval: () => () => {},
+      onReplay: (outcome) => {
+        if (outcome.sent > 0) resolveReplayed();
+      },
+    });
     try {
-      await new Promise((r) => setTimeout(r, 180));
+      await replayed;
       expect(getSpoolSummary(dir).pending).toBe(0);
       const canonicalBodies = signoz.captured
         .map((r) => r.body.toString("utf8"))
@@ -5410,11 +5421,19 @@ describe("Telemetry Gateway enrichment, auth, parity & concurrency", () => {
         "pass",
       );
 
+      const proxyIdleClosed = countCloseIdleCalls(proxy.server);
+      const ingestIdleClosed = countCloseIdleCalls(ingest.server);
       await keepAlive.touch(`${proxy.url}/healthz`);
       await keepAlive.touch(`${ingest.url}/healthz`);
-      const started = Date.now();
+      expect(keepAlive.openSocketCount()).toBe(2);
       await Promise.all([proxy.close(), ingest.close()]);
-      expect(Date.now() - started).toBeLessThan(2000);
+      await keepAlive.waitUntilAllClosed();
+      expect([proxyIdleClosed(), ingestIdleClosed()]).toEqual([1, 1]);
+      expect(keepAlive.openSocketCount()).toBe(0);
+      expect([proxy.server.listening, ingest.server.listening]).toEqual([
+        false,
+        false,
+      ]);
     } finally {
       keepAlive.destroy();
       await proxy.close().catch(() => {});

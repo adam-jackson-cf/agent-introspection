@@ -249,7 +249,9 @@ export async function factsBackupCheck(state: DoctorState): Promise<Check> {
   const backupDir = state.options.backupDir ?? defaultBackupDir();
   let status: BackupStatusResult;
   try {
-    status = await backupStatus(state.run, backupDir);
+    status = await backupStatus(state.run, backupDir, {
+      now: state.options.now,
+    });
   } catch (error) {
     if (isQueryParseError(error)) {
       return check(

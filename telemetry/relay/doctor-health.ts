@@ -51,8 +51,8 @@ function formatSpoolDetail(summary: SpoolSummary): string {
   return `${summary.pending} pending (${summary.pendingBytes}B)${ageSuffix}, ${summary.rejected} rejected${errSuffix}`;
 }
 
-export function checkSpool(config: RelayConfig): DoctorCheck {
-  const summary = getSpoolSummary(config.stateDir);
+export function checkSpool(config: RelayConfig, nowMs?: number): DoctorCheck {
+  const summary = getSpoolSummary(config.stateDir, nowMs);
   return {
     name: "spool",
     status: spoolCheckStatus(summary),

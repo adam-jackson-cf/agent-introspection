@@ -154,14 +154,17 @@ describe("doctor host role", () => {
 
   test("facts_backup warns when history exceeds retention without backup", () =>
     withTempDir(async (dir) => {
-      const oldEpoch = Math.floor((Date.now() - 120 * 86_400_000) / 1000);
+      const fixedNow = new Date(Date.UTC(2026, 3, 15, 12, 0, 0));
+      const oldEpoch = Math.floor(
+        (fixedNow.getTime() - 120 * 86_400_000) / 1000,
+      );
       const rep = await runHostDoctor(
         dir,
         makeFakeSql({
           backupBounds: [{ table: "spans", rows: 50, oldest_ts: oldEpoch }],
         }),
         "",
-        { backupDir: join(dir, "empty-backups") },
+        { backupDir: join(dir, "empty-backups"), now: fixedNow },
       );
       expect(statusOf(rep, "facts_backup")).toBe("warn");
       expect(findCheck(rep, "facts_backup").detail).toContain(

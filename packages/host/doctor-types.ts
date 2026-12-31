@@ -113,6 +113,7 @@ export interface Options {
   readonly relayState?: string | null | undefined;
   readonly fingerprints?: string | null | undefined;
   readonly backupDir?: string | null | undefined;
+  readonly now?: Date | undefined;
 }
 
 export interface MachineAccess {

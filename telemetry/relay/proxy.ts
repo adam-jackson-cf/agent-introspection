@@ -10,10 +10,8 @@
  * hook delivery when enabled.
  */
 
-import { chmodSync, existsSync, mkdirSync, unlinkSync } from "node:fs";
 import * as http from "node:http";
-import * as net from "node:net";
-import { dirname } from "node:path";
+import type * as net from "node:net";
 import {
   assertLoopbackListen,
   TELEMETRY_VERSION,
@@ -41,14 +39,29 @@ import {
   sendOtlpAck,
   validateProxyTrust,
 } from "./proxy-http";
+import { closeSocketServer, startSocketListener } from "./proxy-socket";
 import {
   enforceRingBuffer,
   flushSpool,
   hasPartialSuccessRejections,
   quarantineSpoolItem,
   writeSpoolItem,
+  type FlushOutcome,
   type HttpPoster,
 } from "./spool";
+
+export type ReplayIntervalScheduler = (
+  tick: () => void,
+  intervalMs: number,
+) => () => void;
+
+export interface StartRelayProxyOptions {
+  poster?: HttpPoster;
+  enableSocket?: boolean;
+  replayIntervalMs?: number;
+  onReplay?: (outcome: FlushOutcome) => void;
+  scheduleInterval?: ReplayIntervalScheduler;
+}
 
 export interface ProxyCounters {
   requestsTotal: number;
@@ -216,71 +229,6 @@ function parseSignalPath(
   return null;
 }
 
-function startSocketListener(
-  config: RelayConfig,
-  counters: ProxyCounters,
-): net.Server | null {
-  const socketPath = config.otlpProxy.socketPath;
-  if (!socketPath || process.platform === "win32") return null;
-  try {
-    mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 });
-    if (existsSync(socketPath)) unlinkSync(socketPath);
-  } catch {
-    return null;
-  }
-  const server = net.createServer((conn) => {
-    let buffer = "";
-    conn.on("data", (chunk: Buffer) => {
-      buffer += chunk.toString("utf8");
-      if (buffer.length > MAX_REQUEST_BYTES) {
-        conn.destroy();
-        return;
-      }
-      let idx = buffer.indexOf("\n");
-      while (idx >= 0) {
-        const line = buffer.slice(0, idx).trim();
-        buffer = buffer.slice(idx + 1);
-        if (line) {
-          try {
-            const parsed = JSON.parse(line) as {
-              kind?: unknown;
-              payload?: unknown;
-            };
-            if (
-              parsed.kind === "hook_event" &&
-              parsed.payload !== null &&
-              typeof parsed.payload === "object" &&
-              !Array.isArray(parsed.payload)
-            ) {
-              writeSpoolItem(
-                config,
-                "hook_event",
-                parsed.payload as Record<string, unknown>,
-              );
-              enforceRingBuffer(config);
-              counters.socketEvents += 1;
-            }
-          } catch {
-            // drop malformed socket line safely
-          }
-        }
-        idx = buffer.indexOf("\n");
-      }
-    });
-  });
-  server.on("error", () => {
-    // non-fatal: hooks fall back to direct file spool
-  });
-  server.listen(socketPath, () => {
-    try {
-      chmodSync(socketPath, 0o600);
-    } catch {
-      void socketPath;
-    }
-  });
-  return server;
-}
-
 async function handleProxyRequest(params: {
   req: http.IncomingMessage;
   res: http.ServerResponse;
@@ -405,12 +353,30 @@ function buildProxyReplayConfig(config: RelayConfig): RelayConfig {
   return { ...config, endpoint: upstream };
 }
 
-function createReplayController(
-  replayConfig: RelayConfig,
-  poster: HttpPoster,
-  counters: ProxyCounters,
-  replayMs: number,
-): { trigger(): void; stop(): void } {
+function defaultReplayScheduler(
+  tick: () => void,
+  intervalMs: number,
+): () => void {
+  const timer = setInterval(tick, intervalMs);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
+interface ReplayControllerParams {
+  replayConfig: RelayConfig;
+  poster: HttpPoster;
+  counters: ProxyCounters;
+  replayMs: number;
+  onReplay?: (outcome: FlushOutcome) => void;
+  scheduleInterval?: ReplayIntervalScheduler;
+}
+
+function createReplayController(params: ReplayControllerParams): {
+  trigger(): void;
+  stop(): void;
+} {
+  const { replayConfig, poster, counters, replayMs, onReplay } = params;
+  const schedule = params.scheduleInterval ?? defaultReplayScheduler;
   let inFlight = false;
   let stopped = false;
   const trigger = (): void => {
@@ -419,6 +385,7 @@ function createReplayController(
     flushSpool(replayConfig, { poster })
       .then((outcome) => {
         counters.replayedFromSpool += outcome.sent;
+        onReplay?.(outcome);
       })
       .catch(() => {
         // next interval will retry
@@ -427,45 +394,27 @@ function createReplayController(
         inFlight = false;
       });
   };
-  const timer = replayMs > 0 ? setInterval(trigger, replayMs) : null;
-  timer?.unref();
+  const cancelTimer = replayMs > 0 ? schedule(trigger, replayMs) : null;
   if (replayMs > 0) trigger();
   return {
     trigger,
     stop(): void {
       stopped = true;
-      if (timer) clearInterval(timer);
+      cancelTimer?.();
     },
   };
 }
 
-async function closeServerCleanly(server: net.Server): Promise<void> {
+async function closeServerCleanly(server: http.Server): Promise<void> {
   await new Promise<void>((resolve) => {
     server.close(() => resolve());
-    if (server instanceof http.Server) server.closeIdleConnections?.();
+    server.closeIdleConnections?.();
   });
-}
-
-async function closeSocketServer(
-  socketServer: net.Server | null,
-  socketPath: string,
-): Promise<void> {
-  if (!socketServer) return;
-  await closeServerCleanly(socketServer);
-  try {
-    if (existsSync(socketPath)) unlinkSync(socketPath);
-  } catch {
-    // ignore unlink race
-  }
 }
 
 export async function startRelayProxy(
   config: RelayConfig,
-  options: {
-    poster?: HttpPoster;
-    enableSocket?: boolean;
-    replayIntervalMs?: number;
-  } = {},
+  options: StartRelayProxyOptions = {},
 ): Promise<RunningRelayProxy> {
   const { host, port } = assertLoopbackListen(config.otlpProxy.listen);
   const poster = options.poster ?? httpPost;
@@ -481,12 +430,16 @@ export async function startRelayProxy(
     exposuresTagged: 0,
     socketEvents: 0,
   };
-  const replay = createReplayController(
-    buildProxyReplayConfig(config),
+  const replay = createReplayController({
+    replayConfig: buildProxyReplayConfig(config),
     poster,
     counters,
-    options.replayIntervalMs ?? 10_000,
-  );
+    replayMs: options.replayIntervalMs ?? 10_000,
+    ...(options.onReplay ? { onReplay: options.onReplay } : {}),
+    ...(options.scheduleInterval
+      ? { scheduleInterval: options.scheduleInterval }
+      : {}),
+  });
 
   const server = http.createServer((req, res) => {
     const prevForwarded = counters.forwarded;
@@ -512,7 +465,9 @@ export async function startRelayProxy(
   const url = `http://${host.includes(":") ? `[${host}]` : host}:${actualPort}`;
   const socketServer =
     options.enableSocket === true
-      ? startSocketListener(config, counters)
+      ? await startSocketListener(config, () => {
+          counters.socketEvents += 1;
+        })
       : null;
 
   return {

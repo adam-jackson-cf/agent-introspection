@@ -65,11 +65,38 @@ export function makeRelayConfig(
   };
 }
 
+export function countCloseIdleCalls(server: {
+  closeIdleConnections(): void;
+}): () => number {
+  let calls = 0;
+  const original = server.closeIdleConnections.bind(server);
+  server.closeIdleConnections = () => {
+    calls += 1;
+    original();
+  };
+  return () => calls;
+}
+
 export function createKeepAliveClient(): {
   touch(url: string): Promise<void>;
+  openSocketCount(): number;
+  waitUntilAllClosed(): Promise<void>;
   destroy(): void;
 } {
   const agent = new http.Agent({ keepAlive: true });
+  const sockets = new Set<{ destroyed: boolean }>();
+  const waiters: Array<() => void> = [];
+  const countOpen = (): number => {
+    let open = 0;
+    for (const sock of sockets) {
+      if (!sock.destroyed) open += 1;
+    }
+    return open;
+  };
+  const flushWaiters = (): void => {
+    if (countOpen() > 0) return;
+    while (waiters.length > 0) waiters.shift()!();
+  };
   return {
     touch(url: string): Promise<void> {
       return new Promise<void>((resolve, reject) => {
@@ -77,11 +104,27 @@ export function createKeepAliveClient(): {
           res.resume();
           res.once("end", () => resolve());
         });
+        req.once("socket", (sock) => {
+          sockets.add(sock);
+          sock.once("close", () => {
+            sockets.delete(sock);
+            flushWaiters();
+          });
+        });
         req.once("error", reject);
+      });
+    },
+    openSocketCount: countOpen,
+    waitUntilAllClosed(): Promise<void> {
+      if (countOpen() === 0) return Promise.resolve();
+      return new Promise<void>((resolve) => {
+        waiters.push(resolve);
       });
     },
     destroy(): void {
       agent.destroy();
+      sockets.clear();
+      flushWaiters();
     },
   };
 }

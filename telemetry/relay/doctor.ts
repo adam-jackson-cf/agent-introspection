@@ -239,7 +239,7 @@ export async function runLiveProxyCanary(
 
 export async function runDoctor(
   config: RelayConfig,
-  options: { checkNetwork?: boolean } = {},
+  options: { checkNetwork?: boolean; nowMs?: number } = {},
 ): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [
     checkRuntimeVersion(),
@@ -250,7 +250,7 @@ export async function runDoctor(
         ? `loaded ${config.configPath}`
         : `using defaults / config.toml (${config.configPath} not present)`,
     },
-    checkSpool(config),
+    checkSpool(config, options.nowMs),
     runInProcessProxyCanary(config),
   ];
 

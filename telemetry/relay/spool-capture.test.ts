@@ -6,7 +6,6 @@ import {
   mkdtempSync,
   readdirSync,
   rmSync,
-  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,7 +22,7 @@ import {
   normalizeOmpHook,
 } from "./capture/omp";
 import { loadRelayConfig, type RelayConfig } from "../protocol/config";
-import { runDoctor } from "./doctor";
+import { FIXED_TEST_EPOCH_MS, runDoctor, setFileMtimeMs } from "./support";
 import {
   acquireFlushLock,
   enforceRingBuffer,
@@ -73,11 +72,13 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
     expect(busyRes.busy).toBe(true);
     release!();
 
+    const lockPath = join(dir, "flush.lock");
     writeFileSync(
-      join(dir, "flush.lock"),
-      JSON.stringify({ pid: 999999999, ts: Date.now() }),
+      lockPath,
+      JSON.stringify({ pid: 999999999, ts: FIXED_TEST_EPOCH_MS }),
     );
-    const recovered = acquireFlushLock(dir);
+    setFileMtimeMs(lockPath, FIXED_TEST_EPOCH_MS);
+    const recovered = acquireFlushLock(dir, FIXED_TEST_EPOCH_MS);
     expect(recovered).not.toBeNull();
     recovered!();
   });
@@ -85,23 +86,29 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
   test("ring buffer evicts oldest files by size and age", () => {
     const dir = makeTempDir();
     const cfg = makeConfig(dir, { spoolMaxBytes: 500, spoolMaxAgeSeconds: 60 });
-    const now = Date.now();
+    const now = FIXED_TEST_EPOCH_MS;
     const p1 = writeSpoolItem(
       cfg,
       "hook_event",
       { seq: 1, pad: "a".repeat(250) },
       now - 2000,
     );
-    writeSpoolItem(
+    const p2 = writeSpoolItem(
       cfg,
       "hook_event",
       { seq: 2, pad: "b".repeat(250) },
       now - 1000,
     );
-    writeSpoolItem(cfg, "hook_event", { seq: 3, pad: "c".repeat(250) }, now);
+    const p3 = writeSpoolItem(
+      cfg,
+      "hook_event",
+      { seq: 3, pad: "c".repeat(250) },
+      now,
+    );
 
-    const oldTime = new Date(now - 120_000);
-    utimesSync(p1, oldTime, oldTime);
+    setFileMtimeMs(p1, now - 120_000);
+    setFileMtimeMs(p2, now - 1000);
+    setFileMtimeMs(p3, now);
 
     expect(enforceRingBuffer(cfg, now)).toBeGreaterThanOrEqual(2);
     const remaining = readdirSync(spoolDir(dir)).filter((n) =>
@@ -329,22 +336,44 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
     const dir = makeTempDir();
     const fakeRelay = join(dir, "fake-relay.mjs");
     const calls: Array<{ session: string; prompt: string }> = [];
+    let resolvePromptCall!: () => void;
+    const promptCalled = new Promise<void>((resolve) => {
+      resolvePromptCall = resolve;
+    });
     writeFileSync(
       fakeRelay,
       `export function emitOmpEventDirect() { return 1; }\n` +
         `export function emitOmpPromptDirect(session, prompt) {\n` +
         `  globalThis.__ompPromptCalls.push({ session, prompt });\n` +
+        `  globalThis.__ompPromptResolve?.();\n` +
         `  return true;\n` +
         `}\n`,
       "utf8",
     );
-    (globalThis as Record<string, unknown>)["__ompPromptCalls"] = calls;
+    const globals = globalThis as Record<string, unknown>;
+    globals["__ompPromptCalls"] = calls;
+    globals["__ompPromptResolve"] = resolvePromptCall;
     const prevRelay = process.env["AGENT_INTROSPECTION_RELAY"];
     process.env["AGENT_INTROSPECTION_RELAY"] = fakeRelay;
     try {
-      const { default: registerOmpActivityHooks } = await import(
-        `../../packages/host/runtime/omp/activity.ts?t=${Date.now()}`
+      const activityModuleUrl = new URL(
+        "../../packages/host/runtime/omp/activity.ts",
+        import.meta.url,
       );
+      activityModuleUrl.searchParams.set("case", "omp-before-agent-start");
+      const { default: registerOmpActivityHooks } = (await import(
+        activityModuleUrl.href
+      )) as {
+        default: (api: {
+          on(
+            event: string,
+            handler: (
+              event: Record<string, unknown>,
+              ctx: Record<string, unknown>,
+            ) => void,
+          ): void;
+        }) => void;
+      };
       const handlers = new Map<
         string,
         (event: Record<string, unknown>, ctx: Record<string, unknown>) => void
@@ -364,7 +393,7 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
         { prompt: "offline spooled prompt" },
         { sessionManager: { getSessionId: () => "omp-prompt-sess-1" } },
       );
-      await new Promise((r) => setTimeout(r, 80));
+      await promptCalled;
       expect(calls).toEqual([
         { session: "omp-prompt-sess-1", prompt: "offline spooled prompt" },
       ]);
@@ -372,7 +401,8 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
       if (prevRelay === undefined)
         delete process.env["AGENT_INTROSPECTION_RELAY"];
       else process.env["AGENT_INTROSPECTION_RELAY"] = prevRelay;
-      delete (globalThis as Record<string, unknown>)["__ompPromptCalls"];
+      delete globals["__ompPromptCalls"];
+      delete globals["__ompPromptResolve"];
     }
   });
 
@@ -416,39 +446,41 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
       spoolMaxBytes: 1500,
       spoolMaxAgeSeconds: 60,
     });
-    const now = Date.now();
+    const now = FIXED_TEST_EPOCH_MS;
     const expiredPath = quarantineSpoolItem(
       cfg,
       "hook_event",
       { id: "old-rej", pad: "x".repeat(400) },
       now - 10_000,
     );
-    const oldSec = (now - 120_000) / 1000;
-    utimesSync(expiredPath, oldSec, oldSec);
+    setFileMtimeMs(expiredPath, now - 120_000);
 
-    quarantineSpoolItem(
+    const rej1 = quarantineSpoolItem(
       cfg,
       "hook_event",
       { id: "rej-1", pad: "a".repeat(600) },
       now - 3000,
     );
-    quarantineSpoolItem(
+    setFileMtimeMs(rej1, now - 3000);
+    const rej2 = quarantineSpoolItem(
       cfg,
       "hook_event",
       { id: "rej-2", pad: "b".repeat(600) },
       now - 2000,
     );
-    writeSpoolItem(
+    setFileMtimeMs(rej2, now - 2000);
+    const pendingKeep = writeSpoolItem(
       cfg,
       "hook_event",
       { id: "pending-keep", pad: "p".repeat(600) },
       now - 1000,
     );
+    setFileMtimeMs(pendingKeep, now - 1000);
 
     const evicted = enforceRingBuffer(cfg, now);
     expect(evicted).toBeGreaterThanOrEqual(1);
     expect(existsSync(expiredPath)).toBe(false);
-    const summary = getSpoolSummary(dir);
+    const summary = getSpoolSummary(dir, now);
     expect(summary.pending).toBe(1);
     expect(summary.rejected).toBeLessThanOrEqual(1);
   });
@@ -456,7 +488,13 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
   test("runDoctor warns on fresh error backlog and fails on stuck error backlog", async () => {
     const dir = makeTempDir();
     const cfg = makeConfig(dir);
-    const itemPath = writeSpoolItem(cfg, "hook_event", { event_id: "e1" });
+    const itemPath = writeSpoolItem(
+      cfg,
+      "hook_event",
+      { event_id: "e1" },
+      FIXED_TEST_EPOCH_MS,
+    );
+    setFileMtimeMs(itemPath, FIXED_TEST_EPOCH_MS);
     writeFileSync(
       join(cfg.stateDir, "spool-state.json"),
       JSON.stringify({
@@ -466,18 +504,22 @@ describe("spool lock, ring buffer, omp direct ESM, and agy unification", () => {
       }),
     );
 
-    const warnRep = await runDoctor(cfg, { checkNetwork: false });
+    const warnRep = await runDoctor(cfg, {
+      checkNetwork: false,
+      nowMs: FIXED_TEST_EPOCH_MS,
+    });
     const warnSpool = warnRep.checks.find((c) => c.name === "spool");
     expect(warnSpool?.status).toBe("warn");
     expect(warnSpool?.detail).toContain("last_error=http_502");
 
-    const oldSec = (Date.now() - 600_000) / 1000;
-    utimesSync(itemPath, oldSec, oldSec);
-    const failRep = await runDoctor(cfg, { checkNetwork: false });
+    const failRep = await runDoctor(cfg, {
+      checkNetwork: false,
+      nowMs: FIXED_TEST_EPOCH_MS + 600_000,
+    });
     const failSpool = failRep.checks.find((c) => c.name === "spool");
     expect(failRep.passed).toBe(false);
     expect(failSpool?.status).toBe("fail");
-    expect(failSpool?.detail).toContain("oldest_pending=");
+    expect(failSpool?.detail).toContain("oldest_pending=600s");
     expect(failSpool?.detail).toContain("last_error=http_502");
   });
 });

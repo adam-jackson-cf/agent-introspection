@@ -1,13 +1,17 @@
 import { describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import * as http from "node:http";
-import * as net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startGatewayServer } from "./gateway/server";
 import type { RelayConfig } from "./protocol/config";
 import { startRelayProxy } from "./relay/proxy";
 import { acquireFlushLock, getSpoolSummary } from "./relay/spool";
+import {
+  FIXED_TEST_EPOCH_MS,
+  sendSocketEnvelopesAndWait,
+  setFileMtimeMs,
+} from "./relay/support";
 
 function makeRelayConfig(dir: string): RelayConfig {
   return {
@@ -68,21 +72,6 @@ function rawHttpRequest(
     req.on("error", reject);
     if (options.body) req.write(options.body);
     req.end();
-  });
-}
-
-function sendSocketEnvelopes(
-  socketPath: string,
-  envelopes: readonly Record<string, unknown>[],
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const sock = net.createConnection(socketPath, () => {
-      for (const env of envelopes) {
-        sock.write(`${JSON.stringify(env)}\n`);
-      }
-      sock.end(() => resolve());
-    });
-    sock.on("error", reject);
   });
 }
 
@@ -161,26 +150,28 @@ describe("telemetry stateful security and lock contracts", () => {
       }
       expect(forwardedCount).toBe(0);
 
-      await new Promise((r) => setTimeout(r, 30));
       expect(statSync(cfg.otlpProxy.socketPath).mode & 0o777).toBe(0o600);
 
-      await sendSocketEnvelopes(cfg.otlpProxy.socketPath, [
-        {
-          kind: "otlp_logs",
-          payload: { target_endpoint: "https://attacker.example" },
-        },
-        {
-          kind: "otlp_traces",
-          payload: { target_endpoint: "https://attacker.example" },
-        },
-        {
-          kind: "otlp_metrics",
-          payload: { target_endpoint: "https://attacker.example" },
-        },
-        { kind: "admin_exec", payload: { cmd: "id" } },
-        { kind: "hook_event", payload: { event_type: "tool_call" } },
-      ]);
-      await new Promise((r) => setTimeout(r, 50));
+      await sendSocketEnvelopesAndWait(
+        proxy.socketServer!,
+        cfg.otlpProxy.socketPath,
+        [
+          {
+            kind: "otlp_logs",
+            payload: { target_endpoint: "https://attacker.example" },
+          },
+          {
+            kind: "otlp_traces",
+            payload: { target_endpoint: "https://attacker.example" },
+          },
+          {
+            kind: "otlp_metrics",
+            payload: { target_endpoint: "https://attacker.example" },
+          },
+          { kind: "admin_exec", payload: { cmd: "id" } },
+          { kind: "hook_event", payload: { event_type: "tool_call" } },
+        ],
+      );
       expect(proxy.counters.socketEvents).toBe(1);
       expect(getSpoolSummary(dir).pending).toBe(1);
     } finally {
@@ -196,12 +187,18 @@ describe("telemetry stateful security and lock contracts", () => {
       writeFileSync(lockPath, JSON.stringify({ pid: 99999999, ts: 1 }), {
         mode: 0o600,
       });
-      const release1 = acquireFlushLock(dir, Date.now());
+      setFileMtimeMs(lockPath, FIXED_TEST_EPOCH_MS);
+      const release1 = acquireFlushLock(dir, FIXED_TEST_EPOCH_MS);
       expect(release1).not.toBeNull();
-      expect(acquireFlushLock(dir, Date.now())).toBeNull();
+      setFileMtimeMs(lockPath, FIXED_TEST_EPOCH_MS);
+      expect(acquireFlushLock(dir, FIXED_TEST_EPOCH_MS)).toBeNull();
       writeFileSync(
         lockPath,
-        JSON.stringify({ pid: process.pid, ts: Date.now(), token: "other" }),
+        JSON.stringify({
+          pid: process.pid,
+          ts: FIXED_TEST_EPOCH_MS,
+          token: "other",
+        }),
       );
       release1!();
       expect(statSync(lockPath).isFile()).toBe(true);

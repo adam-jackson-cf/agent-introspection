@@ -7,7 +7,11 @@ import { loadRelayConfig, type RelayConfig } from "../protocol/config";
 import { createStubCollector, runLiveProxyCanary } from "./doctor";
 import { httpPost } from "../protocol/http-client";
 import { startRelayProxy } from "./proxy";
-import { getSpoolSummary } from "./spool";
+import {
+  createDeterministicReplayHarness,
+  getSpoolSummary,
+  sendSocketEnvelopesAndWait,
+} from "./support";
 
 const tempDirs: string[] = [];
 
@@ -100,17 +104,11 @@ describe("relay proxy fail-closed & offline resilience", () => {
       expect(await runLiveProxyCanary(proxy.url, collector)).toBe(true);
       expect(collector.captured.length).toBe(1);
 
-      await new Promise<void>((resolve, reject) => {
-        const sock = net.createConnection(cfg.otlpProxy.socketPath, () => {
-          sock.write(
-            `${JSON.stringify({ kind: "hook_event", payload: { session_id: "s-sock" } })}\n`,
-          );
-          sock.end();
-        });
-        sock.on("close", () => resolve());
-        sock.on("error", reject);
-      });
-      await new Promise((r) => setTimeout(r, 40));
+      await sendSocketEnvelopesAndWait(
+        proxy.socketServer!,
+        cfg.otlpProxy.socketPath,
+        [{ kind: "hook_event", payload: { session_id: "s-sock" } }],
+      );
       expect(proxy.counters.socketEvents).toBe(1);
       expect(getSpoolSummary(dir).pending).toBe(1);
     } finally {
@@ -206,8 +204,11 @@ describe("relay proxy fail-closed & offline resilience", () => {
         socketPath: `${dir}/relay.sock`,
       },
     });
+    const replay = createDeterministicReplayHarness();
     const proxy = await startRelayProxy(cfg, {
       replayIntervalMs: 40,
+      onReplay: replay.onReplay,
+      scheduleInterval: replay.scheduleInterval,
       poster: async (opts) => {
         if (!online) throw new Error("ECONNREFUSED");
         delivered.push(opts.body);
@@ -215,6 +216,8 @@ describe("relay proxy fail-closed & offline resilience", () => {
       },
     });
     try {
+      await replay.nextReplay();
+      expect(replay.getIntervalMs()).toBe(40);
       const codexPayload = JSON.stringify({
         resourceLogs: [
           {
@@ -258,7 +261,9 @@ describe("relay proxy fail-closed & offline resilience", () => {
       expect(getSpoolSummary(dir).pending).toBe(1);
 
       online = true;
-      await new Promise((r) => setTimeout(r, 150));
+      replay.tick();
+      const outcome = await replay.nextReplay();
+      expect(outcome.sent).toBe(1);
       expect(getSpoolSummary(dir).pending).toBe(0);
       expect(delivered.length).toBe(1);
       expect(proxy.counters.replayedFromSpool).toBe(1);
@@ -268,6 +273,7 @@ describe("relay proxy fail-closed & offline resilience", () => {
       expect(replayedText).not.toContain("x.command_preview");
     } finally {
       await proxy.close();
+      expect(replay.isStopped()).toBe(true);
     }
   });
 
@@ -288,14 +294,18 @@ describe("relay proxy fail-closed & offline resilience", () => {
         socketPath: `${dir}/relay.sock`,
       },
     });
+    const replay = createDeterministicReplayHarness();
     const proxy = await startRelayProxy(cfg, {
       replayIntervalMs: 40,
+      onReplay: replay.onReplay,
+      scheduleInterval: replay.scheduleInterval,
       poster: async (opts) => {
         if (statusToReturn === 200) delivered.push(opts.body);
         return { status: statusToReturn, headers: {}, body: Buffer.from("{}") };
       },
     });
     try {
+      await replay.nextReplay();
       const r1 = await httpPost({
         url: `${proxy.url}/v1/logs`,
         body: Buffer.from('{"resourceLogs":[]}', "utf8"),
@@ -307,7 +317,9 @@ describe("relay proxy fail-closed & offline resilience", () => {
       expect(getSpoolSummary(dir).pending).toBe(1);
 
       statusToReturn = 200;
-      await new Promise((r) => setTimeout(r, 150));
+      replay.tick();
+      const outcome = await replay.nextReplay();
+      expect(outcome.sent).toBe(1);
       expect(getSpoolSummary(dir).pending).toBe(0);
       expect(delivered.length).toBe(1);
 
@@ -323,6 +335,7 @@ describe("relay proxy fail-closed & offline resilience", () => {
       expect(getSpoolSummary(dir).rejected).toBe(1);
     } finally {
       await proxy.close();
+      expect(replay.isStopped()).toBe(true);
     }
   });
 
