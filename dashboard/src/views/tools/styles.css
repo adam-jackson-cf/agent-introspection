@@ -10,10 +10,6 @@
   border-bottom: 1px solid var(--color-rule);
 }
 
-.tools-toolbar .section-tabs {
-  height: 34px;
-}
-
 .tools-toolbar .section-tab {
   height: 28px;
   line-height: 1;
@@ -603,6 +599,12 @@
   table-layout: fixed;
 }
 
+@media (max-width: 960px) {
+  .tools-sig-table {
+    min-width: var(--dense-row-min);
+  }
+}
+
 .tools-sig-table th:nth-child(1) {
   width: 112px;
 }
@@ -892,7 +894,7 @@
   }
 
   .tools-drawer-dl {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .tools-search-input {

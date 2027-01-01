@@ -45,6 +45,13 @@
   overflow: hidden;
 }
 
+@media (max-width: 640px) {
+  .qs-top-bar .qs-legend-ramp {
+    flex-wrap: wrap;
+    height: auto;
+  }
+}
+
 .pm-readout.qs-readout {
   display: block;
   width: 100%;
@@ -285,7 +292,7 @@
 
 .pm-radar-wrap.pm-radar-split {
   display: grid;
-  grid-template-columns: minmax(290px, 372px) minmax(0, 1fr);
+  grid-template-columns: minmax(290px, 372px) minmax(450px, 1fr);
   gap: 18px;
   align-items: start;
 }
@@ -872,7 +879,7 @@
 
 @media (max-width: 1020px) {
   .pm-radar-wrap.pm-radar-split {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .pm-radar-split .pm-radar-stage-head {
@@ -887,7 +894,7 @@
 
 @media (max-width: 760px) {
   .db-split {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

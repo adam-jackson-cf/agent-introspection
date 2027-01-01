@@ -52,10 +52,6 @@
   border-bottom: 1px solid var(--color-rule);
 }
 
-.instr-toolbar .section-tabs {
-  height: 34px;
-}
-
 .instr-toolbar .section-tab {
   height: 28px;
   line-height: 1;
@@ -629,7 +625,7 @@
 
 @media (max-width: 960px) {
   .instr-mix-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .instr-targets-head,
   .instr-targets-row,

@@ -46,11 +46,6 @@
   border-bottom: 1px solid var(--color-rule);
 }
 
-.gl-toolbar .section-tabs {
-  height: 34px;
-  flex-wrap: nowrap;
-}
-
 .gl-toolbar .section-tab {
   height: 28px;
   line-height: 1;
@@ -211,6 +206,12 @@
 
 .gl-table-signals {
   table-layout: fixed;
+}
+
+@media (max-width: 960px) {
+  .gl-table-signals {
+    min-width: var(--dense-row-min);
+  }
 }
 
 .gl-col-signal {
@@ -877,7 +878,7 @@
 @media (max-width: 960px) {
   .gl-drawer-dl,
   .gl-lineage-dl {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 4px;
   }
 

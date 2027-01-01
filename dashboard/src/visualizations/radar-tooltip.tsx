@@ -30,14 +30,17 @@ export function RadarVertexTooltip({
   const score = clampScore(vertex.spoke.score);
   const base = clampScore(vertex.spoke.baselineScore);
   const delta = deltaSummary(score, base);
-  const leftPct = Math.max(14, Math.min(86, (vx / radarWidth) * 100));
+  const leftPct = (vx / radarWidth) * 100;
   const topPct = (vy / radarHeight) * 100;
   const below = topPct < 34;
   return (
     <div
       className={below ? "cr-vertex-tip is-below" : "cr-vertex-tip"}
       role="status"
-      style={{ left: `${leftPct.toFixed(1)}%`, top: `${topPct.toFixed(1)}%` }}
+      style={{
+        left: `clamp(120px, ${leftPct.toFixed(1)}%, 100% - 120px)`,
+        top: `${topPct.toFixed(1)}%`,
+      }}
     >
       <div className="cr-vertex-tip-title">
         <strong>{vertex.spoke.label}</strong>

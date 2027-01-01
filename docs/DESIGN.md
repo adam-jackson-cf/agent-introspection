@@ -5,46 +5,45 @@ description: >
   The design-token contract and visual standard for the Agent Introspection dashboard,
   following the Scientific Lab Notebook light editorial design system (`dashboard/src/tokens.css`).
 colors:
-  primary: "#16795f"
-  ink: "#f6f8f7"
-  ink-wash: "#edf3ef"
-  chrome: "#eff3f0"
-  surface: "#fcfdfc"
-  paper: "#f4f7f5"
-  raised: "#e8efe9"
-  rule: "#d4dfd9"
-  rule-strong: "#6c827b"
-  text: "#172623"
-  text-2: "#2d423c"
-  muted: "#516660"
-  axis: "#9eb0a8"
-  selection: "#e6f2ec"
-  primary-soft: "#126650"
-  status-healthy: "#15803d"
+  primary: "#0f6e55"
+  ink: "#f3f6f4"
+  chrome: "#ffffff"
+  surface: "#ffffff"
+  paper: "#f5f8f6"
+  raised: "#e9efeb"
+  rule: "#e0e7e3"
+  rule-strong: "#7d908a"
+  text: "#10201c"
+  text-2: "#2f433d"
+  muted: "#566a64"
+  axis: "#b7c4be"
+  selection: "#e2f1ea"
+  primary-soft: "#0c6049"
+  status-healthy: "#12784a"
   status-no-events: "#516660"
   status-idle: "#516660"
   status-not-emitted: "#516660"
-  status-stray-explained: "#b45309"
-  status-possible-break: "#c2410c"
-  status-stray-unexplained: "#b91c1c"
+  status-stray-explained: "#a86400"
+  status-possible-break: "#c43a1f"
+  status-stray-unexplained: "#a82a17"
   status-alignment-aligned: "#2d423c"
   status-alignment-differs: "#b45309"
   status-alignment-not-emitted: "#516660"
-  trend-improving-resolved: "#15803d"
-  trend-improving-partial: "#15803d"
+  trend-improving-resolved: "#12784a"
+  trend-improving-partial: "#12784a"
   trend-persistent-flat: "#516660"
-  trend-worsening-emerging: "#dc2626"
-  trend-episodic-spike: "#b45309"
+  trend-worsening-emerging: "#c43a1f"
+  trend-episodic-spike: "#a86400"
   trend-insufficient-history: "#516660"
   chart-idle-bridge: "#516660"
-  cat-1: "#16795f"
-  cat-2: "#2563eb"
-  cat-3: "#7c3aed"
-  cat-4: "#d97706"
-  cat-5: "#0284c7"
-  cat-6: "#e11d48"
-  cat-7: "#0d9488"
-  cat-8: "#4f46e5"
+  cat-1: "#0c8661"
+  cat-2: "#7d5bd0"
+  cat-3: "#d98a1f"
+  cat-4: "#2b7fd1"
+  cat-5: "#d0588f"
+  cat-6: "#7a9a1e"
+  cat-7: "#2aa6b8"
+  cat-8: "#5a4fb0"
   cat-9: "#516660"
   cat-10: "#475569"
   cat-11: "#9333ea"
@@ -55,23 +54,28 @@ colors:
   effort-mixed: "#b45309"
   other: "#6c827b"
   shadow: "#1726231a"
-  theme-verification: "#2563eb"
-  theme-instruction: "#7c3aed"
-  theme-tools: "#0d9488"
-  theme-models: "#4f46e5"
-  theme-context: "#0284c7"
-  theme-friction: "#e11d48"
-  theme-cost: "#d97706"
-  theme-safety: "#b91c1c"
+  theme-verification: "#2b7fd1"
+  theme-instruction: "#7d5bd0"
+  theme-tools: "#128f95"
+  theme-models: "#5a4fb0"
+  theme-context: "#3a9fc4"
+  theme-friction: "#d0588f"
+  theme-cost: "#d98a1f"
+  theme-safety: "#8a5a3c"
   theme-pipeline: "#516660"
+  rule-subtle: "#ebf0ed"
+  control-rule: "#c9d5cf"
+  link-underline: "#0c604959"
+  tint-worsening: "#fdf1ed"
+  tint-spike: "#fdf6e9"
 typography:
   display-family: "Iowan Old Style, Palatino Linotype, Book Antiqua, Georgia, serif"
   page-title:
     fontFamily: "Iowan Old Style, Palatino Linotype, Book Antiqua, Georgia, serif"
-    fontSize: 1.625rem
+    fontSize: 2rem
     fontWeight: 500
-    lineHeight: 1.15
-    letterSpacing: -0.02em
+    lineHeight: 1.1
+    letterSpacing: -0.022em
   band-title:
     fontFamily: "Iowan Old Style, Palatino Linotype, Book Antiqua, Georgia, serif"
     fontSize: 1.125rem
@@ -79,12 +83,12 @@ typography:
     lineHeight: 1.25
   panel-title:
     fontFamily: "Iowan Old Style, Palatino Linotype, Book Antiqua, Georgia, serif"
-    fontSize: 1.0625rem
+    fontSize: 1.25rem
     fontWeight: 500
     lineHeight: 1.3
   figure-lg:
     fontFamily: Geist
-    fontSize: 1.25rem
+    fontSize: 1.75rem
     fontWeight: 600
     lineHeight: 1.15
     letterSpacing: -0.02em
@@ -103,7 +107,7 @@ typography:
     fontFeature: '"tnum" 1, "lnum" 1'
   body-md:
     fontFamily: Geist
-    fontSize: 0.875rem
+    fontSize: 0.90625rem
     fontWeight: 400
     lineHeight: 1.5
   label:
@@ -120,13 +124,13 @@ typography:
     fontFeature: '"tnum" 1, "lnum" 1'
   mono:
     fontFamily: Geist Mono
-    fontSize: 0.75rem
+    fontSize: 0.78125rem
     fontWeight: 400
     lineHeight: 1.45
 rounded:
-  sm: 2px
-  md: 3px
-  lg: 4px
+  sm: 5px
+  md: 7px
+  lg: 10px
   pill: 999px
 spacing:
   unit: 4px
@@ -135,7 +139,7 @@ spacing:
   md: 16px
   lg: 24px
   xl: 32px
-  gutter: 16px
+  gutter: 20px
   page-x: 24px
   band-gap: 24px
   top-nav-max: 64px
@@ -177,7 +181,7 @@ components:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.text-2}"
     rounded: "{rounded.lg}"
-    padding: 14px
+    padding: 16px 24px 22px
   panel-title:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.text}"
@@ -190,7 +194,7 @@ components:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.text}"
     typography: "{typography.figure-lg}"
-    padding: 12px 14px
+    padding: 18px 20px
   figure-label:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.muted}"
@@ -212,9 +216,9 @@ components:
   session-id:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.primary-soft}"
-    typography: "{typography.mono}"
+    typography: "{typography.label}"
   nav-item-active:
-    backgroundColor: "{colors.selection}"
+    backgroundColor: "{colors.surface}"
     textColor: "{colors.text}"
     rounded: "{rounded.md}"
   nav-accent:
@@ -229,7 +233,7 @@ components:
   table-header:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.muted}"
-    typography: "{typography.caption}"
+    typography: "{typography.label}"
   table-cell:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.text-2}"
@@ -297,39 +301,27 @@ components:
   chip-trend-improving-resolved:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.trend-improving-resolved}"
-    typography: "{typography.caption}"
-    rounded: "{rounded.pill}"
-    padding: 2px 8px
+    typography: "{typography.label}"
   chip-trend-improving-partial:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.trend-improving-partial}"
-    typography: "{typography.caption}"
-    rounded: "{rounded.pill}"
-    padding: 2px 8px
+    typography: "{typography.label}"
   chip-trend-persistent-flat:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.trend-persistent-flat}"
-    typography: "{typography.caption}"
-    rounded: "{rounded.pill}"
-    padding: 2px 8px
+    typography: "{typography.label}"
   chip-trend-worsening-emerging:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.trend-worsening-emerging}"
-    typography: "{typography.caption}"
-    rounded: "{rounded.pill}"
-    padding: 2px 8px
+    typography: "{typography.label}"
   chip-trend-episodic-spike:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.trend-episodic-spike}"
-    typography: "{typography.caption}"
-    rounded: "{rounded.pill}"
-    padding: 2px 8px
+    typography: "{typography.label}"
   chip-trend-insufficient-history:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.trend-insufficient-history}"
-    typography: "{typography.caption}"
-    rounded: "{rounded.pill}"
-    padding: 2px 8px
+    typography: "{typography.label}"
   callout-error:
     backgroundColor: "{colors.raised}"
     textColor: "{colors.status-stray-unexplained}"
@@ -404,23 +396,27 @@ components:
 ## Philosophy
 
 A light-paper, editorial telemetry interface built for calm, high-density diagnosis. Pale
-botanical ground (`ink` `#f6f8f7` with a top `ink-wash` gradient), crisp white-paper
-panels (`surface` `#fcfdfc`), hairline `rule` dividers (`#d4dfd9`), and emerald `primary`
-(`#16795f`) keep chrome quiet so trends, breaks, and regressions stand out immediately.
-Display titles use **Iowan Old Style** (serif) for editorial hierarchy; UI copy and
-tabular figures use **Geist**; identifiers and commands use **Geist Mono**.
+botanical ground (`ink` `#f3f6f4`), white panels and top bar (`surface` and `chrome`
+`#ffffff`), hairline `rule` dividers (`#e0e7e3`), and emerald `primary` (`#0f6e55`)
+keep chrome quiet so trends, breaks, and regressions stand out immediately. Display titles
+use **Iowan Old Style** (serif) for editorial hierarchy; UI copy, identifiers, and tabular
+figures use **Geist**; code, keys, and formulas use **Geist Mono**.
 
 Token values in the YAML frontmatter above mirror `dashboard/src/tokens.css` (single
 source of truth for CSS variables) and `dashboard/src/tokens.ts`.
 
 ## Surface, Color & Semantic Rules
 
-- **Ground & surfaces:** `ink` (`#f6f8f7`) / `ink-wash` (`#edf3ef`) for page backdrop,
-  `chrome` (`#eff3f0`) for the top bar, `surface` (`#fcfdfc`) for panels and highlight
-  strips, `paper` (`#f4f7f5`) for subtle inset strips, `raised` (`#e8efe9`) for popovers
-  and filter controls, and `shadow` (`#1726231a`) for floating overlays.
-- **Typography contrast:** `text` (`#172623`), `text-2` (`#2d423c`), and `muted`
-  (`#516660`, minimum allowed text contrast; >=4.5:1 on light surfaces). Minimum font size
+- **Ground & surfaces:** `ink` (`#f3f6f4`) for the page backdrop, `chrome` (`#ffffff`) for
+  the top bar, `surface` (`#ffffff`) for panels and highlight strips, `paper` (`#f5f8f6`)
+  for subtle inset strips, and `raised` (`#e9efeb`) for popovers, segmented controls, and
+  bar tracks. Headline cards tint only for a worsening (`tint-worsening` `#fdf1ed`)
+  or spiking (`tint-spike` `#fdf6e9`) trend.
+- **Lines & depth:** `rule` separates regions, `rule-subtle` (`#ebf0ed`) separates table
+  rows, and `control-rule` (`#c9d5cf`) outlines inputs and selects. Panels are flat;
+  `--shadow-raised` marks the selected segment and `--shadow-popover` lifts panel popovers.
+- **Typography contrast:** `text` (`#10201c`), `text-2` (`#2f433d`), and `muted`
+  (`#566a64`, minimum allowed text contrast; >=4.5:1 on light surfaces). Minimum font size
   is `12px` (`caption` / `mono`). All figures use tabular lining numerals (`tnum`, `lnum`).
   Labels and headers use sentence case (no tracked all-caps).
 - **Status & coverage states:** Always pair color with a monochrome mark and label, never
@@ -433,17 +429,17 @@ rows present`).
 <!-- prettier-ignore -->
 | Server enum            | Label                | Token                        | Hex       | Mark |
 | ---------------------- | -------------------- | ---------------------------- | --------- | ---- |
-| `improving_resolved`   | Improving (resolved) | `trend-improving-resolved`   | `#15803d` | `✓`  |
-| `improving_partial`    | Improving (partial)  | `trend-improving-partial`    | `#15803d` | `↗`  |
+| `improving_resolved`   | Improving (resolved) | `trend-improving-resolved`   | `#12784a` | `✓`  |
+| `improving_partial`    | Improving (partial)  | `trend-improving-partial`    | `#12784a` | `↗`  |
 | `persistent_flat`      | Persistent (flat)    | `trend-persistent-flat`      | `#516660` | `=`  |
-| `worsening_emerging`   | Worsening (emerging) | `trend-worsening-emerging`   | `#dc2626` | `▼`  |
-| `episodic_spike`       | Episodic spike       | `trend-episodic-spike`       | `#b45309` | `▲`  |
+| `worsening_emerging`   | Worsening (emerging) | `trend-worsening-emerging`   | `#c43a1f` | `▼`  |
+| `episodic_spike`       | Episodic spike       | `trend-episodic-spike`       | `#a86400` | `▲`  |
 | `insufficient_history` | Insufficient history | `trend-insufficient-history` | `#516660` | `○`  |
 
 - **Categorical & sequential palettes:**
   - `cat-1`..`cat-11` provide high-contrast categorical colors on `surface` (harnesses use
     fixed registry slots via `HARNESS_COLOR`; theme badges use `--color-theme-*`, including
-    `--color-theme-safety: #b91c1c`).
+    `--color-theme-safety: #8a5a3c`).
   - `seq-effort-1`..`seq-effort-4` run from light sage (`#9eb0a8`) down to deep emerald
     (`#16795f`) for low -> xhigh reasoning effort, with ochre `effort-mixed` (`#b45309`)
     for multi-effort tasks and neutral `other` (`#6c827b`) for unset/unknown values.
@@ -462,6 +458,11 @@ rows present`).
   background, `<= 64px` high) and `.app-shell` centered at `content-max: 1380px`, with a
   `168px` left sidebar when the active stage has sub-views. Zero horizontal overflow at
   `1024px`, `1440px`, and `1920px`. Prose capped at `80ch`.
+- **Narrow screens:** No page scrolls sideways down to `360px`. Dense tables that do not
+  fit scroll inside their own panel; at `960px` and below they also keep a readable row
+  width (`--dense-row-min`). The top bar stacks at `760px`; the filter bar and headline
+  cards stack at `640px`, where only the sub-view navigation stays pinned. Hover tips
+  attach to their label, then shift or flip to stay on screen.
 - **Filter bar (`dashboard/src/App.tsx`, `app-parts.tsx`):** Rendered inside `<main>`
   below `<PageHead>` with quick-range segmented pills (`7d`, `14d`, `30d`, `90d`, `180d`)
   plus a collapsed scope-filter popover (`Range` including `24h` / `All time` / `Custom`,
@@ -500,9 +501,9 @@ rows present`).
    (`input_tokens + output_tokens`), cache mix, and duration/rework drag rather than
    aggregate USD estimates (which misrepresent cached tokens and flat-rate subscriptions).
 6. **Contextual explainers without clutter:** Panels expose top-right icon popovers
-   (`chart` for "How to read this chart", `data` for "About this data") plus dotted-underline
-   `HoverTip` definitions on every text trigger with a hover explanation; never rely on
-   native `title` tooltips.
+   (`chart` for "How to read this chart", `data` for "About this data") plus `HoverTip`
+   definitions on every text trigger with a hover explanation, whose dotted underline
+   appears on hover and keyboard focus; never rely on native `title` tooltips.
 7. **Unclipped charts & reliable inspection:** Never trap charts or tables in fixed-height
    vertical scroll containers. Daily and breakdown charts support hover preview plus
    click-to-pin (`Escape` or re-click to clear), and cross-page drill-down links carry
