@@ -19,7 +19,7 @@ Install the zero-dependency CLI package and register its bundled agent skills:
 
 ```bash
 RELEASE="https://github.com/adam-jackson-cf/agent-introspection/releases/latest/download"
-npm install -g "$RELEASE/adam-jackson-cf-agent-introspection-0.2.0.tgz"
+npm install -g "$RELEASE/adam-jackson-cf-agent-introspection-0.2.1.tgz"
 agent-introspection skills install
 ```
 
@@ -51,7 +51,7 @@ Agent Introspection turns raw coding-agent activity into comparable, baseline-ch
 Agent Introspection runs in two shapes:
 
 - **Local (single machine)** — Everything runs on your Mac or Linux machine: your coding agents send telemetry to local SigNoz/ClickHouse, and you open the dashboard at `http://127.0.0.1:4173`. Nothing leaves your machine.
-- **Team / enterprise (shared server)** — One shared server runs SigNoz/ClickHouse, the web dashboard, and an authenticated intake gateway (`gateway.mjs`) from Docker/Podman (`ghcr.io/adam-jackson-cf/agent-introspection:0.2.0`) or the release tarball. Each developer's laptop runs only a single zero-dependency forwarder script (`relay.mjs`, Node.js ≥18) that scrubs secrets locally, buffers offline, and forwards sanitized telemetry over HTTPS to that server.
+- **Team / enterprise (shared server)** — One shared server runs SigNoz/ClickHouse, the web dashboard, and an authenticated intake gateway (`gateway.mjs`) from Docker/Podman (`ghcr.io/adam-jackson-cf/agent-introspection:0.2.1`) or the release tarball. Each developer's laptop runs only a single zero-dependency forwarder script (`relay.mjs`, Node.js ≥18) that scrubs secrets locally, buffers offline, and forwards sanitized telemetry over HTTPS to that server.
 
 See [`deploy/README.md`](deploy/README.md) for step-by-step team server and developer laptop setup.
 

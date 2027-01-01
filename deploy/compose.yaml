@@ -8,15 +8,12 @@
 #   - dashboard:  zero-dep pre-built Web Dashboard (`dashboard/server.mjs`)
 #
 # Configuration:
-#   - Set `INTROSPECTION_IMAGE` to pull from an internal OCI registry mirror
-#     (default: `ghcr.io/adam-jackson-cf/agent-introspection:0.2.0`), or pass
-#     `--build` from a source checkout.
 #   - Reachable SigNoz OTel collector (`OTLP_UPSTREAM`, default http://host.docker.internal:4318)
 #     and ClickHouse HTTP (`CLICKHOUSE_URL`, default http://host.docker.internal:8123).
 #   - Set `INTROSPECTION_GATEWAY_AUTH_TOKENS` before exposing port 4320 beyond loopback.
 
 x-image: &introspection-image
-  image: ${INTROSPECTION_IMAGE:-ghcr.io/adam-jackson-cf/agent-introspection:0.2.0}
+  image: ${INTROSPECTION_IMAGE:-ghcr.io/adam-jackson-cf/agent-introspection:0.2.1}
   build:
     context: ..
     dockerfile: deploy/Dockerfile

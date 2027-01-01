@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { FactsError } from "../core/clickhouse";
 import * as backupMod from "./backup";
 import * as invariantsMod from "./invariants";
 import * as sqlAssets from "./sql-assets";
@@ -441,6 +442,81 @@ describe("backup and restore round-trip", () => {
       backupMod.BackupError,
     );
     expect(backupMod.defaultBackupDir()).toContain("backups");
+  });
+
+  it("chunks exports by active UTC day and auto-bisects oversized day responses", async () => {
+    const dir = makeTempDir("facts-backup-chunked-");
+    const now = new Date("2026-04-10T12:00:00Z");
+    const day1 = Math.floor(Date.parse("2025-12-01T00:00:00Z") / 1000);
+    const day2 = Math.floor(Date.parse("2026-01-10T00:00:00Z") / 1000);
+    const spansTable = backupMod.BACKUP_TABLES[0]!;
+    expect(backupMod.exportDaysQuery(spansTable, now)).toContain(
+      "toStartOfDay(ts, 'UTC')",
+    );
+    expect(
+      backupMod.exportWindowQuery(
+        spansTable,
+        new Date("2025-12-01T00:00:00Z"),
+        new Date("2025-12-02T00:00:00Z"),
+      ),
+    ).toContain("ts >= toDateTime64('2025-12-01 00:00:00', 9, 'UTC')");
+
+    const windowRows: ReadonlyArray<readonly [string, string, string]> = [
+      [
+        "2025-12-01 00:00:00",
+        "2025-12-01 12:00:00",
+        '{"ts":"2025-12-01 06:00:00","span_id":"s1-am"}\n',
+      ],
+      [
+        "2025-12-01 12:00:00",
+        "2025-12-02 00:00:00",
+        '{"ts":"2025-12-01 18:00:00","span_id":"s1-pm"}\n',
+      ],
+      [
+        "2026-01-10 00:00:00",
+        "2026-01-10 12:00:00",
+        '{"ts":"2026-01-10 09:00:00","span_id":"s2-cutoff"}\n',
+      ],
+    ];
+    const chunkedFake = createFakeRunner((sql) => {
+      if (!sql.includes("FROM introspection.spans")) return "";
+      if (sql.includes("AS day_s")) {
+        return `{"day_s":${day1}}\n{"day_s":${day2}}\n`;
+      }
+      if (
+        sql.includes("2025-12-01 00:00:00") &&
+        sql.includes("2025-12-02 00:00:00")
+      ) {
+        throw new FactsError(
+          "ClickHouse HTTP request failed: Cannot create a string longer than 0x1fffffe8 characters",
+        );
+      }
+      for (const [start, end, payload] of windowRows) {
+        if (sql.includes(start) && sql.includes(end)) return payload;
+      }
+      return "";
+    });
+
+    const out = await backupMod.backupFacts(chunkedFake.run, dir, {
+      olderThanDays: 90,
+      now,
+    });
+    expect(out.rows).toEqual({
+      spans: 3,
+      logs: 0,
+      hook_events: 0,
+      prompt_labels: 0,
+    });
+    const lines = readFileSync(join(dir, "spans.jsonl"), "utf8")
+      .trim()
+      .split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toContain("s1-am");
+    expect(lines[1]).toContain("s1-pm");
+    expect(lines[2]).toContain("s2-cutoff");
+    const restoreFake = createFakeRunner(() => "");
+    const restored = await backupMod.restoreFacts(restoreFake.run, dir);
+    expect(restored.total_rows).toBe(3);
   });
 
   it("pairs every minute loader with an hourly 3-day sweep loader", () => {

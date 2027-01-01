@@ -4,7 +4,7 @@ Detailed deployment guides for shared team servers, developer laptops, offline o
 
 ## 1. Shared Team Server (Docker or Podman Compose)
 
-Run all three server roles (`facts-init`, `gateway`, and `dashboard`) from one non-root `node:22-alpine` OCI image (`ghcr.io/adam-jackson-cf/agent-introspection:0.2.0`). Zero Bun or git build tools are required on the server.
+Run all three server roles (`facts-init`, `gateway`, and `dashboard`) from one non-root `node:22-alpine` OCI image (`ghcr.io/adam-jackson-cf/agent-introspection:0.2.1`). Zero Bun or git build tools are required on the server.
 
 In air-gapped or enterprise networks, mirror the image into your internal OCI registry and set `INTROSPECTION_IMAGE`, or pass `--build` from a source checkout to build [`deploy/Dockerfile`](Dockerfile):
 
@@ -13,7 +13,7 @@ export OTLP_UPSTREAM="http://host.docker.internal:4318"
 export CLICKHOUSE_URL="http://host.docker.internal:8123"
 export INTROSPECTION_GATEWAY_AUTH_TOKENS="$(openssl rand -hex 24)"
 # Optional: internal registry mirror, ClickHouse credentials, and enabled agents
-# export INTROSPECTION_IMAGE="registry.example.internal/agent-introspection:0.2.0"
+# export INTROSPECTION_IMAGE="registry.example.internal/agent-introspection:0.2.1"
 # export CLICKHOUSE_USER="introspection"
 # export CLICKHOUSE_PASSWORD="..."
 # export INTROSPECTION_HARNESSES="claude-code,codex,oh-my-pi,antigravity-cli"
@@ -34,7 +34,7 @@ Place `127.0.0.1:4320` (gateway) and `127.0.0.1:4173` (dashboard) behind TLS, a 
 To run the server natively on Linux (systemd user units) or macOS (LaunchAgents) with only **Node.js ≥18** (no Bun, no git clone, and no app containers), install the verified release tarball into a stable prefix and use the CLI to manage each service:
 
 ```bash
-VERSION="0.2.0"
+VERSION="0.2.1"
 RELEASE="https://github.com/adam-jackson-cf/agent-introspection/releases/download/v${VERSION}"
 curl -fsSLO "$RELEASE/adam-jackson-cf-agent-introspection-${VERSION}.tgz"
 curl -fsSLO "$RELEASE/SHA256SUMS"
@@ -130,7 +130,7 @@ agent-introspection doctor           # verify end-to-end health
 npm install -g @adam-jackson-cf/agent-introspection --registry=https://npm.pkg.github.com
 
 # Offline tarball verified against SHA256SUMS
-sha256sum -c SHA256SUMS && npm install -g ./adam-jackson-cf-agent-introspection-0.2.0.tgz
+sha256sum -c SHA256SUMS && npm install -g ./adam-jackson-cf-agent-introspection-0.2.1.tgz
 ```
 
 ### Build from Source & Local Development
