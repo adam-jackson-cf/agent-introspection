@@ -27,6 +27,10 @@ function visibleRect(el: Element): DOMRect | null {
   return r.width >= 2 && r.height >= 2 ? r : null;
 }
 
+function allowsSidewaysScroll(el: Element, win: Window): boolean {
+  return /^(?:auto|scroll)$/.test(win.getComputedStyle(el).overflowX);
+}
+
 function hasHorizontalScroller(
   el: Element,
   stop: Element,
@@ -34,12 +38,21 @@ function hasHorizontalScroller(
 ): boolean {
   let cur = el.parentElement;
   while (cur && cur !== stop) {
-    const ox = win.getComputedStyle(cur).overflowX;
-    if (ox === "auto" || ox === "scroll") return true;
+    if (allowsSidewaysScroll(cur, win)) return true;
     cur = cur.parentElement;
   }
   return false;
 }
+
+const desktopSidewaysScrollIssue = extract((state) => {
+  if (state.window.innerWidth < 1024) return "";
+  for (const el of state.document.querySelectorAll("main *")) {
+    const hiddenPx = el.scrollWidth - el.clientWidth;
+    if (hiddenPx > 0 && allowsSidewaysScroll(el, state.window))
+      return `'${el.className}' scrolls sideways by ${hiddenPx}px`;
+  }
+  return "";
+});
 
 function checkTopbarOverlap(doc: Document): string {
   const left = doc.querySelector(".topbar-left");
@@ -296,6 +309,9 @@ const apiViewErrorBannerIssue = extract((state) => {
   return checkApiViewErrorBanners(state.document);
 });
 
+export const noSidewaysScrollOnDesktop = always(
+  () => desktopSidewaysScrollIssue.current === "",
+);
 export const noSiblingOverlap = always(
   () => siblingOverlapIssue.current === "",
 );
