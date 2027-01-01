@@ -444,6 +444,10 @@
     padding: 6px 5px;
   }
 
+  .safety-view .table-wrap th {
+    font-size: var(--type-caption-size);
+  }
+
   .safety-sessions-project,
   .safety-sessions-tool {
     max-width: 112px;

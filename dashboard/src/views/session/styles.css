@@ -552,7 +552,7 @@
 
 .ses-sort-glyph {
   display: inline-block;
-  width: 10px;
+  width: 1.2em;
   text-align: center;
   font-size: var(--type-caption-size);
   opacity: 0.55;

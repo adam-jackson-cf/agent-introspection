@@ -669,6 +669,16 @@
       56px 104px 104px 98px 110px;
     column-gap: 10px;
   }
+  .ctx-sessions-list {
+    min-width: 880px;
+  }
+  .ctx-sessions-head,
+  .ctx-sessions-row {
+    grid-template-columns:
+      minmax(124px, 1.1fr) minmax(84px, 0.7fr) minmax(112px, 0.95fr)
+      98px 78px 56px 98px 88px 66px;
+    column-gap: 6px;
+  }
 }
 
 @media (max-width: 760px) {

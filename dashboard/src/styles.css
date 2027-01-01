@@ -1614,7 +1614,7 @@ select:focus-visible {
   }
 }
 
-@media (max-width: 1050px) {
+@media (max-width: 1360px) {
   .app-shell.has-sidebar {
     display: block;
   }
@@ -1660,6 +1660,9 @@ select:focus-visible {
     box-shadow: inset 2px 0 var(--color-primary);
     font-weight: 400;
   }
+}
+
+@media (max-width: 1050px) {
   .panel,
   .panel[data-span] {
     grid-column: span 12;

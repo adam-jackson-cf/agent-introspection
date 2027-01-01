@@ -456,8 +456,9 @@ rows present`).
     filters and return-view link.
 - **Centered responsive shell (`dashboard/src/styles.css`):** Top navigation bar (`chrome`
   background, `<= 64px` high) and `.app-shell` centered at `content-max: 1380px`, with a
-  `168px` left sidebar when the active stage has sub-views. Zero horizontal overflow at
-  `1024px`, `1440px`, and `1920px`. Prose capped at `80ch`.
+  `168px` left sidebar when the active stage has sub-views. At `1360px` and below the
+  sidebar becomes a strip under the top bar, so dense tables get the full width. No page
+  or table scrolls sideways from `1024px` up. Prose capped at `80ch`.
 - **Narrow screens:** No page scrolls sideways down to `360px`. Dense tables that do not
   fit scroll inside their own panel; at `960px` and below they also keep a readable row
   width (`--dense-row-min`). The top bar stacks at `760px`; the filter bar and headline
