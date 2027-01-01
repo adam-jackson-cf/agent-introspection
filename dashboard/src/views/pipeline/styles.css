@@ -657,6 +657,29 @@
   color: var(--color-muted);
   white-space: nowrap;
 }
+.pl-matrix-wrap {
+  overflow: visible;
+}
+.pl-matrix-check-col {
+  width: 224px;
+}
+.pl-matrix-table thead th.pl-th-center,
+.pl-matrix-table tbody td.pl-td-center {
+  text-align: center;
+  vertical-align: middle;
+}
+.pl-cell-icon-btn,
+.pl-cell-icon-static {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0;
+  border-radius: 999px;
+  justify-content: center;
+}
+.pl-cell-icon-static {
+  cursor: help;
+}
 
 .pl-mark-disc {
   display: inline-flex;
