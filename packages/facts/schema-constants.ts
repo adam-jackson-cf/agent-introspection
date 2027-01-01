@@ -1,6 +1,31 @@
 import { DATABASE } from "./registry";
+import {
+  HISTORY_FIRST_OFFSET_MINUTES,
+  HISTORY_OFFSET_STEP_MINUTES,
+  RECENT_OFFSET_MINUTES,
+  RECENT_PERIOD_MINUTES,
+  SNAPSHOTS,
+  historySchedule,
+  recentSchedule,
+  refreshOffsetClause,
+  snapshotRefreshers,
+  upstreamViews,
+  type Snapshot,
+} from "./schema-constants/snapshots";
 
-export { DATABASE };
+export {
+  DATABASE,
+  HISTORY_FIRST_OFFSET_MINUTES,
+  HISTORY_OFFSET_STEP_MINUTES,
+  RECENT_OFFSET_MINUTES,
+  RECENT_PERIOD_MINUTES,
+  SNAPSHOTS,
+  historySchedule,
+  recentSchedule,
+  snapshotRefreshers,
+  upstreamViews,
+  type Snapshot,
+};
 
 export interface Loader {
   readonly name: string;
@@ -8,21 +33,6 @@ export interface Loader {
   readonly select_file: string;
   readonly schedule: string;
   readonly window: string;
-}
-
-export interface Snapshot {
-  readonly view: string;
-  readonly order_by: string;
-  readonly time_column: string;
-  readonly views_file: string;
-  readonly reads: string | readonly string[];
-}
-
-export function upstreamViews(snapshot: Snapshot): readonly string[] {
-  if (!snapshot.reads || snapshot.reads.length === 0) {
-    return [];
-  }
-  return typeof snapshot.reads === "string" ? [snapshot.reads] : snapshot.reads;
 }
 
 const RECORD_LOAD_WINDOW =
@@ -34,17 +44,6 @@ const RECORD_BACKFILL_WINDOW =
   " AND observed_timestamp < toUInt64(toUnixTimestamp64Nano(toDateTime64('{end}', 9, 'UTC')))";
 
 export const MINUTE_SCHEDULE = "EVERY 1 MINUTE";
-
-function refreshOffsetClause(minutes: number): string {
-  if (!Number.isInteger(minutes) || minutes < 0) {
-    throw new RangeError(
-      `refresh offset minutes must be a non-negative integer, got ${minutes}`,
-    );
-  }
-  // ClickHouse 25.5 serializes `OFFSET 0 <unit>` as an empty `OFFSET ` in
-  // on-disk metadata, causing SYNTAX_ERROR (Code 62) on server restart.
-  return minutes === 0 ? "" : ` OFFSET ${minutes} MINUTE`;
-}
 
 export function sweepSchedule(minute: number): string {
   return `EVERY 1 HOUR${refreshOffsetClause(minute)}`;
@@ -157,32 +156,36 @@ export const SNAPSHOT_FILTERS =
   `additional_table_filters = {'${DATABASE}.spans': '${SNAPSHOT_BOUND}', ` +
   `'${DATABASE}.logs': '${SNAPSHOT_BOUND}'}`;
 
-export const REFRESH_MAX_MEMORY = 1536 * 1024 * 1024;
-export const REFRESH_SPILL_BYTES = Math.trunc(REFRESH_MAX_MEMORY / 2);
-export const REFRESH_SETTINGS =
-  "max_threads = 2, " +
-  `max_memory_usage = ${REFRESH_MAX_MEMORY}, ` +
-  `max_bytes_before_external_group_by = ${REFRESH_SPILL_BYTES}, ` +
-  `max_bytes_before_external_sort = ${REFRESH_SPILL_BYTES}, ` +
-  "join_algorithm = 'grace_hash,hash', " +
-  "max_block_size = 8192";
+const GIB = 1024 * 1024 * 1024;
+export const REFRESH_SPILL_BYTES = 1536 * 1024 * 1024;
+export const SESSION_BUCKETS_MAX_MEMORY = 3 * GIB;
+export const REFRESH_MAX_MEMORY = 5 * GIB;
+export const LOAD_MAX_MEMORY = 1536 * 1024 * 1024;
+export const LOAD_SPILL_BYTES = Math.trunc(LOAD_MAX_MEMORY / 2);
+
+function buildRefreshSettings(maxMemory: number, spillBytes: number): string {
+  return (
+    "max_threads = 2, " +
+    `max_memory_usage = ${maxMemory}, ` +
+    `max_bytes_before_external_group_by = ${spillBytes}, ` +
+    `max_bytes_before_external_sort = ${spillBytes}, ` +
+    "join_algorithm = 'grace_hash,hash', " +
+    "max_block_size = 8192"
+  );
+}
+
+export const REFRESH_SETTINGS = buildRefreshSettings(
+  REFRESH_MAX_MEMORY,
+  REFRESH_SPILL_BYTES,
+);
+export const SESSION_BUCKETS_REFRESH_SETTINGS = buildRefreshSettings(
+  SESSION_BUCKETS_MAX_MEMORY,
+  REFRESH_SPILL_BYTES,
+);
 
 export const BACKFILL_WINDOW_MS = 6 * 60 * 60 * 1000;
-export const LOAD_SETTINGS = `${REFRESH_SETTINGS}, max_insert_threads = 1`;
+export const LOAD_SETTINGS = `${buildRefreshSettings(LOAD_MAX_MEMORY, LOAD_SPILL_BYTES)}, max_insert_threads = 1`;
 
-export const RECENT_PERIOD_MINUTES = 20;
-export const RECENT_OFFSET_MINUTES: Readonly<Record<string, number>> = {
-  usage_events: 1,
-  task_outcomes: 2,
-  task_diagnostics: 4,
-  tool_calls: 6,
-  user_signals: 7,
-  model_calls: 8,
-  model_call_attempts: 11,
-  safety_events: 13,
-};
-export const HISTORY_FIRST_OFFSET_MINUTES = 35;
-export const HISTORY_OFFSET_STEP_MINUTES = 10;
 export const REFRESH_RETRY_BACKOFF_MS = RECENT_PERIOD_MINUTES * 60_000;
 export const HISTORY_RETRY_BACKOFF_MS = 80 * 60_000;
 export const SWEEP_RETRY_BACKOFF_MS = 60 * 60_000;
@@ -222,8 +225,8 @@ export const BOUNDARY_DAYS = 7;
 export const RECENT_START_DAYS = 8;
 export const RECENT_CONTEXT_DAYS = 1;
 
-export function daysBeforeToday(days: number): string {
-  return `toStartOfDay(now64(9), 'UTC') - INTERVAL ${days} DAY`;
+export function daysBeforeToday(days: number, precision = 9): string {
+  return `toStartOfDay(now64(${precision}), 'UTC') - INTERVAL ${days} DAY`;
 }
 
 const RECENT_BOUND =
@@ -236,94 +239,13 @@ export const RECENT_FILTERS =
   `'${DATABASE}.logs': '${RECENT_BOUND}'}`;
 
 export const VIEW_FILES = [
+  "003_session_buckets.sql",
   "003_views.sql",
   "004_derived.sql",
   "004_safety.sql",
   "005_diagnostics.sql",
+  "005_instruction.sql",
 ] as const;
-
-export const SNAPSHOTS: readonly Snapshot[] = [
-  {
-    view: "usage_events",
-    order_by: "(harness, ts)",
-    time_column: "ts",
-    views_file: "003_views.sql",
-    reads: "",
-  },
-  {
-    view: "task_outcomes",
-    order_by: "(harness, start_ts)",
-    time_column: "start_ts",
-    views_file: "003_views.sql",
-    reads: "",
-  },
-  {
-    view: "tool_calls",
-    order_by: "(harness, ts)",
-    time_column: "ts",
-    views_file: "003_views.sql",
-    reads: "",
-  },
-  {
-    view: "user_signals",
-    order_by: "(harness, ts)",
-    time_column: "ts",
-    views_file: "003_views.sql",
-    reads: "",
-  },
-  {
-    view: "model_calls",
-    order_by: "(harness, ts)",
-    time_column: "ts",
-    views_file: "003_views.sql",
-    reads: "",
-  },
-  {
-    view: "model_call_attempts",
-    order_by: "(harness, ts)",
-    time_column: "ts",
-    views_file: "003_views.sql",
-    reads: "",
-  },
-  {
-    view: "task_diagnostics",
-    order_by: "(harness, start_ts)",
-    time_column: "start_ts",
-    views_file: "005_diagnostics.sql",
-    reads: ["usage_events", "task_outcomes", "tool_calls", "model_calls"],
-  },
-  {
-    view: "safety_events",
-    order_by: "(harness, ts)",
-    time_column: "ts",
-    views_file: "004_safety.sql",
-    reads: ["tool_calls", "user_signals"],
-  },
-];
-
-export function historySchedule(snapshot: Snapshot): string {
-  const index = SNAPSHOTS.findIndex((item) => item.view === snapshot.view);
-  const offset =
-    HISTORY_FIRST_OFFSET_MINUTES + HISTORY_OFFSET_STEP_MINUTES * index;
-  return `EVERY 1 DAY${refreshOffsetClause(offset)}`;
-}
-
-export function recentSchedule(snapshot: Snapshot): string {
-  const offset = RECENT_OFFSET_MINUTES[snapshot.view];
-  if (offset === undefined) {
-    throw new Error(`missing recent offset for snapshot: ${snapshot.view}`);
-  }
-  return `EVERY ${RECENT_PERIOD_MINUTES} MINUTE${refreshOffsetClause(offset)}`;
-}
-
-export function snapshotRefreshers(
-  snapshot: Snapshot,
-): readonly [string, string] {
-  return [
-    `refresh_${snapshot.view}_history`,
-    `refresh_${snapshot.view}_recent`,
-  ];
-}
 
 export const RULE_ID_TOKEN_PATTERN = "^[A-Za-z0-9_.:/-]{1,64}$";
 export const READER_ROLE = "introspection_reader";

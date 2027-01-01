@@ -1,7 +1,21 @@
+import {
+  CANONICAL_FORBIDDEN_PRED,
+  CANONICAL_HOME_PATH_PRED,
+  CANONICAL_LONG_STATUS_PRED,
+  HOOK_FORBIDDEN_PRED,
+  HOOK_HARNESS_EXPR,
+  HOOK_HOME_PATH_PRED,
+  HOOK_LONG_STATUS_PRED,
+  LOG_FORBIDDEN_PRED,
+  LOG_HOME_PATH_PRED,
+  LOG_LONG_STATUS_PRED,
+  SPAN_FORBIDDEN_PRED,
+  SPAN_HOME_PATH_PRED,
+  SPAN_LONG_STATUS_PRED,
+} from "../../../packages/facts/rollups-pipeline/sanitization-sql";
 import { type Row } from "../../src/contracts";
 import { type Query } from "../clickhouse";
-import { AFTER_CUTOFF, HOME_PATH } from "../record-route";
-import { START, type Params } from "./coverage";
+import { isWholeUtcDayWindow, START, type Params } from "./coverage";
 
 export {
   FRESHNESS,
@@ -12,35 +26,22 @@ export {
   PARITY_SUMMARY,
   recombinationQueries,
   recombine,
+  summarizeFreshness,
+  summarizeLoaders,
+  summarizeParity,
 } from "./loaders-and-parity";
 
-const CREDENTIAL_FORBIDDEN_KEYS =
-  "'email', 'extensionPath', 'err', 'access', 'refresh', 'access_token', 'refresh_token', 'id_token', 'authorization', 'api_key', 'secret', 'password'";
-const FORBIDDEN_KEYS = `['prompt', 'user_prompt', 'arguments', 'output', 'content', 'user.email', 'user.account_id', 'user.account_uuid', 'user.id', 'organization.id', 'gen_ai.tool.description', 'pi.gen_ai.tool.call.intent', 'omp.gen_ai.tool.call.intent', 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath', 'cwd', ${CREDENTIAL_FORBIDDEN_KEYS}]`;
-const SPAN_FORBIDDEN_KEYS = `['prompt', 'user_prompt', 'arguments', 'output', 'content', 'user.email', 'user.account_id', 'user.account_uuid', 'user.id', 'organization.id', 'gen_ai.tool.description', 'pi.gen_ai.tool.call.intent', 'omp.gen_ai.tool.call.intent', 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath', 'server.address', 'dockerfile', 'context', 'exception.stacktrace', ${CREDENTIAL_FORBIDDEN_KEYS}]`;
-const HOOK_FORBIDDEN_KEYS = `['prompt', 'user_prompt', 'tool_input', 'tool_response', 'arguments', 'output', 'content', 'message', 'body', 'prompt_text', 'response', 'sessionFile', 'rolloutPath', 'cwd', ${CREDENTIAL_FORBIDDEN_KEYS}]`;
-
 const END_PARAM = "{end:DateTime64(3, 'UTC')}";
+const START_NS = `toUInt64(toUnixTimestamp64Nano(toDateTime64(${START}, 9, 'UTC')))`;
+const END_NS = `toUInt64(toUnixTimestamp64Nano(toDateTime64(${END_PARAM}, 9, 'UTC')))`;
 
-const SPAN_FORBIDDEN_PRED = `hasAny(mapKeys(attrs_string), ${SPAN_FORBIDDEN_KEYS})`;
-const SPAN_LONG_STATUS_PRED =
-  "lengthUTF8(status_message) > 160 OR arrayExists((k, v) -> k != 'x.targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))";
-const SPAN_HOME_PATH_PRED = `${AFTER_CUTOFF} AND (match(name, ${HOME_PATH}) OR match(status_message, ${HOME_PATH}) OR arrayExists((k, v) -> k != 'agent_name' AND match(v, ${HOME_PATH}), mapKeys(attrs_string), mapValues(attrs_string)))`;
-
-const LOG_FORBIDDEN_PRED = `hasAny(mapKeys(attrs_string), ${FORBIDDEN_KEYS})`;
-const LOG_LONG_STATUS_PRED =
-  "lengthUTF8(attrs_string['x.failure_signature']) > 160 OR arrayExists((k, v) -> k != 'x.targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))";
-const LOG_HOME_PATH_PRED = `${AFTER_CUTOFF} AND (match(attrs_string['x.workdir'], ${HOME_PATH}) OR match(attrs_string['x.targets'], ${HOME_PATH}) OR match(attrs_string['x.failure_signature'], ${HOME_PATH}) OR arrayExists((k, v) -> k != 'agent_name' AND match(v, ${HOME_PATH}), mapKeys(attrs_string), mapValues(attrs_string)))`;
-
-const HOOK_FORBIDDEN_PRED = `hasAny(mapKeys(attrs_string), ${HOOK_FORBIDDEN_KEYS})`;
-const HOOK_LONG_STATUS_PRED =
-  "lengthUTF8(attrs_string['failure_signature']) > 160 OR arrayExists((k, v) -> k != 'targets' AND lengthUTF8(v) > 512, mapKeys(attrs_string), mapValues(attrs_string))";
-const HOOK_HOME_PATH_PRED = `${AFTER_CUTOFF} AND (match(attrs_string['workdir'], ${HOME_PATH}) OR match(attrs_string['targets'], ${HOME_PATH}) OR match(attrs_string['failure_signature'], ${HOME_PATH}) OR arrayExists((k, v) -> k != 'agent_name' AND match(v, ${HOME_PATH}), mapKeys(attrs_string), mapValues(attrs_string)))`;
-
-const CANONICAL_FORBIDDEN_PRED = `hasAny(arrayConcat(JSONExtractKeys(payload_json), JSONExtractKeys(payload_json, 'payload'), JSONExtractKeys(payload_json, 'attrs')), ${HOOK_FORBIDDEN_KEYS})`;
-const CANONICAL_LONG_STATUS_PRED =
-  "lengthUTF8(JSONExtractString(payload_json, 'failure_signature')) > 160 OR lengthUTF8(JSONExtractString(payload_json, 'error_signature')) > 160 OR lengthUTF8(JSONExtractString(payload_json, 'status_message')) > 160 OR lengthUTF8(JSONExtractString(payload_json, 'payload', 'failure_signature')) > 160 OR lengthUTF8(JSONExtractString(payload_json, 'payload', 'error_signature')) > 160 OR lengthUTF8(JSONExtractString(payload_json, 'payload', 'status_message')) > 160 OR arrayExists(k -> k NOT IN ('targets', 'prompt_text') AND lengthUTF8(JSONExtractString(payload_json, 'attrs', k)) > 512, JSONExtractKeys(payload_json, 'attrs'))";
-const CANONICAL_HOME_PATH_PRED = `${AFTER_CUTOFF} AND (match(workdir, ${HOME_PATH}) OR match(payload_json, ${HOME_PATH}))`;
+const SOURCE_ORDER = [
+  "spans",
+  "logs",
+  "hook_events",
+  "canonical_events",
+  "signoz_hook_logs",
+] as const;
 
 const sanitizationTables = (windowed: boolean): string => {
   const harnessPred = `({harness:String} = '' OR harness = {harness:String})`;
@@ -54,7 +55,7 @@ const sanitizationTables = (windowed: boolean): string => {
     : `WHERE ${hookHarnessPred}`;
   const canonicalWhere = spansWhere;
   const rawSanitizationWhere = windowed
-    ? `WHERE ts >= ${START} AND ts < ${END_PARAM} AND {harness:String} = ''`
+    ? `WHERE ts >= ${START} AND ts < ${END_PARAM} AND ts_ns >= ${START_NS} AND ts_ns < ${END_NS} AND {harness:String} = ''`
     : `WHERE {harness:String} = ''`;
   return `SELECT 'spans' AS source, count() AS rows,
     countIf(${SPAN_FORBIDDEN_PRED}) AS forbidden_keys,
@@ -107,14 +108,6 @@ export const SANITIZATION = sanitizationQuery(false);
 export const SANITIZATION_WINDOWED = sanitizationQuery(true);
 
 export const SANITIZATION_BY_HARNESS = `WITH
-    codex_hook_harnesses AS (
-        SELECT attrs_string['conversation.id'] AS session_id, any(harness) AS codex_harness
-        FROM introspection.logs FINAL
-        WHERE ts >= ${START} AND ts < ${END_PARAM}
-            AND harness IN ('codex-app-server', 'codex_cli_rs', 'codex_exec')
-            AND attrs_string['conversation.id'] != ''
-        GROUP BY session_id
-    ),
     per_source AS (
         SELECT
             harness,
@@ -139,21 +132,14 @@ export const SANITIZATION_BY_HARNESS = `WITH
         GROUP BY harness
         UNION ALL
         SELECT
-            multiIf(
-                h.producer = 'omp', 'oh-my-pi',
-                h.producer = 'claude-code', 'claude-code',
-                h.producer = 'antigravity-cli', 'antigravity-cli',
-                h.producer = 'codex' AND coalesce(c.codex_harness, '') != '', coalesce(c.codex_harness, ''),
-                h.producer = 'codex', 'unresolved',
-                if(h.producer != '', h.producer, 'unresolved')
-            ) AS harness,
+            ${HOOK_HARNESS_EXPR} AS harness,
             count() AS src_rows,
             countIf(NOT ((${HOOK_FORBIDDEN_PRED}) OR (${HOOK_LONG_STATUS_PRED}) OR (${HOOK_HOME_PATH_PRED}))) AS src_clean_rows,
             countIf(${HOOK_FORBIDDEN_PRED}) AS src_forbidden_keys,
             countIf(${HOOK_LONG_STATUS_PRED}) AS src_status_over_limit,
             countIf(${HOOK_HOME_PATH_PRED}) AS src_home_paths
         FROM introspection.hook_events AS h FINAL
-        LEFT JOIN codex_hook_harnesses AS c
+        LEFT JOIN introspection.codex_session_harnesses_cache AS c
             ON h.producer = 'codex' AND c.session_id = h.session_id
         WHERE h.occurred_at >= ${START} AND h.occurred_at < ${END_PARAM}
         GROUP BY harness
@@ -161,9 +147,9 @@ export const SANITIZATION_BY_HARNESS = `WITH
         SELECT
             if(harness != '', harness, 'unresolved') AS harness,
             count() AS src_rows,
-            countIf(NOT ((${CANONICAL_FORBIDDEN_PRED}) OR (${CANONICAL_HOME_PATH_PRED}))) AS src_clean_rows,
+            countIf(NOT ((${CANONICAL_FORBIDDEN_PRED}) OR (${CANONICAL_LONG_STATUS_PRED}) OR (${CANONICAL_HOME_PATH_PRED}))) AS src_clean_rows,
             countIf(${CANONICAL_FORBIDDEN_PRED}) AS src_forbidden_keys,
-            toUInt64(0) AS src_status_over_limit,
+            countIf(${CANONICAL_LONG_STATUS_PRED}) AS src_status_over_limit,
             countIf(${CANONICAL_HOME_PATH_PRED}) AS src_home_paths
         FROM introspection.canonical_events FINAL
         WHERE ts >= ${START} AND ts < ${END_PARAM}
@@ -194,6 +180,102 @@ FROM agg AS a
 ORDER BY violations DESC, rows DESC, harness
 SETTINGS max_threads = 2`;
 
+export const SANITIZATION_ROLLUP_QUERY = `SELECT
+    source,
+    harness,
+    toUInt64(sum(rows)) AS rows,
+    toUInt64(sum(clean_rows)) AS clean_rows,
+    toUInt64(sum(forbidden_keys)) AS forbidden_keys,
+    toUInt64(sum(long_status)) AS long_status,
+    toUInt64(sum(home_paths)) AS home_paths
+FROM introspection.daily_pipeline_sanitization FINAL
+WHERE date >= toDate(${START})
+    AND date <= toDate(${END_PARAM} - INTERVAL 1 SECOND)
+    AND ({harness:String} = '' OR harness = {harness:String})
+GROUP BY source, harness`;
+
+export type SanitizationBundle = {
+  bySource: Row[];
+  byHarness: Row[];
+};
+
+type SanAcc = {
+  rows: number;
+  clean: number;
+  forbidden: number;
+  longStatus: number;
+  homePaths: number;
+};
+
+const emptySanAcc = (): SanAcc => ({
+  rows: 0,
+  clean: 0,
+  forbidden: 0,
+  longStatus: 0,
+  homePaths: 0,
+});
+
+function addSanAcc(target: SanAcc, row: Row): void {
+  target.rows += Number(row["rows"] ?? 0);
+  target.clean += Number(row["clean_rows"] ?? 0);
+  target.forbidden += Number(row["forbidden_keys"] ?? 0);
+  target.longStatus += Number(row["long_status"] ?? 0);
+  target.homePaths += Number(row["home_paths"] ?? 0);
+}
+
+const toSourceRow = (source: string, acc: SanAcc): Row => ({
+  source,
+  rows: acc.rows,
+  forbidden_keys: acc.forbidden,
+  long_status: acc.longStatus,
+  home_paths: acc.homePaths,
+  violations: acc.forbidden + acc.longStatus + acc.homePaths,
+});
+
+const toHarnessRow = (harness: string, acc: SanAcc): Row => ({
+  harness,
+  rows: acc.rows,
+  clean_rows: acc.clean,
+  forbidden_keys: acc.forbidden,
+  status_over_limit: acc.longStatus,
+  home_paths: acc.homePaths,
+  violations: acc.forbidden + acc.longStatus + acc.homePaths,
+  clean_rate:
+    acc.rows > 0 ? Math.round((10000 * acc.clean) / acc.rows) / 100 : null,
+});
+
+export function assembleSanitizationBundle(rows: Row[]): SanitizationBundle {
+  const total = emptySanAcc();
+  const bySrc = new Map<string, SanAcc>();
+  const byHar = new Map<string, SanAcc>();
+  for (const row of rows) {
+    const source = String(row["source"] ?? "");
+    addSanAcc(total, row);
+    const srcAcc = bySrc.get(source) ?? emptySanAcc();
+    addSanAcc(srcAcc, row);
+    bySrc.set(source, srcAcc);
+    if (source !== "signoz_hook_logs") {
+      const key = String(row["harness"] ?? "") || "unresolved";
+      const harAcc = byHar.get(key) ?? emptySanAcc();
+      addSanAcc(harAcc, row);
+      byHar.set(key, harAcc);
+    }
+  }
+  const bySource: Row[] = [toSourceRow("", total)];
+  for (const src of SOURCE_ORDER) {
+    bySource.push(toSourceRow(src, bySrc.get(src) ?? emptySanAcc()));
+  }
+  const byHarness: Row[] = [...byHar.entries()]
+    .map(([harness, entry]) => toHarnessRow(harness, entry))
+    .toSorted(
+      (a, b) =>
+        Number(b["violations"]) - Number(a["violations"]) ||
+        Number(b["rows"]) - Number(a["rows"]) ||
+        String(a["harness"]).localeCompare(String(b["harness"])),
+    );
+  return { bySource, byHarness };
+}
+
 export const sanitizationRows = (
   query: Query,
   params?: Params,
@@ -205,3 +287,25 @@ export const sanitizationRows = (
         harness: params["harness"] ?? "",
       })
     : query(SANITIZATION, { harness: params?.["harness"] ?? "" });
+
+export async function sanitizationBundle(
+  query: Query,
+  params: Params,
+  options?: { useRollup?: boolean },
+): Promise<SanitizationBundle> {
+  const scoped = {
+    start: params["start"] ?? "",
+    end: params["end"] ?? "",
+    harness: params["harness"] ?? "",
+  };
+  if (options?.useRollup && isWholeUtcDayWindow(scoped)) {
+    return assembleSanitizationBundle(
+      await query(SANITIZATION_ROLLUP_QUERY, scoped),
+    );
+  }
+  const [bySource, byHarness] = await Promise.all([
+    sanitizationRows(query, scoped),
+    query(SANITIZATION_BY_HARNESS, scoped),
+  ]);
+  return { bySource, byHarness };
+}

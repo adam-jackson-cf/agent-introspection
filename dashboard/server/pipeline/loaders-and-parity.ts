@@ -64,6 +64,8 @@ const USAGE_SNAPSHOT_WATERMARK =
   "coalesce((SELECT toDateTime64(last_success_time, 3, 'UTC') - INTERVAL 5 MINUTE FROM system.view_refreshes WHERE database = 'introspection' AND view = 'refresh_usage_events_recent' AND last_success_time > toDateTime('1970-01-02 00:00:00', 'UTC') LIMIT 1), now64(3) - INTERVAL 10 MINUTE)";
 const PARITY_WINDOW_END = `least({end:DateTime64(3, 'UTC')}, now64(3) - INTERVAL 10 MINUTE, ${USAGE_SNAPSHOT_WATERMARK})`;
 const PARITY_WINDOW_START = `greatest({start:DateTime64(3, 'UTC')}, ${PARITY_WINDOW_END} - INTERVAL 7 DAY)`;
+const PARITY_START_NS = `toUInt64(toUnixTimestamp64Nano(toDateTime64(${PARITY_WINDOW_START}, 9, 'UTC')))`;
+const PARITY_END_NS = `toUInt64(toUnixTimestamp64Nano(toDateTime64(${PARITY_WINDOW_END}, 9, 'UTC')))`;
 const PARITY_CTES = `WITH
     raw AS (
         SELECT
@@ -74,6 +76,7 @@ const PARITY_CTES = `WITH
             toFloat64(sum(output)) AS output
         FROM introspection.pipeline_raw_parity
         WHERE ts >= ${PARITY_WINDOW_START} AND ts < ${PARITY_WINDOW_END}
+            AND ts_ns >= ${PARITY_START_NS} AND ts_ns < ${PARITY_END_NS}
         GROUP BY harness
     ),
     facts AS (
@@ -168,6 +171,37 @@ const RECOMBINATION: Record<string, RecombinationSpec> = {
 const measureNames = (measures: string[]) =>
   measures.map((measure) => measure.split(" AS ")[1]!);
 
+export function summarizeLoaders(loaders: readonly Row[]): Row[] {
+  const total = loaders.length;
+  const failing = loaders.filter(
+    (row) => Number(row["stale"] ?? 0) === 1,
+  ).length;
+  return [{ total, failing, ok: total - failing }];
+}
+
+export function summarizeFreshness(freshness: readonly Row[]): Row[] {
+  const sources = freshness.length;
+  const missing_facts = freshness.filter(
+    (row) => Number(row["facts_missing"] ?? 0) === 1,
+  ).length;
+  const max_lag_seconds =
+    sources > 0
+      ? Math.max(...freshness.map((row) => Number(row["lag_seconds"] ?? 0)))
+      : null;
+  return [{ sources, missing_facts, max_lag_seconds }];
+}
+
+export function summarizeParity(parity: readonly Row[]): Row[] {
+  const harnesses = parity.length;
+  const matching = parity.filter((row) => Number(row["ok"] ?? 0) === 1).length;
+  const first = parity[0];
+  const window_label =
+    harnesses > 0 && first
+      ? `${String(first["window_start"] ?? "").slice(0, 16)} → ${String(first["window_end"] ?? "").slice(0, 16)} UTC`
+      : "";
+  return [{ harnesses, matching, window_label }];
+}
+
 export function recombinationQueries(): Record<string, string> {
   const queries: Record<string, string> = {};
   for (const [check, spec] of Object.entries(RECOMBINATION)) {
@@ -175,10 +209,8 @@ export function recombinationQueries(): Record<string, string> {
       spec.timeFilter ??
       `${spec.ts} >= {start:DateTime64(3, 'UTC')} AND ${spec.ts} < {end:DateTime64(3, 'UTC')}`;
     const where = `${timeWhere} AND harness IN ${ENABLED_HARNESSES}`;
-    queries[`${check}:all`] =
-      `SELECT ${spec.measures.join(", ")} FROM ${spec.table} WHERE ${where}`;
-    queries[`${check}:harness`] =
-      `SELECT harness, ${spec.measures.join(", ")} FROM ${spec.table} WHERE ${where} GROUP BY harness`;
+    queries[`recomb:${check}`] =
+      `SELECT harness, ${spec.measures.join(", ")} FROM ${spec.table} WHERE ${where} GROUP BY ROLLUP(harness)`;
   }
   return queries;
 }
@@ -186,15 +218,36 @@ export function recombinationQueries(): Record<string, string> {
 const sumMeasure = (grouped: Row[], name: string): number =>
   grouped.reduce((total, row) => total + Number(row[name] ?? 0), 0);
 
+function splitRecombResult(
+  results: Record<string, Row[]>,
+  errors: Record<string, string>,
+  check: string,
+): { all: Row[]; grouped: Row[] } | null {
+  const rollupKey = `recomb:${check}`;
+  if (rollupKey in errors) return null;
+  if (rollupKey in results) {
+    const rows = results[rollupKey] ?? [];
+    return {
+      all: rows.filter((row) => String(row["harness"] ?? "") === ""),
+      grouped: rows.filter((row) => String(row["harness"] ?? "") !== ""),
+    };
+  }
+  if (`${check}:all` in errors || `${check}:harness` in errors) return null;
+  return {
+    all: results[`${check}:all`] ?? [],
+    grouped: results[`${check}:harness`] ?? [],
+  };
+}
+
 export function recombine(
   results: Record<string, Row[]>,
   errors: Record<string, string> = {},
 ): Row[] {
   const rows: Row[] = [];
   for (const [check, spec] of Object.entries(RECOMBINATION)) {
-    if (`${check}:all` in errors || `${check}:harness` in errors) continue;
-    const all = results[`${check}:all`] ?? [];
-    const grouped = results[`${check}:harness`] ?? [];
+    const split = splitRecombResult(results, errors, check);
+    if (!split) continue;
+    const { all, grouped } = split;
     for (const name of measureNames(spec.measures)) {
       const direct = Number(all[0]?.[name] ?? 0);
       const summed = sumMeasure(grouped, name);

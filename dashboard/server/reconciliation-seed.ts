@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { installStatements, splitStatements } from "../../packages/facts/store";
-import type { Row } from "../src/contracts";
-import type { Query } from "./clickhouse";
+import { CLIENT_CONCURRENCY, clickhouse, type Query } from "./clickhouse";
 
 export const CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE";
 const REPO_ROOT = resolve(import.meta.dir, "../..");
@@ -44,46 +43,47 @@ export async function execClickhouse(
   return out;
 }
 
-export const budgetedQuery: Query = async (sql, params = {}) => {
-  const url = new URL("http://127.0.0.1:8123/");
-  url.searchParams.set("readonly", "2");
-  url.searchParams.set("default_format", "JSON");
-  url.searchParams.set("output_format_json_quote_64bit_integers", "0");
-  url.searchParams.set("max_threads", "2");
-  url.searchParams.set("max_block_size", "8192");
-  url.searchParams.set("max_memory_usage", "268435456");
-  url.searchParams.set("max_bytes_before_external_group_by", "134217728");
-  url.searchParams.set("max_bytes_before_external_sort", "134217728");
-  url.searchParams.set("max_execution_time", "10");
-  url.searchParams.set("optimize_aggregation_in_order", "1");
-  for (const [k, v] of Object.entries(params))
-    url.searchParams.set(`param_${k}`, v);
-  const proc = Bun.spawn(
-    [
-      "docker",
-      "exec",
-      clickhouseContainer(),
-      "wget",
-      "-qO-",
-      "--content-on-error",
-      "--post-data",
-      sql,
-      url.toString(),
-    ],
-    { stdout: "pipe", stderr: "pipe", timeout: 60_000 },
-  );
-  const [out, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  if (code !== 0) {
-    throw new Error(
-      out.trim() || stderr.trim() || `clickhouse http exit ${code}`,
-    );
-  }
-  return (JSON.parse(out) as { data: Row[] }).data;
+const BUDGETED_QUERY_SETTINGS: Record<string, string> = {
+  max_block_size: "8192",
+  max_memory_usage: "268435456",
+  max_bytes_before_external_group_by: "134217728",
+  max_bytes_before_external_sort: "134217728",
+  max_execution_time: "10",
 };
+
+export const budgetedQuery: Query = clickhouse(
+  "http://127.0.0.1:8123/",
+  async (input, init) => {
+    const proc = Bun.spawn(
+      [
+        "docker",
+        "exec",
+        clickhouseContainer(),
+        "wget",
+        "-qO-",
+        "--content-on-error",
+        "--post-data",
+        String(init?.body ?? ""),
+        input.toString(),
+      ],
+      { stdout: "pipe", stderr: "pipe", timeout: 60_000 },
+    );
+    const [out, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]);
+    return new Response(
+      code === 0
+        ? out
+        : out.trim() || stderr.trim() || `clickhouse http exit ${code}`,
+      { status: code === 0 ? 200 : 500 },
+    );
+  },
+  undefined,
+  CLIENT_CONCURRENCY,
+  BUDGETED_QUERY_SETTINGS,
+);
 
 export async function installFactsSchema(): Promise<void> {
   await execClickhouse("DROP DATABASE IF EXISTS introspection SYNC");

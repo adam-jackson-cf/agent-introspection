@@ -1,14 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { FacetsResponse, Filters, Registry } from "./contracts";
 import {
-  isHarness,
-  type FacetsResponse,
-  type Filters,
-  type Registry,
-  type SessionResponse,
-  type ViewResponse,
-} from "./contracts";
-import {
-  apiQuery,
   clampFiltersForView,
   getJson,
   isFacetsResponse,
@@ -16,10 +8,20 @@ import {
   isViewResponse,
   readFilters,
 } from "./app-state";
+import {
+  fallbackView,
+  matchingSession,
+  matchingView,
+  readClientCache,
+  requestUrl,
+  writeClientCache,
+  type AppResponse,
+  type CachedAppResponse,
+} from "./app-data-cache";
 import { readLocation, type Location } from "./routes";
 import { notifyUrlSync } from "./navigation/arrival-focus";
 
-type AppResponse = ViewResponse | SessionResponse;
+export { fallbackView, matchingSession, matchingView, requestUrl };
 
 export function useRouting() {
   const [location, setLocation] = useState<Location>(readLocation);
@@ -48,78 +50,7 @@ export function useRouting() {
   return { location, filters, navigate, navSeq };
 }
 
-export const requestUrl = (
-  location: Location,
-  filters: Filters,
-  refresh = false,
-) => {
-  if (location.kind === "view") {
-    const query = apiQuery(filters);
-    if (refresh) query.set("refresh", "1");
-    return `/api/view?view=${location.view.id}&${query}`;
-  }
-  if (location.kind === "session") {
-    const harness = location.harness.trim();
-    const session = location.session.trim();
-    if (!harness || !session || !isHarness(harness)) return null;
-    const query = new URLSearchParams({
-      harness,
-      session,
-    });
-    if (refresh) query.set("refresh", "1");
-    return `/api/session?${query}`;
-  }
-  return null;
-};
-
 const isAbort = (error: Error) => error.name === "AbortError";
-
-const filterKey = (filters: Filters): string =>
-  [
-    filters.start,
-    filters.end,
-    filters.harness,
-    filters.project_bucket ?? "",
-    filters.bucket_class ?? "",
-    filters.include_unattributed ? "1" : "0",
-    filters.window_mode ?? "calendar",
-    filters.hygiene ?? "",
-  ].join("\0");
-
-const sameFilters = (a: Filters, b: Filters) => filterKey(a) === filterKey(b);
-
-export const matchingView = (
-  location: Location,
-  response: AppResponse | null,
-  filters: Filters,
-) =>
-  location.kind === "view" &&
-  response &&
-  "view" in response &&
-  response.view === location.view.id &&
-  sameFilters(response.filters, filters)
-    ? response
-    : null;
-
-export const fallbackView = (
-  location: Location,
-  response: AppResponse | null,
-  filters: Filters,
-  failure: string,
-): ViewResponse | null =>
-  failure ? matchingView(location, response, filters) : null;
-
-export const matchingSession = (
-  location: Location,
-  response: AppResponse | null,
-) =>
-  location.kind === "session" &&
-  response &&
-  "session" in response &&
-  response.harness === location.harness &&
-  response.session === location.session
-    ? response
-    : null;
 
 export const visibleFailure = (registryFailure: string, viewFailure: string) =>
   registryFailure || viewFailure;
@@ -264,38 +195,61 @@ export function useAppData(location: Location, filters: Filters) {
   const [response, setResponse] = useState<AppResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [viewFailure, setFailure] = useState("");
+  const [refreshToken, setRefreshToken] = useState(0);
+  const lastRefreshToken = useRef(0);
   const sequence = useRef(0);
   const pendingCacheBust = useRef(false);
+  const clientCache = useRef<Map<string, CachedAppResponse>>(new Map());
   const { registry, registryFailure, reload: reloadRegistry } = useRegistry();
   const { facets, facetsError, reloadFacets } = useFacets();
   const failure = visibleFailure(registryFailure, viewFailure);
   const elapsedSeconds = useElapsed(loading);
+
+  const locationKind = location.kind;
+  const targetUrl = requestUrl(location, filters, false);
 
   const load = useCallback(
     (bustCache = false) => {
       const abort = new AbortController();
       const request = ++sequence.current;
       let timedOut = false;
+      const shouldBust = bustCache || pendingCacheBust.current;
+      pendingCacheBust.current = false;
+      if (!targetUrl) {
+        setLoading(false);
+        return () => abort.abort();
+      }
+      if (!shouldBust) {
+        const cached = readClientCache(
+          clientCache.current,
+          targetUrl,
+          Date.now(),
+        );
+        if (cached) {
+          setResponse(cached);
+          setFailure("");
+          setLoading(false);
+          markViewReady();
+          return () => abort.abort();
+        }
+      } else {
+        clientCache.current.delete(targetUrl);
+      }
       const timer = setTimeout(() => {
         timedOut = true;
         abort.abort();
       }, REQUEST_TIMEOUT_MS);
-      const shouldBust = bustCache || pendingCacheBust.current;
-      pendingCacheBust.current = false;
       setLoading(true);
       setFailure("");
-      const url = requestUrl(location, filters, shouldBust);
-      if (!url) {
-        clearTimeout(timer);
-        setLoading(false);
-        return () => abort.abort();
-      }
-      getJson(url, abort.signal)
+      const fetchUrl = shouldBust ? `${targetUrl}&refresh=1` : targetUrl;
+      getJson(fetchUrl, abort.signal)
         .then((body) => {
-          if (location.kind === "view" && !isViewResponse(body))
+          if (locationKind === "view" && !isViewResponse(body))
             throw new Error("The view response is malformed.");
           if (request === sequence.current) {
-            setResponse(body as AppResponse);
+            const typed = body as AppResponse;
+            writeClientCache(clientCache.current, targetUrl, typed, Date.now());
+            setResponse(typed);
             markViewReady();
           }
         })
@@ -310,9 +264,13 @@ export function useAppData(location: Location, filters: Filters) {
         });
       return () => abort.abort();
     },
-    [filters, location],
+    [locationKind, targetUrl],
   );
-  useEffect(() => load(), [load]);
+  useEffect(() => {
+    const bust = refreshToken !== lastRefreshToken.current;
+    lastRefreshToken.current = refreshToken;
+    return load(bust);
+  }, [load, refreshToken]);
 
   const viewResponse = matchingView(location, response, filters);
   const sessionResponse = matchingSession(location, response);
@@ -324,8 +282,8 @@ export function useAppData(location: Location, filters: Filters) {
   const refresh = useCallback(() => {
     reloadRegistry();
     reloadFacets();
-    return load(true);
-  }, [reloadRegistry, reloadFacets, load]);
+    setRefreshToken((token) => token + 1);
+  }, [reloadRegistry, reloadFacets]);
   return {
     registry,
     facets,

@@ -1,3 +1,20 @@
+CREATE OR REPLACE VIEW introspection.hook_rows AS
+SELECT
+    multiIf(
+        h.producer = 'omp', 'oh-my-pi',
+        h.producer = 'claude-code', 'claude-code',
+        coalesce(c.codex_harness, '')
+    ) AS harness,
+    h.occurred_at AS ts,
+    h.producer AS producer,
+    h.session_id AS session_id,
+    h.event_type AS event_type,
+    h.attrs_string AS attrs_string,
+    h.attrs_number AS attrs_number
+FROM introspection.hook_events AS h FINAL
+LEFT JOIN introspection.codex_session_harnesses_cache AS c
+    ON h.producer = 'codex' AND c.session_id = h.session_id;
+
 CREATE OR REPLACE VIEW introspection.instruction_loads AS
 SELECT
     l.harness AS harness,
@@ -297,7 +314,7 @@ WITH
             child_session_id,
             parent_session_id,
             spawn_ts
-        FROM introspection.codex_spawn_sessions
+        FROM introspection.codex_spawn_sessions_cache
     ),
     codex_chains AS (
         SELECT
@@ -566,7 +583,7 @@ WITH
             child_session_id,
             parent_session_id,
             spawn_ts
-        FROM introspection.codex_spawn_sessions
+        FROM introspection.codex_spawn_sessions_cache
         WHERE harness != 'antigravity-cli'
     ),
     codex_del_events AS (

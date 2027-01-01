@@ -77,58 +77,7 @@ export const harnessOrderRank = (value: unknown): number => {
   return idx === -1 ? HARNESSES.length : idx;
 };
 
-const LOADER_VIEW_LABELS: Record<string, string> = {
-  load_hook_events: "Load hook events",
-  load_logs: "Load logs",
-  load_spans: "Load spans",
-  refresh_daily_anchor_rollups_history: "Daily anchor rollups (history)",
-  refresh_daily_anchor_rollups_today: "Daily anchor rollups (today)",
-  refresh_delegation_topology_history: "Delegation topology (history)",
-  refresh_delegation_topology_recent: "Delegation topology (recent)",
-  refresh_hook_executions_history: "Hook executions (history)",
-  refresh_hook_executions_recent: "Hook executions (recent)",
-  refresh_model_call_attempts_history: "Model call attempts (history)",
-  refresh_model_call_attempts_recent: "Model call attempts (recent)",
-  refresh_model_calls_history: "Model calls (history)",
-  refresh_model_calls_recent: "Model calls (recent)",
-  refresh_task_diagnostics_history: "Task diagnostics (history)",
-  refresh_task_diagnostics_recent: "Task diagnostics (recent)",
-  refresh_task_outcomes_history: "Task outcomes (history)",
-  refresh_task_outcomes_recent: "Task outcomes (recent)",
-  refresh_tool_calls_history: "Tool calls (history)",
-  refresh_tool_calls_recent: "Tool calls (recent)",
-  refresh_usage_events_history: "Usage events (history)",
-  refresh_usage_events_recent: "Usage events (recent)",
-  refresh_user_signals_history: "User signals (history)",
-  refresh_user_signals_recent: "User signals (recent)",
-  refresh_sidecar_judges: "Sidecar judges",
-};
-
-export const humanLoaderView = (value: unknown): string => {
-  const raw = String(value ?? "").trim();
-  if (!raw) return "—";
-  if (raw in LOADER_VIEW_LABELS) return LOADER_VIEW_LABELS[raw]!;
-  const scoped = raw.match(/^refresh_(.+)_(history|recent|today)$/);
-  if (scoped) {
-    return `${sentenceCase(scoped[1]!)} (${scoped[2]})`;
-  }
-  return sentenceCase(raw);
-};
-
-const SCHEDULE_LABELS: Record<string, string> = {
-  Scheduled: "Scheduled",
-  Running: "Running",
-  WaitingForDependencies: "Waiting for dependencies",
-  Disabled: "Disabled",
-  WaitingToRetry: "Waiting to retry",
-};
-
-export const humanScheduleState = (value: unknown): string => {
-  const raw = String(value ?? "").trim();
-  if (!raw) return "—";
-  if (raw in SCHEDULE_LABELS) return SCHEDULE_LABELS[raw]!;
-  return sentenceCase(raw.replace(/([a-z])([A-Z])/g, "$1 $2"));
-};
+export { humanLoaderView } from "./labels";
 
 export const fmtPreciseTokens = (value: number): string => {
   const abs = Math.abs(value);

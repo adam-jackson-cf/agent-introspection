@@ -1,5 +1,5 @@
 import { type Harness, type Registry } from "../../src/contracts";
-import { HARNESS_FILTER, inWindow } from "../views/sql-base";
+import { ENABLED_HARNESSES, HARNESS_FILTER, inWindow } from "../views/sql-base";
 import { START } from "./coverage";
 
 export {
@@ -20,6 +20,17 @@ export const DAILY_ROWS = `SELECT toString(toDate(ts)) AS day, harness, count() 
     WHERE ts >= ${START} AND ts < {end:DateTime64(3, 'UTC')}
         AND (${HARNESS_FILTER} OR (harness = '' AND {harness:String} = ''))
 ) GROUP BY day, harness ORDER BY day, harness`;
+
+export const DAILY_ROWS_ROLLUP = `SELECT toString(date) AS day, harness, toUInt64(sum(rows)) AS n
+FROM introspection.daily_ingest_counts FINAL
+WHERE date >= toDate(${START})
+    AND date <= toDate({end:DateTime64(3, 'UTC')} - INTERVAL 1 SECOND)
+    AND (
+        (harness IN ${ENABLED_HARNESSES} AND ({harness:String} = '' OR harness = {harness:String}))
+        OR (harness = '' AND {harness:String} = '')
+    )
+GROUP BY day, harness
+ORDER BY day, harness`;
 
 export const HOST_PARITY = `SELECT
     harness,
@@ -133,7 +144,7 @@ export const USAGE_TO_TASK_PARITY = `WITH
             count() AS tasks,
             uniqExact(session_id) AS task_sessions,
             toUInt64(sum(greatest(0.0, toFloat64(input_tokens)) + greatest(0.0, toFloat64(output_tokens)))) AS task_tokens
-        FROM introspection.task_diagnostics_snapshot FINAL
+        FROM introspection.task_diagnostics_snapshot
         WHERE ${inWindow("start_ts")}
         GROUP BY harness
     )

@@ -21,7 +21,7 @@ import {
 import { renderViewSql } from "./schema-snapshots";
 
 const SESSION_BUCKETS_REF_RE = new RegExp(
-  `\\b${DATABASE}\\.session_buckets\\b`,
+  `\\b${DATABASE}\\.session_buckets(?:_cache)?\\b`,
   "g",
 );
 

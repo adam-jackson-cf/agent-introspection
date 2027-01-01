@@ -116,6 +116,7 @@ describe("facts DDL, snapshots, rollups, and backup SQL builders", () => {
       /\bREFRESH\b[^\n;]*\bOFFSET\s+0\s+(?:SECOND|MINUTE|HOUR|DAY)\b/i;
     for (const stmt of [
       ...storeMod.sessionBucketsCacheStatements(),
+      ...storeMod.derivedCacheStatements(),
       ...storeMod.loaderStatements(),
       ...storeMod.SNAPSHOTS.flatMap((s) => storeMod.snapshotStatements(s)),
       ...storeMod.rollupStatements(),
@@ -124,6 +125,14 @@ describe("facts DDL, snapshots, rollups, and backup SQL builders", () => {
     ]) {
       expect(stmt).not.toMatch(zeroOffsetRe);
     }
+    expect(storeMod.derivedCacheStatements().join("\n")).toContain(
+      "codex_session_harnesses_cache",
+    );
+    expect(storeMod.derivedCacheStatements().join("\n")).toContain(
+      "codex_spawn_sessions_cache",
+    );
+    expect(installStmts.join("\n")).toContain("daily_route_counts");
+    expect(installStmts.join("\n")).toContain("daily_pipeline_sanitization");
     expect(storeMod.sweepSchedule(0)).toBe("EVERY 1 HOUR");
     expect(storeMod.sweepSchedule(9)).toBe("EVERY 1 HOUR OFFSET 9 MINUTE");
     expect(() => storeMod.sweepSchedule(-1)).toThrow(RangeError);
@@ -133,6 +142,17 @@ describe("facts DDL, snapshots, rollups, and backup SQL builders", () => {
     expect(plan.length).toBeGreaterThan(10);
     expect(known).toContain("load_spans");
     expect(known).toContain("refresh_usage_events_recent");
+    expect(known).toContain("refresh_codex_session_harnesses");
+    expect(known).toContain("refresh_codex_spawn_sessions");
+    expect(known).toContain("refresh_instruction_events_recent");
+    expect(known).toContain("refresh_daily_route_counts_recent");
+    const planIndex = new Map(plan.map(([name], idx) => [name, idx]));
+    for (const [name, deps] of plan) {
+      for (const dep of deps) {
+        expect(planIndex.has(dep)).toBe(true);
+        expect(planIndex.get(dep)!).toBeLessThan(planIndex.get(name)!);
+      }
+    }
 
     const cutoff = new Date("2026-01-15T12:30:00Z");
     const exports = backupMod.BACKUP_TABLES.map((t) =>
@@ -143,6 +163,65 @@ describe("facts DDL, snapshots, rollups, and backup SQL builders", () => {
     expect(backupMod.historyBoundsQuery()).toContain("oldest_ts");
     expect(backupMod.protectedCountsQuery(cutoff)).toContain(
       "2026-01-15 12:30:00",
+    );
+  });
+
+  it("upstreams 3 GiB/5 GiB refresher memory limits, 1.5 GiB spill, and session_buckets_cache joins", () => {
+    const sbCacheDdl = storeMod.sessionBucketsCacheStatements().join("\n");
+    expect(sbCacheDdl).toContain("max_memory_usage = 3221225472");
+    expect(sbCacheDdl).toContain(
+      "max_bytes_before_external_group_by = 1610612736",
+    );
+    expect(sbCacheDdl).toContain("max_bytes_before_external_sort = 1610612736");
+
+    for (const viewName of [
+      "task_outcomes",
+      "tool_calls",
+      "task_diagnostics",
+    ] as const) {
+      const snap = storeMod.SNAPSHOTS.find((s) => s.view === viewName)!;
+      const snapDdl = storeMod.snapshotStatements(snap).join("\n");
+      expect(snapDdl).toContain("max_memory_usage = 5368709120");
+      expect(snapDdl).toContain(
+        "max_bytes_before_external_group_by = 1610612736",
+      );
+      expect(snapDdl).toContain("introspection.refresh_session_buckets");
+    }
+    expect(storeMod.rollupStatements().join("\n")).toContain(
+      "max_memory_usage = 5368709120",
+    );
+    expect(storeMod.renderViewSql("003_views.sql")).toContain(
+      "LEFT JOIN introspection.session_buckets_cache AS sb",
+    );
+    expect(storeMod.renderViewSql("003_views.sql")).toContain(
+      "FROM introspection.session_buckets_cache",
+    );
+    expect(storeMod.renderViewSql("005_diagnostics.sql")).toContain(
+      "LEFT JOIN introspection.session_buckets_cache AS psb",
+    );
+    expect(storeMod.rollupArchiveSourceViewSql("task_outcomes")).toContain(
+      "introspection.session_buckets_archive",
+    );
+    expect(storeMod.rollupArchiveSourceViewSql("tool_calls")).toContain(
+      "introspection.session_buckets_archive",
+    );
+    expect(storeMod.rollupArchiveDiagnosticsViewSql()).toContain(
+      "introspection.session_buckets_archive",
+    );
+    const installSql = storeMod.installStatements(["claude-code"]).join("\n");
+    expect(
+      installSql.indexOf("CREATE TABLE introspection.session_buckets_cache"),
+    ).toBeLessThan(
+      installSql.indexOf("CREATE OR REPLACE VIEW introspection.task_outcomes"),
+    );
+    expect(
+      installSql.indexOf(
+        "CREATE MATERIALIZED VIEW introspection.refresh_session_buckets",
+      ),
+    ).toBeLessThan(
+      installSql.indexOf(
+        "CREATE MATERIALIZED VIEW introspection.refresh_task_outcomes_history",
+      ),
     );
   });
 });

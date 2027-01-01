@@ -212,7 +212,7 @@ LIMIT 40`,
             d.task_id AS task_id,
             d.project_bucket AS project_bucket,
             d.bucket_class AS bucket_class
-        FROM ${TASK_DIAGNOSTICS_TABLE} AS d FINAL
+        FROM ${TASK_DIAGNOSTICS_TABLE} AS d
         WHERE d.start_ts >= greatest(${START}, now64(3) - INTERVAL ${SNAPSHOT_DAYS} DAY)
             AND d.start_ts < ${END}
             AND d.is_subagent = 0

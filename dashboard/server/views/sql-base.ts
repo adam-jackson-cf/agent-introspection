@@ -17,10 +17,14 @@ export const MODEL_CALL_ATTEMPTS_TABLE =
   "introspection.model_call_attempts_snapshot";
 export const TASK_DIAGNOSTICS_TABLE = "introspection.task_diagnostics_snapshot";
 export const DAILY_ANCHOR_ROLLUPS_TABLE = "introspection.daily_anchor_rollups";
-export const HOOK_EXECUTIONS_TABLE = "introspection.hook_executions";
-export const DELEGATION_EVENTS_TABLE = "introspection.delegation_events";
+export const HOOK_EXECUTIONS_TABLE = "introspection.hook_executions_snapshot";
+export const DELEGATION_EVENTS_TABLE =
+  "introspection.delegation_events_snapshot";
+export const INSTRUCTION_EVENTS_TABLE =
+  "introspection.instruction_events_snapshot";
 export const PROBE_RUNS_TABLE = "introspection.probe_runs";
-export const CODEX_SPAWN_SESSIONS_TABLE = "introspection.codex_spawn_sessions";
+export const CODEX_SPAWN_SESSIONS_TABLE =
+  "introspection.codex_spawn_sessions_cache";
 export const SAFETY_EVENTS_TABLE = "introspection.safety_events_snapshot";
 
 export const probeExecError = (alias = ""): string => {

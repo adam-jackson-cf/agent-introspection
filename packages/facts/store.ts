@@ -49,6 +49,7 @@ export {
   type LocalCommandRunner,
   type SqlRunner,
 } from "../core/clickhouse";
+export * from "./rollups-pipeline";
 export * from "./registry";
 export * from "./rollups";
 export * from "./schema";

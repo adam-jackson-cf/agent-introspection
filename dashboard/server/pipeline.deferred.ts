@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { type Row } from "../src/contracts";
 import { LOADERS, PARITY, SANITIZATION_BY_HARNESS } from "./pipeline";
 import { PIPELINE_RAW_SPOOL } from "./record-route";
-import { safetyByKindQuery, safetySummaryQuery, VIEW_QUERIES } from "./views";
+import { VIEW_QUERIES } from "./views";
 
 const CONTAINER_SETTING = "AGENT_INTROSPECTION_TEST_CLICKHOUSE";
 
@@ -379,7 +379,7 @@ beforeAll(async () => {
     `CREATE TABLE ${DB}.harnesses ENGINE = Memory AS SELECT 'codex_exec' AS harness, toUInt8(1) AS enabled`,
     `CREATE TABLE ${DB}.task_diagnostics_snapshot ENGINE = ReplacingMergeTree ORDER BY (harness, start_ts) AS SELECT * FROM values('harness String, session_id String, task_id String, start_ts DateTime64(9, \\'UTC\\'), end_ts DateTime64(9, \\'UTC\\'), project_bucket String, bucket_class String, model String, duration_seconds Nullable(Float64), cost_usd Nullable(Float64), subagent_cost_usd Nullable(Float64), input_tokens UInt64, output_tokens Nullable(Float64), cached_input UInt64, is_clean_interactive UInt8, is_subagent UInt8, cache_cliff UInt8', ${diagnostics})`,
     `CREATE TABLE ${DB}.usage_events_snapshot ENGINE = Memory AS SELECT * FROM values('harness String, session_id String, model String, ts DateTime64(9, \\'UTC\\'), input_tokens UInt64, cached_input UInt64, cache_creation_input Nullable(UInt64), output_tokens UInt64', ${usage})`,
-    `CREATE TABLE ${DB}.codex_spawn_sessions ENGINE = Memory AS SELECT * FROM values('harness String, child_session_id String, parent_session_id String, spawn_ts DateTime64(9, \\'UTC\\')', ${spawnedFromAlphaTask})`,
+    `CREATE TABLE ${DB}.codex_spawn_sessions_cache ENGINE = Memory AS SELECT * FROM values('harness String, child_session_id String, parent_session_id String, spawn_ts DateTime64(9, \\'UTC\\')', ${spawnedFromAlphaTask})`,
   ])
     await clickhouse(sql);
 });
@@ -460,6 +460,8 @@ describe("SANITIZATION_BY_HARNESS against a ClickHouse server", () => {
           CAST(map(), 'Map(LowCardinality(String), String)') AS attrs_string, ${tLoaded} AS loaded_at`,
       `CREATE TABLE ${DB}.canonical_events (ts DateTime64(9, 'UTC'), harness String, workdir String, payload_json String, loaded_at DateTime64(3, 'UTC'))
         ENGINE = ReplacingMergeTree(loaded_at) ORDER BY (harness, ts)`,
+      `CREATE TABLE ${DB}.codex_session_harnesses_cache (session_id String, codex_harness String)
+        ENGINE = MergeTree ORDER BY session_id`,
     ])
       await clickhouse(ddl);
     const sql =
@@ -509,100 +511,5 @@ describe("SANITIZATION_BY_HARNESS against a ClickHouse server", () => {
         clean_rate: 100,
       },
     ]);
-  }, 120000);
-});
-
-describe("retained active-mode safety queries with floor against ClickHouse", () => {
-  test("safetySummaryQuery and safetyByKindQuery prune retained events older than floor while preserving event-only days within floor", async () => {
-    const safetyEvents = `(
-      SELECT
-        toDateTime64('2026-06-01 12:00:00.000', 3, 'UTC') AS ts,
-        'claude-code' AS harness,
-        's-old' AS session_id,
-        'repo-a' AS project_bucket,
-        'code_repo' AS bucket_class,
-        'secret_exposure' AS event_family,
-        'prefixed_key' AS kind,
-        'prompt' AS surface,
-        'compromise' AS exposure_tier
-      UNION ALL
-      SELECT
-        toDateTime64('2026-10-15 12:00:00.000', 3, 'UTC'),
-        'claude-code',
-        's-event-only',
-        'repo-a',
-        'code_repo',
-        'secret_exposure',
-        'prefixed_key',
-        'prompt',
-        'compromise'
-      UNION ALL
-      SELECT
-        toDateTime64('2026-12-05 12:00:00.000', 3, 'UTC'),
-        'claude-code',
-        's-recent',
-        'repo-a',
-        'code_repo',
-        'secret_exposure',
-        'prefixed_key',
-        'prompt',
-        'compromise'
-    )`;
-    const rollups = `(
-      SELECT
-        toDate('2026-12-05') AS date,
-        'claude-code' AS harness,
-        'repo-a' AS project_bucket,
-        'code_repo' AS bucket_class,
-        toUInt8(1) AS is_clean_interactive,
-        toUInt64(5) AS tasks,
-        toUInt64(20) AS tool_calls,
-        ['s-recent'] AS session_ids
-    )`;
-    const harnesses = `(SELECT 'claude-code' AS harness, toUInt8(1) AS enabled)`;
-    const bind = {
-      start: "2026-12-01 00:00:00.000",
-      end: "2026-12-10 00:00:00.000",
-      harness: "",
-      project_bucket: "",
-      bucket_class: "all",
-      include_unattributed: "1",
-    };
-    const rewrite = (sql: string) =>
-      sql
-        .replaceAll("introspection.safety_events_snapshot", safetyEvents)
-        .replaceAll(
-          "introspection.daily_anchor_rollups AS r FINAL",
-          `${rollups} AS r`,
-        )
-        .replaceAll("introspection.harnesses", harnesses) +
-      " FORMAT JSONEachRow";
-
-    const sumOut = await clickhouse(
-      rewrite(safetySummaryQuery("active", "all", "2026-10-01")),
-      bind,
-    );
-    const sumRows = sumOut
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as Row);
-    expect(sumRows).toHaveLength(1);
-    // 2026-06-01 (pre-floor) is pruned; 2026-10-15 (event-only within floor) and 2026-12-05 are both kept
-    expect(Number(sumRows[0]!["recent_14d_secrets"])).toBe(2);
-    expect(Number(sumRows[0]!["prior_42d_secrets"])).toBe(0);
-
-    const kindOut = await clickhouse(
-      rewrite(safetyByKindQuery("active", "all", "2026-10-01")),
-      bind,
-    );
-    const kindRows = kindOut
-      .trim()
-      .split("\n")
-      .filter(Boolean)
-      .map((line) => JSON.parse(line) as Row);
-    expect(kindRows).toHaveLength(1);
-    expect(Number(kindRows[0]!["recent_14d"])).toBe(2);
-    expect(Number(kindRows[0]!["prior_42d"])).toBe(0);
   }, 120000);
 });

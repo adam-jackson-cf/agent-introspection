@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Filters, Registry, Row } from "../../contracts";
 import { ViewContext, type ViewContextValue } from "../../components";
+import { humanLabel } from "../../format";
 import { Pipeline } from ".";
 import {
   coverageHref,
@@ -28,7 +29,6 @@ import {
   fmtPreciseTokens,
   humanizeHarnessList,
   humanLoaderView,
-  humanScheduleState,
   summarizeLoaderIssues,
 } from "./model";
 
@@ -162,7 +162,7 @@ describe("Pipeline & Coverage UX helpers", () => {
     expect(humanLoaderView("refresh_task_outcomes_history")).toBe(
       "Task outcomes (history)",
     );
-    expect(humanScheduleState("WaitingForDependencies")).toBe(
+    expect(humanLabel("WaitingForDependencies")).toBe(
       "Waiting for dependencies",
     );
     expect(fmtPreciseTokens(2_948_100_000)).toBe("2.95B");

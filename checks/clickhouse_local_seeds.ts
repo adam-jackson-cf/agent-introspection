@@ -263,6 +263,8 @@ export function buildSeedStatements(now: Date = new Date()): string[] {
     jsonInsert("logs", logRows(nowIso)),
     ...auxInserts(nowIso, nowMs),
     "INSERT INTO introspection.session_buckets_cache SELECT * FROM introspection.session_buckets",
+    "INSERT INTO introspection.codex_session_harnesses_cache SELECT * FROM introspection.codex_session_harnesses",
+    "INSERT INTO introspection.codex_spawn_sessions_cache SELECT * FROM introspection.codex_spawn_sessions",
   ];
   const primarySnaps = SNAPSHOTS.filter((s) => upstreamViews(s).length === 0);
   const compositeSnaps = SNAPSHOTS.filter((s) => upstreamViews(s).length > 0);
@@ -271,6 +273,52 @@ export function buildSeedStatements(now: Date = new Date()): string[] {
       `INSERT INTO introspection.${snap.view}_recent SELECT * FROM introspection.${snap.view}`,
     );
   }
+  const today = formatUtcDate(now);
   statements.push(jsonInsert("daily_anchor_rollups", rollupRows(now)));
+  statements.push(
+    jsonInsert(
+      "daily_route_counts",
+      SMOKE_HARNESSES.map((harness) => ({
+        date: today,
+        source: "logs",
+        route: "tool_result",
+        harness,
+        total_rows: 2,
+        unexplained_rows: 0,
+      })),
+    ),
+    jsonInsert(
+      "daily_ingest_counts",
+      SMOKE_HARNESSES.map((harness) => ({
+        date: today,
+        source: "logs",
+        harness,
+        rows: 2,
+      })),
+    ),
+    jsonInsert("daily_unrouted_counts", [
+      {
+        date: today,
+        source: "logs",
+        harness: "claude-code",
+        name: "smoke.unrouted",
+        rows: 1,
+        last_seen: nowMs,
+      },
+    ]),
+    jsonInsert(
+      "daily_pipeline_sanitization",
+      SMOKE_HARNESSES.map((harness) => ({
+        date: today,
+        source: "logs",
+        harness,
+        rows: 2,
+        clean_rows: 2,
+        forbidden_keys: 0,
+        long_status: 0,
+        home_paths: 0,
+      })),
+    ),
+  );
   return statements;
 }

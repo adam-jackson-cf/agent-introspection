@@ -90,7 +90,7 @@ session_meta AS (
     SELECT harness, session_id,
         argMax(project_bucket, start_ts) AS latest_project_bucket,
         toUInt64(countIf(cache_cliff = 1)) AS cache_cliffs
-    FROM ${TASK_DIAGNOSTICS_TABLE} FINAL
+    FROM ${TASK_DIAGNOSTICS_TABLE}
     WHERE ${inWindow("start_ts")} AND ${bucketScope()} AND ${cleanInteractiveScope()} AND is_subagent = 0 AND session_id != ''
     GROUP BY harness, session_id
 )

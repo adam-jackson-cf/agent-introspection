@@ -1,3 +1,7 @@
+import {
+  unroutedBranchSql,
+  type PipelineSourceKey,
+} from "../../../packages/facts/rollups-pipeline";
 import { type Registry, type RouteSource, type Row } from "../../src/contracts";
 import { type Query } from "../clickhouse";
 
@@ -25,44 +29,24 @@ export const SOURCE_RELATION: Record<RouteSource, string> = {
   logs: "introspection.logs FINAL",
   hooks: "introspection.hook_rows",
 };
-const NAME_COLUMN: Record<RouteSource, string> = {
-  spans: "name",
-  logs: "event_name",
-  hooks: "event_type",
-};
 
-export const strayCondition = (
-  registry: Registry,
-  source: RouteSource,
-): string => {
-  const strays = registry.strays.filter((stray) => stray.source === source);
-  return strays.length === 0
-    ? "0"
-    : strays
-        .map((stray) => `(harness = '${stray.harness}' AND (${stray.match}))`)
-        .join(" OR ");
-};
-
-const unroutedParts = (registry: Registry) =>
-  SOURCES.map((source) => {
-    const claimed = registry.routes
-      .filter((route) => route.source === source)
-      .map((route) => `(harness = '${route.harness}' AND (${route.match}))`);
-    return `SELECT '${source}' AS source, harness, toString(${NAME_COLUMN[source]}) AS name, count() AS n,
+const LIVE_UNROUTED_PROJECTION = (
+  source: PipelineSourceKey,
+  nameColumn: string,
+) => ({
+  select: `'${source}' AS source, harness, toString(${nameColumn}) AS name, count() AS n,
     toString(max(ts)) AS last_seen,
-    toUInt8(max(ts) >= now64(3) - INTERVAL 7 DAY) AS active_7d
-FROM ${SOURCE_RELATION[source]}
-WHERE ${WINDOW} AND ${SELECTED} AND NOT (${claimed.join(" OR ") || "0"}) AND NOT (${strayCondition(registry, source)})
-GROUP BY harness, name`;
-  }).join(" UNION ALL ");
+    toUInt8(max(ts) >= now64(3) - INTERVAL 7 DAY) AS active_7d`,
+  groupBy: "harness, name",
+});
 
 const UNROUTED_LIMIT = 40;
 
 export const unroutedQuery = (registry: Registry): string =>
-  `SELECT * FROM (${unroutedParts(registry)}) ORDER BY active_7d DESC, n DESC LIMIT ${UNROUTED_LIMIT}`;
+  `SELECT * FROM (${unroutedBranchSql("introspection", registry, `${WINDOW} AND ${SELECTED}`, LIVE_UNROUTED_PROJECTION)}) ORDER BY active_7d DESC, n DESC LIMIT ${UNROUTED_LIMIT}`;
 
 export const unroutedTotalsQuery = (registry: Registry): string =>
-  `SELECT harness, count() AS names, sum(n) AS rows, countIf(active_7d = 1) AS active_names, sumIf(n, active_7d = 1) AS active_rows FROM (${unroutedParts(registry)}) GROUP BY harness`;
+  `SELECT harness, count() AS names, sum(n) AS rows, countIf(active_7d = 1) AS active_names, sumIf(n, active_7d = 1) AS active_rows FROM (${unroutedBranchSql("introspection", registry, `${WINDOW} AND ${SELECTED}`, LIVE_UNROUTED_PROJECTION)}) GROUP BY harness`;
 
 const UNEXPLAINED: Record<string, true> = {
   "possible break": true,
@@ -130,12 +114,89 @@ export const unroutedSummary = (totals: Row[]): Row => ({
   ),
 });
 
+export const isWholeUtcDayWindow = (params: Params): boolean => {
+  const start = params["start"] ?? "";
+  const end = params["end"] ?? "";
+  return (
+    /(?:T| )00:00:00(?:\.000)?Z?$/.test(start) &&
+    /(?:T| )00:00:00(?:\.000)?Z?$/.test(end)
+  );
+};
+
+export const UNROUTED_ROLLUP_QUERY = `SELECT
+    source,
+    harness,
+    name,
+    n,
+    toString(latest) AS last_seen,
+    toUInt8(latest >= now64(3) - INTERVAL 7 DAY) AS active_7d
+FROM (
+    SELECT
+        source,
+        harness,
+        name,
+        toUInt64(sum(rows)) AS n,
+        max(last_seen) AS latest
+    FROM introspection.daily_unrouted_counts FINAL
+    WHERE date >= toDate(${START})
+        AND date <= toDate({end:DateTime64(3, 'UTC')} - INTERVAL 1 SECOND)
+        AND ${SELECTED}
+    GROUP BY source, harness, name
+)`;
+
+export function unroutedFromRollupRows(rows: Row[]): Unrouted {
+  const sorted = rows.toSorted(
+    (a, b) =>
+      Number(b["active_7d"] ?? 0) - Number(a["active_7d"] ?? 0) ||
+      Number(b["n"] ?? 0) - Number(a["n"] ?? 0),
+  );
+  const byHarness = new Map<
+    string,
+    {
+      harness: string;
+      names: number;
+      rows: number;
+      active_names: number;
+      active_rows: number;
+    }
+  >();
+  for (const row of rows) {
+    const harness = String(row["harness"] ?? "");
+    const n = Number(row["n"] ?? 0);
+    const active = Number(row["active_7d"] ?? 0) === 1;
+    const entry = byHarness.get(harness) ?? {
+      harness,
+      names: 0,
+      rows: 0,
+      active_names: 0,
+      active_rows: 0,
+    };
+    entry.names += 1;
+    entry.rows += n;
+    if (active) {
+      entry.active_names += 1;
+      entry.active_rows += n;
+    }
+    byHarness.set(harness, entry);
+  }
+  return {
+    list: sorted.slice(0, UNROUTED_LIMIT),
+    totals: [...byHarness.values()],
+  };
+}
+
 export const unroutedRows = async (
   query: Query,
   registry: Registry,
   params: Params,
+  options?: { useRollup?: boolean },
 ): Promise<Unrouted> => {
-  const list = await query(unroutedQuery(registry), params);
-  const totals = await query(unroutedTotalsQuery(registry), params);
+  if (options?.useRollup && isWholeUtcDayWindow(params)) {
+    return unroutedFromRollupRows(await query(UNROUTED_ROLLUP_QUERY, params));
+  }
+  const [list, totals] = await Promise.all([
+    query(unroutedQuery(registry), params),
+    query(unroutedTotalsQuery(registry), params),
+  ]);
   return { list, totals };
 };

@@ -4,14 +4,18 @@ import { describe, expect, test } from "bun:test";
 import { HARNESSES, type Row } from "../src/contracts";
 import { type Query } from "./clickhouse";
 import {
+  assembleSanitizationBundle,
   buildPipelineVerdict,
   classifyFactLag,
   classifyHostParity,
   classifyLoaderStatus,
   contributions,
+  countsFromRollupRows,
   coverageGrid,
+  DAILY_ROWS_ROLLUP,
   hookEligibleHarnesses,
   hookOtelParityQuery,
+  isWholeUtcDayWindow,
   JEV_JUDGMENTS,
   JEV_RUBRIC_VERSIONS,
   pipelineData,
@@ -20,6 +24,10 @@ import {
   routeCountQueries,
   SANITIZATION_BY_HARNESS,
   sanitizationRows,
+  summarizeFreshness,
+  summarizeLoaders,
+  summarizeParity,
+  unroutedFromRollupRows,
   unroutedQuery,
   unroutedTotalsQuery,
 } from "./pipeline";
@@ -352,31 +360,60 @@ describe("recombination", () => {
   test("recombination queries validate task_diagnostics_snapshot and daily_anchor_rollups without clean_completion or task_labels", () => {
     const queries = recombinationQueries();
     expect(Object.keys(queries).toSorted()).toEqual([
-      "diagnostics:all",
-      "diagnostics:harness",
-      "provider:all",
-      "provider:harness",
-      "rollups:all",
-      "rollups:harness",
-      "tools:all",
-      "tools:harness",
-      "usage:all",
-      "usage:harness",
+      "recomb:diagnostics",
+      "recomb:provider",
+      "recomb:rollups",
+      "recomb:tools",
+      "recomb:usage",
     ]);
     for (const sql of Object.values(queries)) {
       expect(sql).toContain(
         "harness IN (SELECT harness FROM introspection.harnesses WHERE enabled = 1)",
       );
+      expect(sql).toContain("GROUP BY ROLLUP(harness)");
       expect(sql).not.toContain("{harness:String}");
       expect(sql).not.toContain("clean_completion");
       expect(sql).not.toContain("task_labels");
       expect(sql).not.toContain("task_outcomes");
     }
-    expect(queries["diagnostics:all"]).toContain(
+    expect(queries["recomb:diagnostics"]).toContain(
       "FROM introspection.task_diagnostics_snapshot",
     );
-    expect(queries["rollups:all"]).toContain(
+    expect(queries["recomb:rollups"]).toContain(
       "FROM introspection.daily_anchor_rollups FINAL",
+    );
+
+    const rollupResults: Record<string, Row[]> = {
+      "recomb:usage": [
+        {
+          harness: "",
+          operations: 10,
+          input: 100,
+          cached: 20,
+          output: 30,
+          sessions: 4,
+        },
+        {
+          harness: "claude-code",
+          operations: 6,
+          input: 60,
+          cached: 12,
+          output: 18,
+          sessions: 2,
+        },
+        {
+          harness: "oh-my-pi",
+          operations: 4,
+          input: 40,
+          cached: 8,
+          output: 12,
+          sessions: 2,
+        },
+      ],
+    };
+    const recombined = recombine(rollupResults);
+    expect(recombined.find((r) => r["measure"] === "operations")).toMatchObject(
+      { all: 10, sum_of_harnesses: 10, harnesses: 2, ok: true },
     );
   });
 });
@@ -747,18 +784,168 @@ describe("pipeline calculations come from the server", () => {
     expect(sql).toContain("'not_applicable'");
   });
 
-  test("SQL carries the KPI totals, rates, daily sums and harness filter", async () => {
+  test("SQL carries the detail queries, daily sums and harness filter while summaries aggregate in JS", async () => {
     const { sql } = await run({ harness: "oh-my-pi" });
-    expect(sql).toContain("total - failing AS ok");
-    expect(sql).toContain("countIf(facts_missing = 1) AS missing_facts");
-    expect(sql).toContain("if(count() > 0, max(ifNull(lag_seconds, 0)), NULL)");
-    expect(sql).toContain("countIf(ok = 1) AS matching");
-    expect(sql).toContain("AS window_label");
+    expect(sql).toContain("FROM system.view_refreshes");
+    expect(sql).toContain("FROM introspection.pipeline_raw_freshness");
+    expect(sql).toContain("FROM introspection.pipeline_raw_parity");
     expect(sql).toContain("count() AS n FROM (");
     expect(sql).toContain("GROUP BY day, harness ORDER BY day, harness");
     expect(
       sql.split("{harness:String} = '' OR harness = {harness:String}").length,
-    ).toBeGreaterThan(4);
+    ).toBeGreaterThan(2);
+
+    expect(
+      summarizeLoaders([
+        { view: "load_spans", stale: 0 },
+        { view: "load_logs", stale: 1 },
+      ]),
+    ).toEqual([{ total: 2, failing: 1, ok: 1 }]);
+    expect(
+      summarizeFreshness([
+        { source: "spans", facts_missing: 0, lag_seconds: 15 },
+        { source: "logs", facts_missing: 1, lag_seconds: null },
+      ]),
+    ).toEqual([{ sources: 2, missing_facts: 1, max_lag_seconds: 15 }]);
+    expect(summarizeFreshness([])).toEqual([
+      { sources: 0, missing_facts: 0, max_lag_seconds: null },
+    ]);
+    expect(
+      summarizeParity([
+        {
+          harness: "claude-code",
+          ok: 1,
+          window_start: "2026-09-23 00:00:00.000",
+          window_end: "2026-09-30 00:00:00.000",
+        },
+        {
+          harness: "oh-my-pi",
+          ok: 0,
+          window_start: "2026-09-23 00:00:00.000",
+          window_end: "2026-09-30 00:00:00.000",
+        },
+      ]),
+    ).toEqual([
+      {
+        harnesses: 2,
+        matching: 1,
+        window_label: "2026-09-23 00:00 → 2026-09-30 00:00 UTC",
+      },
+    ]);
+  });
+
+  test("pipeline rollup helpers assemble route counts, unrouted lists, sanitization bundles, and UTC-day detection", () => {
+    expect(
+      isWholeUtcDayWindow({
+        start: "2026-09-01 00:00:00.000",
+        end: "2026-10-01 00:00:00.000",
+      }),
+    ).toBe(true);
+    expect(
+      isWholeUtcDayWindow({
+        start: "2026-09-01 12:30:00.000",
+        end: "2026-10-01 12:30:00.000",
+      }),
+    ).toBe(false);
+    expect(DAILY_ROWS_ROLLUP).toContain(
+      "FROM introspection.daily_ingest_counts FINAL",
+    );
+
+    const reg = registry();
+    const firstRoute = reg.routes[0]!;
+    const routeCounts = countsFromRollupRows(reg, [
+      {
+        source: firstRoute.source,
+        route: firstRoute.route,
+        harness: firstRoute.harness,
+        t: 42,
+        u: 3,
+        f: "2026-09-10",
+      },
+    ]);
+    expect(
+      routeCounts.total.get(firstRoute.route)?.get(firstRoute.harness),
+    ).toBe(42);
+    expect(
+      routeCounts.unexplained.get(firstRoute.route)?.get(firstRoute.harness),
+    ).toBe(3);
+    expect(
+      routeCounts.first.get(firstRoute.route)?.get(firstRoute.harness),
+    ).toBe("2026-09-10");
+
+    const unrouted = unroutedFromRollupRows([
+      {
+        source: "spans",
+        harness: "claude-code",
+        name: "low_inactive",
+        n: 100,
+        last_seen: "2026-09-01 00:00:00",
+        active_7d: 0,
+      },
+      {
+        source: "logs",
+        harness: "claude-code",
+        name: "recent_active",
+        n: 5,
+        last_seen: "2026-09-30 00:00:00",
+        active_7d: 1,
+      },
+    ]);
+    expect(unrouted.list.map((r) => r["name"])).toEqual([
+      "recent_active",
+      "low_inactive",
+    ]);
+    expect(unrouted.totals).toEqual([
+      {
+        harness: "claude-code",
+        names: 2,
+        rows: 105,
+        active_names: 1,
+        active_rows: 5,
+      },
+    ]);
+
+    const bundle = assembleSanitizationBundle([
+      {
+        source: "spans",
+        harness: "claude-code",
+        rows: 10,
+        clean_rows: 9,
+        forbidden_keys: 1,
+        long_status: 0,
+        home_paths: 0,
+      },
+      {
+        source: "signoz_hook_logs",
+        harness: "",
+        rows: 5,
+        clean_rows: 5,
+        forbidden_keys: 0,
+        long_status: 0,
+        home_paths: 0,
+      },
+    ]);
+    expect(bundle.bySource.map((r) => r["source"])).toEqual([
+      "",
+      "spans",
+      "logs",
+      "hook_events",
+      "canonical_events",
+      "signoz_hook_logs",
+    ]);
+    expect(bundle.bySource[0]).toMatchObject({ rows: 15, violations: 1 });
+    expect(bundle.byHarness).toEqual([
+      {
+        harness: "claude-code",
+        rows: 10,
+        clean_rows: 9,
+        forbidden_keys: 1,
+        status_over_limit: 0,
+        home_paths: 0,
+        violations: 1,
+        clean_rate: 90,
+      },
+    ]);
   });
 
   test("sanitization totals violations per table with an All row", async () => {

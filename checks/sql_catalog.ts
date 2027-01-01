@@ -26,6 +26,7 @@ export const DDL_FILES = [
   "001_tables.sql",
   "002_registry.sql",
   "006_rollups.sql",
+  "007_pipeline_rollups.sql",
 ] as const;
 
 const DDL_NON_COL_KEYWORDS = new Set(
@@ -293,6 +294,10 @@ function ingestViews(sqlText: string, catalog: Map<string, Set<string>>): void {
 function populateDerivedTables(catalog: Map<string, Set<string>>): void {
   const sbCols = catalog.get("session_buckets");
   if (sbCols) catalog.set("session_buckets_cache", new Set(sbCols));
+  const cshCols = catalog.get("codex_session_harnesses");
+  if (cshCols) catalog.set("codex_session_harnesses_cache", new Set(cshCols));
+  const cssCols = catalog.get("codex_spawn_sessions");
+  if (cssCols) catalog.set("codex_spawn_sessions_cache", new Set(cssCols));
   for (const snap of SNAPSHOTS) {
     const cols = catalog.get(snap.view);
     if (!cols) continue;
@@ -317,8 +322,8 @@ export function buildCatalog(
   }
   for (const viewsFile of VIEW_FILES) {
     ingestViews(renderViewSql(viewsFile), catalog);
+    populateDerivedTables(catalog);
   }
-  populateDerivedTables(catalog);
   if (sqlDir === FACTS_SQL_DIR) cachedCatalog = catalog;
   return catalog;
 }

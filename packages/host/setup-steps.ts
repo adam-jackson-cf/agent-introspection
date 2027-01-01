@@ -1,19 +1,11 @@
 import { dirname } from "node:path";
 import { collectorEndpoint, type AppConfig } from "../core/config";
-import { backfill, install as installFacts, runner } from "../facts/store";
-import {
-  build as buildDashboard,
-  check as checkDashboard,
-  install as installDashboard,
-  isCheckoutDir,
-  manualStartCommand,
-  prepareBuild,
-  resolveDashboardRuntime,
-} from "./dashboard-service";
-import { defaultProbes, httpGet, report as doctorReport } from "./doctor";
+import { backfill, install, runner } from "../facts/store";
+import * as dashboardService from "./dashboard-service";
+import * as doctor from "./doctor";
 import { configure, profileKeys } from "./harness-config";
-import { report as preflightReport } from "./preflight";
-import { check as checkSchedule, scheduleInstall } from "./schedule";
+import * as preflight from "./preflight";
+import * as schedule from "./schedule";
 import {
   SetupError,
   type NormalizedSetupOptions,
@@ -31,7 +23,7 @@ export async function signozStep(
   config: AppConfig,
   options: NormalizedSetupOptions,
 ): Promise<Record<string, unknown>> {
-  const result = await preflightReport(
+  const result = await preflight.report(
     () => config,
     (cfg) => runner(cfg, options.machine.clickhouse),
   );
@@ -58,7 +50,7 @@ export async function factsStep(
     };
   }
   const run = runner(config, options.machine.clickhouse);
-  const installed = await installFacts(run, {
+  const installed = await install(run, {
     enabled: config.harnessesEnabled,
   });
   const backfilled = await backfill(run, {
@@ -98,11 +90,11 @@ export function scheduleStep(
     };
   }
   if (options.dryRun) {
-    checkSchedule(config, options.scheduler);
+    schedule.check(config, options.scheduler);
     return { planned: "facts schedule install" };
   }
   try {
-    return scheduleInstall(options.configPath, options.scheduler);
+    return schedule.scheduleInstall(options.configPath, options.scheduler);
   } catch (error) {
     const detail = (
       error instanceof Error ? error.message : String(error)
@@ -136,17 +128,15 @@ export async function dashboardStep(
     signoz.clickhousePasswordCommand !== null ||
     signoz.clickhousePasswordEnv !== null
   ) {
-    const [directory] = prepareBuild(
+    const [directory] = dashboardService.prepareBuild(
       config,
       options.repo,
       options.bun,
       dirOptions,
     );
-    const [runtime, entry, needsBuild] = resolveDashboardRuntime(
-      directory,
-      options.bun,
-    );
-    const cmd = manualStartCommand(
+    const [runtime, entry, needsBuild] =
+      dashboardService.resolveDashboardRuntime(directory, options.bun);
+    const cmd = dashboardService.manualStartCommand(
       config,
       directory,
       options.configPath,
@@ -159,10 +149,10 @@ export async function dashboardStep(
         : `dashboard pre-built (${directory})`;
       return { planned, skipped, command: cmd };
     }
-    if (needsBuild) buildDashboard(directory, runtime, options.bun);
+    if (needsBuild) dashboardService.build(directory, runtime, options.bun);
     return { built: needsBuild, directory, skipped, command: cmd };
   }
-  const [, directory] = checkDashboard(
+  const [, directory] = dashboardService.check(
     config,
     options.repo,
     options.scheduler,
@@ -170,24 +160,24 @@ export async function dashboardStep(
     dirOptions,
   );
   if (options.dryRun) {
-    const planned = isCheckoutDir(directory)
+    const planned = dashboardService.isCheckoutDir(directory)
       ? `dashboard install --repo ${dirname(directory)}`
       : `dashboard install (${directory})`;
     return { planned };
   }
-  return (await installDashboard(config, options.repo, {
+  return (await dashboardService.install(config, options.repo, {
     configPath: options.configPath,
     host: options.scheduler,
     program: options.bun,
     env: options.env,
-    httpGet: (url) => httpGet(url, options.machine.network),
+    httpGet: (url) => doctor.httpGet(url, options.machine.network),
   })) as unknown as Record<string, unknown>;
 }
 
 export async function doctorStep(
   options: NormalizedSetupOptions,
 ): Promise<Record<string, unknown>> {
-  const baseProbes = defaultProbes(options.scheduler, options.machine);
+  const baseProbes = doctor.defaultProbes(options.scheduler, options.machine);
   const probes =
     options.home !== undefined || options.env !== undefined
       ? {
@@ -199,7 +189,7 @@ export async function doctorStep(
           },
         }
       : baseProbes;
-  const checked = await doctorReport(
+  const checked = await doctor.report(
     { configPath: options.configPath },
     probes,
   );

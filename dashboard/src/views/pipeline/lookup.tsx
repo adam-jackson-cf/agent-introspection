@@ -7,6 +7,7 @@ import {
   fmtPct,
   fmtSeconds,
   fmtUsd,
+  humanLabel,
   maybe,
   num,
   orDash,
@@ -23,7 +24,6 @@ import {
   fmtProbeRuns,
   humanizeHarnessList,
   humanLoaderView,
-  humanScheduleState,
   LOOKUP_SUBTABS,
   rowsOf,
   spoolDeliveryCounts,
@@ -318,8 +318,8 @@ const LOADER_COLUMNS: LookupCol[] = [
   {
     key: "status",
     label: "Schedule",
-    sortValue: (row) => humanScheduleState(row["status"]),
-    render: (row) => humanScheduleState(row["status"]),
+    sortValue: (row) => humanLabel(row["status"]),
+    render: (row) => humanLabel(row["status"]),
   },
   {
     key: "error_summary",

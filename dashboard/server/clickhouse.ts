@@ -39,6 +39,15 @@ export class ClickHouseError extends Error {}
 
 const QUERY_TIMEOUT_MS = 25_000;
 export const CLIENT_CONCURRENCY = 3;
+export const CONTROL_CONCURRENCY = 2;
+export const VIEW_CONCURRENCY = 4;
+export const PIPELINE_CONCURRENCY = CLIENT_CONCURRENCY;
+
+export type QueryLanes = {
+  control: Query;
+  view: Query;
+  pipeline: Query;
+};
 
 function createSemaphore(limit: number) {
   let active = 0;
@@ -132,10 +141,36 @@ async function fetchOnce(
   });
 }
 
+function buildQueryUrl(
+  baseUrl: string,
+  params: Record<string, string>,
+  querySettings?: Record<string, string>,
+): URL {
+  const url = new URL(baseUrl);
+  url.searchParams.set("readonly", "2");
+  url.searchParams.set("default_format", "JSON");
+  url.searchParams.set("output_format_json_quote_64bit_integers", "0");
+  url.searchParams.set("max_execution_time", String(QUERY_TIMEOUT_MS / 1000));
+  url.searchParams.set("max_threads", "2");
+  url.searchParams.set("max_bytes_before_external_group_by", "1500000000");
+  url.searchParams.set("max_bytes_before_external_sort", "1500000000");
+  url.searchParams.set("optimize_aggregation_in_order", "1");
+  url.searchParams.set("cancel_http_readonly_queries_on_client_close", "1");
+  if (querySettings) {
+    for (const [name, value] of Object.entries(querySettings))
+      url.searchParams.set(name, value);
+  }
+  for (const [name, value] of Object.entries(params))
+    url.searchParams.set(`param_${name}`, value);
+  return url;
+}
+
 export function clickhouse(
   baseUrl: string,
   fetchFn: Fetch = fetch,
   credentials?: Credentials,
+  concurrency = CLIENT_CONCURRENCY,
+  querySettings?: Record<string, string>,
 ): Query {
   assertLocalAddress(baseUrl);
   const headers: Record<string, string> = credentials
@@ -143,24 +178,11 @@ export function clickhouse(
         Authorization: `Basic ${btoa(`${credentials.user}:${credentials.password}`)}`,
       }
     : {};
-  const semaphore = createSemaphore(CLIENT_CONCURRENCY);
+  const semaphore = createSemaphore(concurrency);
   return async (sql, params = {}, signal) => {
     await semaphore.acquire(signal);
     try {
-      const url = new URL(baseUrl);
-      url.searchParams.set("readonly", "2");
-      url.searchParams.set("default_format", "JSON");
-      url.searchParams.set("output_format_json_quote_64bit_integers", "0");
-      url.searchParams.set(
-        "max_execution_time",
-        String(QUERY_TIMEOUT_MS / 1000),
-      );
-      url.searchParams.set("max_threads", "2");
-      url.searchParams.set("max_bytes_before_external_group_by", "1500000000");
-      url.searchParams.set("max_bytes_before_external_sort", "1500000000");
-      url.searchParams.set("optimize_aggregation_in_order", "1");
-      for (const [name, value] of Object.entries(params))
-        url.searchParams.set(`param_${name}`, value);
+      const url = buildQueryUrl(baseUrl, params, querySettings);
       let response: Response;
       try {
         response = await fetchOnce(fetchFn, url, headers, sql, signal);
@@ -178,6 +200,18 @@ export function clickhouse(
     } finally {
       semaphore.release();
     }
+  };
+}
+
+export function clickhouseLanes(
+  baseUrl: string,
+  fetchFn: Fetch = fetch,
+  credentials?: Credentials,
+): QueryLanes {
+  return {
+    control: clickhouse(baseUrl, fetchFn, credentials, CONTROL_CONCURRENCY),
+    view: clickhouse(baseUrl, fetchFn, credentials, VIEW_CONCURRENCY),
+    pipeline: clickhouse(baseUrl, fetchFn, credentials, PIPELINE_CONCURRENCY),
   };
 }
 

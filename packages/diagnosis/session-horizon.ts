@@ -125,6 +125,19 @@ FORMAT JSONEachRow
 `;
 }
 
+export function parseSessionBoundsRow(
+  row: SqlRow | undefined,
+): SessionBounds | null {
+  if (row === undefined || !Object.hasOwn(row, "found")) return null;
+  if (asInt(row["found"]) === 0) {
+    return { found: false, minTs: "", maxTs: "" };
+  }
+  const minTs = String(row["min_ts"] ?? "").trim();
+  const maxTs = String(row["max_ts"] ?? "").trim();
+  if (!minTs || !maxTs) return null;
+  return { found: true, minTs, maxTs };
+}
+
 export async function sessionBounds(
   run: SqlRunner,
   db: string,
@@ -138,15 +151,7 @@ export async function sessionBounds(
     if (err instanceof Error) return null;
     throw err;
   }
-  const row = rows[0];
-  if (row === undefined || !Object.hasOwn(row, "found")) return null;
-  if (asInt(row["found"]) === 0) {
-    return { found: false, minTs: "", maxTs: "" };
-  }
-  const minTs = String(row["min_ts"] ?? "").trim();
-  const maxTs = String(row["max_ts"] ?? "").trim();
-  if (!minTs || !maxTs) return null;
-  return { found: true, minTs, maxTs };
+  return parseSessionBoundsRow(rows[0]);
 }
 
 export function tsBoundsPrefix(bounds: SessionBounds | null): string {

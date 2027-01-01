@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { asOfFor, refreshersFor } from "./refreshers";
+import { asOfFor, readyPipelineRollups, refreshersFor } from "./refreshers";
 import { VIEW_QUERIES } from "./views";
 
 const viewScope = (view: keyof typeof VIEW_QUERIES, snapshots = true) =>
@@ -73,9 +73,37 @@ describe("refreshers feeding a view", () => {
       "load_logs",
       "sweep_logs",
       "refresh_session_buckets",
+      "refresh_codex_spawn_sessions",
       "refresh_daily_anchor_rollups_today",
       "refresh_daily_anchor_rollups_history",
     ]);
+  });
+
+  test("readyPipelineRollups requires both recent and history refreshers to have succeeded", () => {
+    expect(
+      readyPipelineRollups([
+        {
+          view: "refresh_daily_route_counts_recent",
+          as_of: "2026-09-30 11:50:00",
+        },
+        {
+          view: "refresh_daily_route_counts_history",
+          as_of: "1970-01-01 00:00:00",
+        },
+        {
+          view: "refresh_daily_ingest_counts_recent",
+          as_of: "2026-09-30 11:52:00",
+        },
+        {
+          view: "refresh_daily_ingest_counts_history",
+          as_of: "2026-09-30 02:55:00",
+        },
+        {
+          view: "refresh_daily_unrouted_counts_recent",
+          as_of: "2026-09-30 11:58:00",
+        },
+      ]),
+    ).toEqual(new Set(["daily_ingest_counts"]));
   });
 
   test("a view reading hook tables depends on their record loaders, even past the snapshots", () => {

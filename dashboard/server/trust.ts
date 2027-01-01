@@ -1,4 +1,9 @@
+import { gzip } from "node:zlib";
+import { promisify } from "node:util";
 import { sanitizeResponseJson } from "./egress-redact";
+
+const gzipAsync = promisify(gzip);
+const MIN_COMPRESS_BYTES = 1024;
 
 export const LOOPBACK_ADDRESS = "127.0.0.1";
 
@@ -11,6 +16,20 @@ export const securityHeaders = {
   "referrer-policy": "no-referrer",
 };
 
+export function preSanitizedJsonResponse(
+  safeJson: string,
+  status = 200,
+): Response {
+  return new Response(safeJson, {
+    status,
+    headers: {
+      ...securityHeaders,
+      "cache-control": "no-store",
+      "content-type": "application/json; charset=utf-8",
+    },
+  });
+}
+
 export function jsonResponse(body: unknown, status = 200): Response {
   let safeJson: string;
   let effectiveStatus = status;
@@ -22,14 +41,34 @@ export function jsonResponse(body: unknown, status = 200): Response {
     });
     effectiveStatus = 500;
   }
-  return new Response(safeJson, {
-    status: effectiveStatus,
-    headers: {
-      ...securityHeaders,
-      "cache-control": "no-store",
-      "content-type": "application/json; charset=utf-8",
-    },
-  });
+  return preSanitizedJsonResponse(safeJson, effectiveStatus);
+}
+
+export function acceptsGzip(request: Request): boolean {
+  const header = request.headers.get("accept-encoding");
+  return header !== null && /\bgzip\b/i.test(header);
+}
+
+export async function maybeCompressResponse(
+  request: Request,
+  response: Response,
+): Promise<Response> {
+  if (!acceptsGzip(request)) return response;
+  if (response.headers.has("content-encoding")) return response;
+  if (request.method === "HEAD") return response;
+  const raw = Buffer.from(await response.arrayBuffer());
+  if (raw.byteLength < MIN_COMPRESS_BYTES) {
+    return new Response(raw, {
+      status: response.status,
+      headers: new Headers(response.headers),
+    });
+  }
+  const compressed = await gzipAsync(raw, { level: 1 });
+  const headers = new Headers(response.headers);
+  headers.set("content-encoding", "gzip");
+  headers.set("vary", "Accept-Encoding");
+  headers.set("content-length", String(compressed.byteLength));
+  return new Response(compressed, { status: response.status, headers });
 }
 
 function normalizeAllowedHost(entry: string): string {

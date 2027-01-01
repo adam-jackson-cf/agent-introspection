@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as fc from "fast-check";
+import { sanitizePayloadWithJson } from "../../packages/core/egress";
 import {
   detectExposureKinds,
   EgressSanitizationError,
@@ -202,6 +203,38 @@ describe("dashboard/server/egress-redact fast-check properties", () => {
           }
         },
       ),
+      { seed: 20261216, numRuns: RUNS },
+    );
+  });
+
+  test("per-walk memoization preserves exact JSON output and EgressAudit counts on repeated keys and values", () => {
+    fc.assert(
+      fc.property(secretArb, homeArb, freeKeyArb, (sec, home, field) => {
+        const row = {
+          [field]: `${home.path} ${sec.embed}`,
+          email_note: `user@example.test ${home.path}`,
+          clean: "claude-code",
+        };
+        const single = sanitizePayloadWithJson(
+          { rows: [row] },
+          { includeEmails: true, warn: () => undefined },
+        );
+        const repeated = sanitizePayloadWithJson(
+          { rows: [row, { ...row }, { ...row }] },
+          { includeEmails: true, warn: () => undefined },
+        );
+        const repRows = (repeated.value as { rows: unknown[] }).rows;
+        const oneRow = (single.value as { rows: unknown[] }).rows[0];
+        expect(repRows).toEqual([oneRow, oneRow, oneRow]);
+        expect(repeated.audit.scrubbed_fields).toBe(
+          single.audit.scrubbed_fields * 3,
+        );
+        expect(repeated.audit.detected_kinds).toEqual(
+          single.audit.detected_kinds,
+        );
+        expect(repeated.json).not.toContain(sec.needle);
+        expect(repeated.json).not.toContain(home.needle);
+      }),
       { seed: 20261216, numRuns: RUNS },
     );
   });

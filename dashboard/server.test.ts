@@ -1112,6 +1112,7 @@ describe("dashboard v2 filters, facets, and views", () => {
         "abandoned_tasks",
         "bypass_calls",
         "policy_denials",
+        "hook_executions",
         "decisions",
       ],
       canRestoreByClearingFilters: false,
@@ -2254,4 +2255,125 @@ describe("dashboard v2 filters, facets, and views", () => {
     });
     expect(seen).toEqual(["SELECT 1 AS ok", "SELECT 1 AS ok"]);
   });
+
+  test("compresses large API responses with gzip when requested and leaves uncompressed responses plain", async () => {
+    const app = createApp({
+      now: () => new Date("2026-12-19T10:40:00.000Z"),
+      query: async (sql) => registryRows(registry(), sql),
+    });
+    const plain = await app(
+      new Request("http://127.0.0.1:4173/api/registry", { headers: HOST }),
+    );
+    expect(plain.status).toBe(200);
+    expect(plain.headers.get("content-encoding")).toBeNull();
+    const plainBody = await plain.text();
+    expect(plainBody.length).toBeGreaterThan(1024);
+
+    const zipped = await app(
+      new Request("http://127.0.0.1:4173/api/registry", {
+        headers: { ...HOST, "accept-encoding": "gzip, deflate" },
+      }),
+    );
+    expect(zipped.status).toBe(200);
+    expect(zipped.headers.get("content-encoding")).toBe("gzip");
+    expect(zipped.headers.get("vary")).toBe("Accept-Encoding");
+    const unzipped = new TextDecoder().decode(
+      Bun.gunzipSync(new Uint8Array(await zipped.arrayBuffer())),
+    );
+    expect(JSON.parse(unzipped)).toEqual(JSON.parse(plainBody));
+  });
+
+  test("pipeline uses daily rollup tables on whole-UTC-day windows only when both recent and history refreshers succeeded", async () => {
+    const partialSql = await runPipelineWithRollupState(false);
+    expect(partialSql).not.toContain("FROM introspection.daily_route_counts");
+    expect(partialSql).not.toContain("FROM introspection.daily_ingest_counts");
+    expect(partialSql).not.toContain(
+      "FROM introspection.daily_unrouted_counts",
+    );
+    expect(partialSql).not.toContain(
+      "FROM introspection.daily_pipeline_sanitization",
+    );
+
+    const readySql = await runPipelineWithRollupState(true);
+    expect(readySql).toContain("FROM introspection.daily_route_counts FINAL");
+    expect(readySql).toContain("FROM introspection.daily_ingest_counts FINAL");
+    expect(readySql).toContain(
+      "FROM introspection.daily_unrouted_counts FINAL",
+    );
+    expect(readySql).toContain(
+      "FROM introspection.daily_pipeline_sanitization FINAL",
+    );
+  });
 });
+
+async function runPipelineWithRollupState(
+  includeHistory: boolean,
+): Promise<string> {
+  const seen: string[] = [];
+  const app = createApp({
+    now: () => new Date("2026-09-30T12:00:00.000Z"),
+    query: async (sql) => {
+      seen.push(sql);
+      if (sql.includes("FROM system.view_refreshes"))
+        return readyPipelineRefresherRows(includeHistory);
+      return registryRows(registry(), sql);
+    },
+  });
+  const res = await app(
+    new Request(
+      "http://127.0.0.1:4173/api/view?view=pipeline&start=2026-09-01T00:00:00.000Z&end=2026-10-01T00:00:00.000Z&harness=",
+      { headers: HOST },
+    ),
+  );
+  expect(res.status).toBe(200);
+  return seen.join("\n");
+}
+
+function readyPipelineRefresherRows(includeHistory: boolean): Row[] {
+  return [
+    {
+      view: "refresh_daily_route_counts_recent",
+      as_of: "2026-09-30 11:50:00",
+      stale: 0,
+    },
+    {
+      view: "refresh_daily_ingest_counts_recent",
+      as_of: "2026-09-30 11:52:00",
+      stale: 0,
+    },
+    {
+      view: "refresh_daily_unrouted_counts_recent",
+      as_of: "2026-09-30 11:58:00",
+      stale: 0,
+    },
+    {
+      view: "refresh_daily_pipeline_sanitization_recent",
+      as_of: "2026-09-30 11:59:00",
+      stale: 0,
+    },
+    ...(includeHistory
+      ? [
+          {
+            view: "refresh_daily_route_counts_history",
+            as_of: "2026-09-30 02:45:00",
+            stale: 0,
+          },
+          {
+            view: "refresh_daily_ingest_counts_history",
+            as_of: "2026-09-30 02:55:00",
+            stale: 0,
+          },
+          {
+            view: "refresh_daily_unrouted_counts_history",
+            as_of: "2026-09-30 03:05:00",
+            stale: 0,
+          },
+          {
+            view: "refresh_daily_pipeline_sanitization_history",
+            as_of: "2026-09-30 03:15:00",
+            stale: 0,
+          },
+        ]
+      : []),
+  ];
+}

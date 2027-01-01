@@ -2,6 +2,10 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { dirname, extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { gzip } from "node:zlib";
+
+const gzipAsync = promisify(gzip);
 
 const MEDIA_TYPES: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
@@ -9,6 +13,21 @@ const MEDIA_TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
   ".svg": "image/svg+xml",
 };
+
+const MIN_PRECOMPRESS_BYTES = 1024;
+const PRECOMPRESSED_ASSETS = new WeakMap<Response, Uint8Array>();
+
+function cacheControlForAsset(path: string): string {
+  if (path.startsWith("/assets/")) return "public, max-age=31536000, immutable";
+  if (path === "/index.html") return "no-cache";
+  return "public, max-age=3600";
+}
+
+export function precompressedAssetBody(
+  asset: Response,
+): Uint8Array | undefined {
+  return PRECOMPRESSED_ASSETS.get(asset);
+}
 
 function defaultDistDir(): string {
   const here = dirname(fileURLToPath(import.meta.url));
@@ -32,16 +51,21 @@ export async function loadAssets(
         } else if (entry.isFile() && entry.name !== "server.mjs") {
           const path = `/${relative(root, file).replaceAll("\\", "/")}`;
           const bytes = await readFile(file);
-          assets.set(
-            path,
-            new Response(bytes, {
-              headers: {
-                ...headers,
-                "content-type":
-                  MEDIA_TYPES[extname(path)] ?? "application/octet-stream",
-              },
-            }),
-          );
+          const response = new Response(bytes, {
+            headers: {
+              ...headers,
+              "cache-control": cacheControlForAsset(path),
+              "content-type":
+                MEDIA_TYPES[extname(path)] ?? "application/octet-stream",
+            },
+          });
+          if (bytes.byteLength >= MIN_PRECOMPRESS_BYTES) {
+            PRECOMPRESSED_ASSETS.set(
+              response,
+              await gzipAsync(bytes, { level: 6 }),
+            );
+          }
+          assets.set(path, response);
         }
       }),
     );

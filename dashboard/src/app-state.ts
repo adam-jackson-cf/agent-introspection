@@ -103,6 +103,21 @@ export const presetFor = (
   Object.entries(presets).find(([, days]) => days === filters.range)?.[0] ??
   "Custom range";
 
+const FIVE_MIN_MS = 300_000;
+
+const snapShortPreset = (filters: Filters, days: number): Filters => {
+  const endMs = Date.parse(filters.end);
+  if (!Number.isFinite(endMs)) return filters;
+  const snappedEndMs = Math.floor(endMs / FIVE_MIN_MS) * FIVE_MIN_MS;
+  const start = iso(new Date(snappedEndMs - days * 86_400_000));
+  const end = iso(new Date(snappedEndMs));
+  return start === filters.start &&
+    end === filters.end &&
+    filters.range === days
+    ? filters
+    : { ...filters, start, end, range: days };
+};
+
 export const clampFiltersForView = (
   filters: Filters,
   pathOrView: string,
@@ -110,13 +125,15 @@ export const clampFiltersForView = (
   if (supportsLongRange(pathOrView)) return snapToUtcDays(filters);
   if (!enforcesStandardRange(pathOrView)) return filters;
   if (filters.range !== undefined) {
-    return filters.range > MAX_STANDARD_RANGE_DAYS
-      ? {
-          ...filters,
-          ...lastDays(MAX_STANDARD_RANGE_DAYS),
-          range: MAX_STANDARD_RANGE_DAYS,
-        }
-      : filters;
+    const days =
+      filters.range > MAX_STANDARD_RANGE_DAYS
+        ? MAX_STANDARD_RANGE_DAYS
+        : filters.range;
+    const base =
+      days !== filters.range
+        ? { ...filters, ...lastDays(days), range: days }
+        : filters;
+    return days >= 7 ? snapToUtcDays(base) : snapShortPreset(base, days);
   }
   const startMs = Date.parse(filters.start);
   const endMs = Date.parse(filters.end);

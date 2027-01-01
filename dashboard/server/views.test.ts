@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, test } from "bun:test";
 import {
   ANALYTICAL_VIEWS,
@@ -46,9 +48,10 @@ describe("Facts v2 9-view queries", () => {
           view === "instruction" &&
           (key === "loads_by_kind" || key === "top_targets")
         ) {
-          expect(sql).toContain("FROM introspection.task_diagnostics_snapshot");
-          expect(sql).toContain("FROM introspection.logs AS raw_l");
-          expect(sql).toContain("FROM introspection.spans AS raw_s");
+          expect(sql).toContain(
+            "FROM introspection.instruction_events_snapshot",
+          );
+          expect(sql).not.toMatch(/introspection\.(spans|logs)\b/);
         } else {
           expect(sql).not.toMatch(/introspection\.(spans|logs)\b/);
         }
@@ -397,17 +400,16 @@ describe("Facts v2 9-view queries", () => {
     expect(i["kpi"]).not.toContain(
       "sum(r.compaction_count) + sum(r.inferred_compaction_count)",
     );
-    expect(i["loads_by_kind"]).toContain("instruction_events");
-    expect(i["loads_by_kind"]).toContain("instruction_task_windows");
-    expect(i["loads_by_kind"]).toContain("instruction_task_by_trace");
     expect(i["loads_by_kind"]).toContain(
-      "ASOF LEFT JOIN instruction_task_windows",
+      "FROM introspection.instruction_events_snapshot AS il",
     );
     expect(i["loads_by_kind"]).not.toContain(
       "argMax(td.project_bucket, td.start_ts)",
     );
-    expect(i["loads_by_kind"]).toContain("introspection.tool_calls_snapshot");
-    expect(i["top_targets"]).toContain("instruction_events");
+    expect(i["loads_by_kind"]).toContain("is_clean_interactive = 1");
+    expect(i["top_targets"]).toContain(
+      "FROM introspection.instruction_events_snapshot AS il",
+    );
     expect(i["top_targets"]).toContain("context_chars");
     expect(i["by_bucket"]).toContain("r.ignored_instruction_tasks");
     expect(i["by_bucket"]).toContain("r.missed_context_tasks");
@@ -523,7 +525,7 @@ describe("Facts v2 9-view queries", () => {
       "HAVING distinct_buckets = 1 AND distinct_classes = 1",
     );
     expect(c["uncached_sessions"]).toContain(
-      "FROM introspection.codex_spawn_sessions AS s",
+      "FROM introspection.codex_spawn_sessions_cache AS s",
     );
     expect(c["uncached_sessions"]).toContain("ASOF INNER JOIN");
     expect(c["uncached_sessions"]).toContain("x.at <= w.end_at");
@@ -929,16 +931,21 @@ describe("AE-19 verdict builders", () => {
       "s.recent_explicit_outcome_calls AS recent_explicit_outcome_calls",
     );
 
-    // R2-T3-K4: instruction trace attribution resolves trace_id -> task_id via spans
+    const instrViewSql = readFileSync(
+      resolve(import.meta.dir, "../../packages/facts/sql/005_instruction.sql"),
+      "utf8",
+    );
+    expect(instrViewSql).toContain("instruction_trace_map AS (");
+    expect(instrViewSql).toContain("name = 'session_task.turn'");
+    expect(instrViewSql).toContain("name = 'claude_code.interaction'");
+    expect(instrViewSql).toContain(
+      "ON tm.harness = l.harness AND tm.trace_id = l.trace_id",
+    );
+    expect(instrViewSql).not.toContain("tm.task_id = l.trace_id");
     for (const key of ["loads_by_kind", "top_targets"] as const) {
-      const sql = VIEW_QUERIES.instruction[key]!;
-      expect(sql).toContain("instruction_trace_map AS (");
-      expect(sql).toContain("name = 'session_task.turn'");
-      expect(sql).toContain("name = 'claude_code.interaction'");
-      expect(sql).toContain(
-        "ON tm.harness = l.harness AND tm.trace_id = l.trace_id",
+      expect(VIEW_QUERIES.instruction[key]!).toContain(
+        "FROM introspection.instruction_events_snapshot AS il",
       );
-      expect(sql).not.toContain("tm.task_id = l.trace_id");
     }
 
     // R2-T3-K5: legacy probe execution errors match details_json status values

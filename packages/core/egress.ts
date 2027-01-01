@@ -140,8 +140,43 @@ export function sanitizeFieldValue(
   text: string,
   options: SanitizeFieldOptions = {},
 ): [string, string[]] {
-  const includeEmails = options.includeEmails ?? false;
   if (!text) return [text, []];
+  const memo = options.stripOpaque ? null : activeWalkMemo;
+  if (memo === null) return computeSanitizedFieldValue(key, text, options);
+  const memoKey = walkMemoKey(key, text, options.includeEmails ?? false);
+  const cached = memo.get(memoKey);
+  if (cached !== undefined) return [cached[0], [...cached[1]]];
+  const computed = computeSanitizedFieldValue(key, text, options);
+  if (memo.size < WALK_MEMO_MAX_ENTRIES) {
+    memo.set(memoKey, computed);
+  }
+  return [computed[0], [...computed[1]]];
+}
+
+const WALK_MEMO_MAX_ENTRIES = 8_192;
+let activeWalkMemo: Map<string, readonly [string, readonly string[]]> | null =
+  null;
+
+function walkMemoKey(
+  key: string | null,
+  text: string,
+  includeEmails: boolean,
+): string {
+  const keyClass =
+    key !== null && SAFE_EXACT_KEYS.has(key)
+      ? "S"
+      : includeEmails || (key !== null && FREE_TEXT_EMAIL_KEYS.has(key))
+        ? "E"
+        : "N";
+  return `${keyClass}\0${text}`;
+}
+
+function computeSanitizedFieldValue(
+  key: string | null,
+  text: string,
+  options: SanitizeFieldOptions,
+): [string, string[]] {
+  const includeEmails = options.includeEmails ?? false;
   if (key !== null && SAFE_EXACT_KEYS.has(key)) {
     return sanitizeSafeKeyValue(text, includeEmails);
   }
@@ -259,7 +294,14 @@ function verifyAndSerialize(
   dumps: (obj: unknown) => string,
 ): [unknown, string, EgressAudit] {
   const state: WalkState = { includeEmails, kinds: new Set(), scrubbed: 0 };
-  let sanitized = walkSanitize(value, null, state);
+  const previousMemo = activeWalkMemo;
+  activeWalkMemo = new Map();
+  let sanitized: unknown;
+  try {
+    sanitized = walkSanitize(value, null, state);
+  } finally {
+    activeWalkMemo = previousMemo;
+  }
   let serialized = dumps(sanitized);
   const remaining = secretKinds(serialized, includeEmails);
   let fallbackTriggered = false;

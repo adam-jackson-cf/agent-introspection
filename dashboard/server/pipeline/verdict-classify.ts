@@ -109,7 +109,7 @@ function extraSettledUnavailable(
   covered: Set<string>,
 ): string[] {
   const errorKeys = Object.keys(settledErrors);
-  const recombRe = /:(all|harness)$/;
+  const recombRe = /^(?:recomb:)|:(all|harness)$/;
   const extra = errorKeys.some((key) => recombRe.test(key))
     ? ["recombination"]
     : [];

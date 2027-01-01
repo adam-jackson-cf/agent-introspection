@@ -1462,9 +1462,9 @@ WITH
         ) AS m
         LEFT JOIN task_tool_stats AS ptc
             ON ptc.harness = m.harness AND ptc.task_id = m.parent_task_id
-        LEFT JOIN introspection.session_buckets AS psb
+        LEFT JOIN introspection.session_buckets_cache AS psb
             ON psb.session_id = m.direct_parent_session_id
-        LEFT JOIN introspection.session_buckets AS rsb
+        LEFT JOIN introspection.session_buckets_cache AS rsb
             ON rsb.session_id = m.root_parent_session_id
         GROUP BY m.harness, m.child_session_id
     ),

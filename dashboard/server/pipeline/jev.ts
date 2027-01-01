@@ -256,7 +256,7 @@ export const SIDECAR_JUDGES = `SELECT
     if(calls > 0, 100 * fired / calls, NULL) AS fire_rate,
     round(sum(duration_seconds), 2) AS total_seconds,
     round(sum(cost_usd), 4) AS cost_usd
-FROM introspection.sidecar_judges
+FROM introspection.sidecar_judges_snapshot
 WHERE ${WINDOW} AND ${SELECTED}
 GROUP BY judge_kind
 ORDER BY calls DESC, judge_kind`;

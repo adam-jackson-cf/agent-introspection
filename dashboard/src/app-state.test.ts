@@ -17,6 +17,13 @@ import {
   visibleFailure,
 } from "./app-data";
 import {
+  CLIENT_CACHE_MAX,
+  CLIENT_CACHE_TTL_MS,
+  readClientCache,
+  writeClientCache,
+  type CachedAppResponse,
+} from "./app-data-cache";
+import {
   ALL_TIME_DAYS,
   DEFAULT_DAYS,
   LONG_RANGE_VIEWS,
@@ -729,5 +736,103 @@ describe("Dashboard v2 URL filters, facets, and routing", () => {
     expect(interactive.hygiene).toBe("interactive");
     expect(filterQuery(interactive).get("hygiene")).toBe("interactive");
     expect(apiQuery(interactive).get("hygiene")).toBe("interactive");
+  });
+
+  test("C2: snaps pipeline presets, keeps custom pipeline bounds, strips bucket params on pipeline URLs, and shares client cache", () => {
+    const snapped30 = clampFiltersForView(
+      {
+        start: "2026-09-01T12:34:56.000Z",
+        end: "2026-10-01T12:34:56.000Z",
+        harness: "",
+        range: 30,
+      },
+      "pipeline",
+    );
+    expect(snapped30.start).toBe("2026-09-01T00:00:00.000Z");
+    expect(snapped30.end).toBe("2026-10-02T00:00:00.000Z");
+
+    const snapped1 = clampFiltersForView(
+      {
+        start: "2026-09-30T12:34:56.789Z",
+        end: "2026-10-01T12:34:56.789Z",
+        harness: "",
+        range: 1,
+      },
+      "pipeline",
+    );
+    expect(snapped1.start).toBe("2026-09-30T12:30:00.000Z");
+    expect(snapped1.end).toBe("2026-10-01T12:30:00.000Z");
+
+    const customPipe = clampFiltersForView(
+      {
+        start: "2026-09-25T12:34:56.000Z",
+        end: "2026-10-01T12:34:56.000Z",
+        harness: "",
+      },
+      "pipeline",
+    );
+    expect(customPipe.start).toBe("2026-09-25T12:34:56.000Z");
+    expect(customPipe.end).toBe("2026-10-01T12:34:56.000Z");
+
+    const pipeLoc = readLocation("/pipeline", "");
+    const covLoc = readLocation("/pipeline/coverage", "");
+    const urlA = requestUrl(pipeLoc, {
+      ...WEEK,
+      project_bucket: "repo-a",
+      bucket_class: "code_repo",
+      include_unattributed: true,
+      window_mode: "active",
+      hygiene: "interactive",
+    });
+    const urlB = requestUrl(covLoc, {
+      ...WEEK,
+      project_bucket: "repo-b",
+      bucket_class: "all",
+    });
+    expect(urlA).toBe(urlB);
+    expect(urlA).not.toContain("project_bucket");
+    expect(urlA).not.toContain("bucket_class");
+    expect(urlA).not.toContain("window_mode");
+    expect(urlA).not.toContain("hygiene");
+
+    const pipeResp = {
+      view: "pipeline",
+      filters: { ...WEEK, project_bucket: "repo-a", bucket_class: "code_repo" },
+      queriedAt: "2026-10-01T00:00:00Z",
+      elapsedMs: 10,
+      timings: { registryMs: 1, routeCountsMs: 1, sqlMs: 8 },
+      asOf: null,
+      data: {},
+      errors: {},
+      thresholds: { minRateN: 20 },
+      contributions: {},
+    } as ViewResponse;
+    expect(
+      matchingView(covLoc, pipeResp, {
+        ...WEEK,
+        project_bucket: "repo-b",
+        bucket_class: "all",
+      }),
+    ).toBe(pipeResp);
+    expect(
+      matchingView(pipeLoc, pipeResp, { ...WEEK, harness: "claude-code" }),
+    ).toBeNull();
+
+    const cache = new Map<string, CachedAppResponse>();
+    writeClientCache(cache, "k0", pipeResp, 1_000);
+    expect(readClientCache(cache, "k0", 1_000 + CLIENT_CACHE_TTL_MS)).toBe(
+      pipeResp,
+    );
+    expect(
+      readClientCache(cache, "k0", 1_000 + CLIENT_CACHE_TTL_MS + 1),
+    ).toBeNull();
+    for (let i = 0; i <= CLIENT_CACHE_MAX; i += 1) {
+      writeClientCache(cache, `k${i}`, pipeResp, 2_000 + i);
+    }
+    expect(cache.size).toBe(CLIENT_CACHE_MAX);
+    expect(readClientCache(cache, "k0", 3_000)).toBeNull();
+    expect(readClientCache(cache, `k${CLIENT_CACHE_MAX}`, 3_000)).toBe(
+      pipeResp,
+    );
   });
 });

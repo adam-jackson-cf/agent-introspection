@@ -5,27 +5,22 @@ import {
   type Contributions,
   type Harness,
   type Registry,
-  type RouteSource,
   type Row,
   type SignalRoute,
 } from "../../src/contracts";
 import { enabledHarnesses, isHidden } from "../../src/harness-scope";
-import { batch, type Query } from "../clickhouse";
-import {
-  SOURCE_RELATION,
-  SOURCES,
-  START,
-  strayCondition,
-  type CoverageState,
-  type Params,
-} from "./coverage-unrouted";
+import { type CoverageState } from "./coverage-unrouted";
+import { type RouteCounts } from "./route-counts";
 
 export {
   coverageByView,
   coverageStates,
   coverageSummary,
+  isWholeUtcDayWindow,
   SELECTED,
   START,
+  UNROUTED_ROLLUP_QUERY,
+  unroutedFromRollupRows,
   unroutedQuery,
   unroutedRows,
   unroutedSummary,
@@ -36,79 +31,15 @@ export {
   type Unrouted,
 } from "./coverage-unrouted";
 
-export type RouteCounts = {
-  total: Map<string, Map<string, number>>;
-  unexplained: Map<string, Map<string, number>>;
-  first: Map<string, Map<string, string>>;
-};
-
-const ROUTE_LOOKBACK_DAYS = 90;
-
-const routePredicates = (registry: Registry, source: RouteSource) => {
-  const unique = new Map<string, string>();
-  for (const route of registry.routes)
-    if (route.source === source) unique.set(route.route, route.match);
-  return [...unique];
-};
-
-export function routeCountQueries(registry: Registry): Record<string, string> {
-  const queries: Record<string, string> = {};
-  for (const source of SOURCES) {
-    const predicates = routePredicates(registry, source);
-    if (predicates.length === 0) continue;
-    const stray = strayCondition(registry, source);
-    const columns = predicates.flatMap(([, match], index) => [
-      `countIf((${match}) AND ts >= ${START}) AS t${index}`,
-      `countIf((${match}) AND ts >= ${START} AND NOT (${stray})) AS u${index}`,
-      `if(countIf((${match}) AND ts < ${START}) = 0, toString(toDate(minIf(ts, ${match}))), '') AS f${index}`,
-    ]);
-    queries[source] =
-      `SELECT harness, ${columns.join(", ")} FROM ${SOURCE_RELATION[source]} WHERE ts >= ${START} - INTERVAL ${ROUTE_LOOKBACK_DAYS} DAY AND ts < {end:DateTime64(3, 'UTC')} GROUP BY harness`;
-  }
-  return queries;
-}
-
-function harnessCounts(rows: Row[], index: number) {
-  const totals = new Map<string, number>();
-  const rest = new Map<string, number>();
-  const first = new Map<string, string>();
-  for (const row of rows) {
-    totals.set(String(row["harness"]), Number(row[`t${index}`]));
-    rest.set(String(row["harness"]), Number(row[`u${index}`]));
-    const day = String(row[`f${index}`] ?? "");
-    if (Number(row[`t${index}`]) > 0 && day !== "")
-      first.set(String(row["harness"]), day);
-  }
-  return [totals, rest, first] as const;
-}
-
-export function countsFromRows(
-  registry: Registry,
-  rows: Record<string, Row[]>,
-): RouteCounts {
-  const total = new Map<string, Map<string, number>>();
-  const unexplained = new Map<string, Map<string, number>>();
-  const first = new Map<string, Map<string, string>>();
-  for (const source of SOURCES)
-    routePredicates(registry, source).forEach(([route], index) => {
-      const [totals, rest, days] = harnessCounts(rows[source] ?? [], index);
-      total.set(route, totals);
-      unexplained.set(route, rest);
-      first.set(route, days);
-    });
-  return { total, unexplained, first };
-}
-
-export async function routeCounts(
-  query: Query,
-  registry: Registry,
-  params: Params,
-): Promise<RouteCounts> {
-  return countsFromRows(
-    registry,
-    await batch(query, routeCountQueries(registry), params),
-  );
-}
+export {
+  countsFromRollupRows,
+  countsFromRows,
+  ROUTE_COUNTS_PRIOR_ROLLUP_QUERY,
+  ROUTE_COUNTS_ROLLUP_QUERY,
+  routeCountQueries,
+  routeCounts,
+  type RouteCounts,
+} from "./route-counts";
 
 const routeOf = (registry: Registry, signal: string, harness: string) =>
   registry.support.find(

@@ -2,10 +2,15 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  DAILY_ROWS_ROLLUP,
   JEV_JUDGMENTS,
   JEV_RUBRIC_VERSIONS,
   PARITY,
+  ROUTE_COUNTS_PRIOR_ROLLUP_QUERY,
+  ROUTE_COUNTS_ROLLUP_QUERY,
   SANITIZATION_BY_HARNESS,
+  SANITIZATION_ROLLUP_QUERY,
+  UNROUTED_ROLLUP_QUERY,
   recombinationQueries,
 } from "../dashboard/server/pipeline";
 import {
@@ -28,6 +33,7 @@ import {
 } from "../packages/diagnosis/filters";
 import { loadSqlAsset } from "../packages/facts/sql-assets";
 import {
+  derivedCacheStatements,
   enabledHarnesses,
   loadRegistry,
   registryStatements,
@@ -105,7 +111,7 @@ function snapshotDdlForViewFile(viewsFile: string): string[] {
 export function buildDdlStatements(): string[] {
   const registry = loadRegistry();
   const harnesses = enabledHarnesses(registry, null);
-  const [primaryViews, ...dependentViews] = VIEW_FILES;
+  const [sessionBucketsView, primaryViews, ...dependentViews] = VIEW_FILES;
   const statements: string[] = [];
 
   if (existsSync(SIGNOZ_STUB_PATH)) {
@@ -117,9 +123,11 @@ export function buildDdlStatements(): string[] {
     ...filterLocalStatements([loadSqlAsset("001_tables.sql")]),
     ...filterLocalStatements([loadSqlAsset("002_registry.sql")]),
     ...filterLocalStatements(registryStatements(registry, harnesses)),
+    ...filterLocalStatements([renderViewSql(sessionBucketsView)]),
+    ...filterLocalStatements(sessionBucketsCacheStatements()),
     ...filterLocalStatements([renderViewSql(primaryViews)]),
     ...snapshotDdlForViewFile(primaryViews),
-    ...filterLocalStatements(sessionBucketsCacheStatements()),
+    ...filterLocalStatements(derivedCacheStatements()),
   );
   for (const viewFile of dependentViews) {
     statements.push(
@@ -129,6 +137,7 @@ export function buildDdlStatements(): string[] {
   }
   statements.push(
     ...filterLocalStatements([loadSqlAsset("006_rollups.sql")]),
+    ...filterLocalStatements([loadSqlAsset("007_pipeline_rollups.sql")]),
     ...filterLocalStatements(routeCheckStatements(registry)),
   );
   return statements;
@@ -235,6 +244,12 @@ export function extractDashboardQueries(): Record<string, string> {
   out["view:pipeline:sanitization_by_harness"] = SANITIZATION_BY_HARNESS;
   out["view:pipeline:jev_rubric_versions"] = JEV_RUBRIC_VERSIONS;
   out["view:pipeline:jev_judgments"] = JEV_JUDGMENTS;
+  out["view:pipeline:rollup:route_counts"] = ROUTE_COUNTS_ROLLUP_QUERY;
+  out["view:pipeline:rollup:route_counts_prior"] =
+    ROUTE_COUNTS_PRIOR_ROLLUP_QUERY;
+  out["view:pipeline:rollup:daily_rows"] = DAILY_ROWS_ROLLUP;
+  out["view:pipeline:rollup:unrouted"] = UNROUTED_ROLLUP_QUERY;
+  out["view:pipeline:rollup:sanitization"] = SANITIZATION_ROLLUP_QUERY;
   for (const [key, sql] of Object.entries(recombinationQueries())) {
     out[`view:pipeline:recomb:${key}`] = sql;
   }

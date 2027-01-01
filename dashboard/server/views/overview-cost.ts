@@ -85,7 +85,7 @@ export const OVERVIEW_COST_BY_WORK_TYPE = `WITH by_type_proj AS (
         countIf(${PRI_DIAG} AND d.is_subagent = 0) AS prior_proj_tasks,
         toUInt64(sumIf(${TOK_EXPR}, ${PRI_DIAG})) AS prior_proj_tokens,
         round(sumIf(coalesce(d.duration_seconds, 0.0), ${PRI_DIAG} AND d.is_subagent = 0), 1) AS prior_proj_duration
-    FROM ${TASK_DIAGNOSTICS_TABLE} AS d FINAL
+    FROM ${TASK_DIAGNOSTICS_TABLE} AS d
     WHERE d.start_ts >= ${COST_PRIOR_START}
         AND d.start_ts < ${END}
         AND ${cleanInteractiveScope("d")}
@@ -154,7 +154,7 @@ const costDriversSelect = (recExpr: string, priExpr: string): string => `SELECT
 const OVERVIEW_COST_DRIVERS = `WITH
 diag_base AS (
     SELECT d.*, if(${REC_DIAG}, 1, 0) AS is_rec
-    FROM ${TASK_DIAGNOSTICS_TABLE} AS d FINAL
+    FROM ${TASK_DIAGNOSTICS_TABLE} AS d
     WHERE d.start_ts >= ${COST_PRIOR_START}
         AND d.start_ts < ${END}
         AND ${cleanInteractiveScope("d")}
@@ -192,7 +192,7 @@ export const overviewCostDriversQuery = (windowMode: WindowMode): string => {
     SELECT d_date, row_number() OVER (ORDER BY d_date DESC) AS rn
     FROM (
         SELECT DISTINCT toDate(d.start_ts) AS d_date
-        FROM ${TASK_DIAGNOSTICS_TABLE} AS d FINAL
+        FROM ${TASK_DIAGNOSTICS_TABLE} AS d
         WHERE d.start_ts < ${END}
             AND ${cleanInteractiveScope("d")}
             AND ${harnessFilter("d.harness")}
@@ -203,7 +203,7 @@ windowed AS (
     SELECT
         d.*,
         if(rd.rn <= greatest(1, least(90, dateDiff('day', toDate(${START}), toDate(${END})))), 1, 0) AS is_rec
-    FROM ${TASK_DIAGNOSTICS_TABLE} AS d FINAL
+    FROM ${TASK_DIAGNOSTICS_TABLE} AS d
     INNER JOIN ranked_days AS rd ON toDate(d.start_ts) = rd.d_date
     WHERE rd.rn <= greatest(1, least(90, dateDiff('day', toDate(${START}), toDate(${END}))))
         + least(42, greatest(14, dateDiff('day', toDate(${START}), toDate(${END})) * 3))

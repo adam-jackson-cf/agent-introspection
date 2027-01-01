@@ -4,12 +4,14 @@ import {
   batchSettled,
   BRANCH_CONCURRENCY,
   clickhouse,
+  clickhouseLanes,
   clickhouseUrl,
   credentialsFromEnv,
   dashboardPort,
   DEFAULT_CLICKHOUSE_URL,
   DEFAULT_PORT,
   live,
+  PIPELINE_CONCURRENCY,
   type Query,
 } from "./clickhouse";
 
@@ -58,6 +60,7 @@ describe("ClickHouse client", () => {
     expect(url).toContain("max_bytes_before_external_group_by=1500000000");
     expect(url).toContain("max_bytes_before_external_sort=1500000000");
     expect(url).toContain("optimize_aggregation_in_order=1");
+    expect(url).toContain("cancel_http_readonly_queries_on_client_close=1");
     expect(url).toContain("param_harness=codex_exec");
     const failing = clickhouse(
       "http://localhost:8123",
@@ -257,5 +260,34 @@ describe("live query rewrite", () => {
     expect(rewritten["safety"]).toBe(
       "SELECT count() FROM introspection.safety_events_snapshot",
     );
+  });
+});
+
+describe("clickhouseLanes", () => {
+  test("control lane completes immediately even when all pipeline lane slots are saturated", async () => {
+    const blocked = Array.from({ length: PIPELINE_CONCURRENCY }, () =>
+      Promise.withResolvers<Response>(),
+    );
+    let pipelineStarted = 0;
+    const fetchFn = async (_input: string | URL, init?: RequestInit) => {
+      const sql = String(init?.body ?? "");
+      if (sql.startsWith("SELECT 'pipe'")) {
+        const idx = pipelineStarted++;
+        return blocked[idx]!.promise;
+      }
+      return new Response(JSON.stringify({ data: [{ ok: 1 }] }));
+    };
+    const lanes = clickhouseLanes("http://127.0.0.1:8123", fetchFn);
+    const pendingPipe = Array.from({ length: PIPELINE_CONCURRENCY }, () =>
+      lanes.pipeline("SELECT 'pipe'"),
+    );
+    const controlResult = await lanes.control("SELECT 1 AS ok");
+    expect(controlResult).toEqual([{ ok: 1 }]);
+    expect(pipelineStarted).toBe(PIPELINE_CONCURRENCY);
+    for (const gate of blocked) {
+      gate.resolve(new Response(JSON.stringify({ data: [{ done: 1 }] })));
+    }
+    const pipeResults = await Promise.all(pendingPipe);
+    expect(pipeResults).toHaveLength(PIPELINE_CONCURRENCY);
   });
 });

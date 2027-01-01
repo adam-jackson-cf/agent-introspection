@@ -132,33 +132,69 @@ export function renderRollupSelect(options: RenderRollupSelectOptions): string {
   });
 }
 
-export function rollupRefresherDdl(refresher: RollupRefresher): string {
-  const waits = refresher.depends_on
-    .map((dep) => `${DATABASE}.${dep}`)
-    .join(", ");
-  const select = renderRollupSelect({
-    sourceView: `${DATABASE}.task_diagnostics_snapshot`,
-    whereClause: refresher.where_clause,
-    rollupDateFilter: refresher.rollup_date_filter,
-  });
+export interface AppendRollupViewSpec {
+  readonly name: string;
+  readonly table: string;
+  readonly schedule: string;
+  readonly dependsOn: readonly string[];
+  readonly retrySettings: string;
+  readonly select: string;
+  readonly refreshSettings: string;
+}
+
+export function appendRollupViewDdl(
+  database: string,
+  view: AppendRollupViewSpec,
+): string {
+  const waits = view.dependsOn.map((dep) => `${database}.${dep}`).join(", ");
   return (
-    `CREATE MATERIALIZED VIEW ${DATABASE}.${refresher.name}\n` +
-    `REFRESH ${refresher.schedule} DEPENDS ON ${waits}\n` +
-    `SETTINGS ${refresher.retry_settings}\n` +
-    `APPEND TO ${DATABASE}.${ROLLUP_TABLE} EMPTY\n` +
-    `AS\n${select}\n` +
-    `SETTINGS ${REFRESH_SETTINGS}`
+    `CREATE MATERIALIZED VIEW ${database}.${view.name}\n` +
+    `REFRESH ${view.schedule} DEPENDS ON ${waits}\n` +
+    `SETTINGS ${view.retrySettings}\n` +
+    `APPEND TO ${database}.${view.table} EMPTY\n` +
+    `AS\n${view.select}\n` +
+    `SETTINGS ${view.refreshSettings}`
   );
 }
 
-export function rollupStatements(): string[] {
+export function appendRollupStatements(
+  database: string,
+  ddlSql: string,
+  views: readonly AppendRollupViewSpec[],
+): string[] {
   return [
-    ...ROLLUP_REFRESHERS.map(
-      (refresher) => `DROP VIEW IF EXISTS ${DATABASE}.${refresher.name}`,
-    ),
-    ...splitStatements(loadSqlAsset(ROLLUP_FILE)),
-    ...ROLLUP_REFRESHERS.map(rollupRefresherDdl),
+    ...views.map((view) => `DROP VIEW IF EXISTS ${database}.${view.name}`),
+    ...splitStatements(ddlSql),
+    ...views.map((view) => appendRollupViewDdl(database, view)),
   ];
+}
+
+function rollupRefresherSpec(refresher: RollupRefresher): AppendRollupViewSpec {
+  return {
+    name: refresher.name,
+    table: ROLLUP_TABLE,
+    schedule: refresher.schedule,
+    dependsOn: refresher.depends_on,
+    retrySettings: refresher.retry_settings,
+    select: renderRollupSelect({
+      sourceView: `${DATABASE}.task_diagnostics_snapshot`,
+      whereClause: refresher.where_clause,
+      rollupDateFilter: refresher.rollup_date_filter,
+    }),
+    refreshSettings: REFRESH_SETTINGS,
+  };
+}
+
+export function rollupRefresherDdl(refresher: RollupRefresher): string {
+  return appendRollupViewDdl(DATABASE, rollupRefresherSpec(refresher));
+}
+
+export function rollupStatements(): string[] {
+  return appendRollupStatements(
+    DATABASE,
+    loadSqlAsset(ROLLUP_FILE),
+    ROLLUP_REFRESHERS.map(rollupRefresherSpec),
+  );
 }
 
 export function rollupMigratedColumns(): Set<string> {

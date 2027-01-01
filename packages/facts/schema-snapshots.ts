@@ -1,7 +1,7 @@
 import { sqlString } from "../core/clickhouse";
 import { fill } from "../core/command-shape";
 import { EXPOSURE_FIXTURE_MARKER_PATTERN } from "../core/redact";
-import { sqlParts as projectBucketsSqlParts } from "./project-buckets-sql";
+import { sqlParts } from "./project-buckets-sql";
 import { canonicalServiceSql, registryHarnesses } from "./registry";
 import {
   BOUNDARY_DAYS,
@@ -45,6 +45,9 @@ function snapshotRefresherDdl(spec: SnapshotRefresherSpec): string {
   const waits = LOADERS.filter(
     (loader) => loader.schedule === MINUTE_SCHEDULE,
   ).map((loader) => `${DATABASE}.${loader.name}`);
+  for (const cacheDep of snapshot.cache_deps ?? []) {
+    waits.push(`${DATABASE}.${cacheDep}`);
+  }
   for (const upstreamView of upstreamViews(snapshot)) {
     const upstream = SNAPSHOTS.find((item) => item.view === upstreamView);
     if (upstream === undefined) {
@@ -107,7 +110,7 @@ export function renderViewSql(viewsFile: string): string {
   if (cached !== undefined) return cached;
   const services = registryHarnesses().map(sqlString).join(", ");
   const values: Record<string, string> = {
-    ...projectBucketsSqlParts(),
+    ...sqlParts(),
     canonical_prompt_harness: canonicalServiceSql("harness"),
     canonical_log_service: canonicalServiceSql(
       "resource.`service.name`::String",
