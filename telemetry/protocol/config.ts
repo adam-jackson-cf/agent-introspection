@@ -15,7 +15,7 @@ import { parseSimpleToml, type TomlDoc, type TomlSection } from "./toml-parse";
 export { parseSimpleToml, type TomlDoc } from "./toml-parse";
 export { redactCoreSecrets, redactHomePaths } from "./redact";
 
-export const TELEMETRY_VERSION = "0.1.0";
+export const TELEMETRY_VERSION = "0.2.0";
 export const DEFAULT_ENDPOINT = "http://127.0.0.1:4318";
 export const DEFAULT_PROXY_LISTEN = "127.0.0.1:4319";
 export const DEFAULT_SPOOL_MAX_BYTES = 50 * 1024 * 1024;
