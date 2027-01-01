@@ -6,7 +6,6 @@ import {
   fmtPct,
   fmtSeconds,
   fmtTokens,
-  maybe,
   num,
   plural,
   sentenceCase,
@@ -326,7 +325,7 @@ function compareModelUsage(
   if (key === "input") return mult * (a.input - b.input);
   if (key === "cached") return mult * (a.cached - b.cached);
   if (key === "output") return mult * (a.output - b.output);
-  return compareNumbersNullable(a.reasoning, b.reasoning, mult);
+  return compareNumbersNullable(a.reasoning || null, b.reasoning || null, mult);
 }
 
 function ModelUsageTable({
@@ -476,7 +475,7 @@ type ModelCallDatum = {
   p50: number | null;
 };
 
-function buildModelCallRows(modelCalls: Row[]): ModelCallDatum[] {
+export function buildModelCallRows(modelCalls: Row[]): ModelCallDatum[] {
   const total = modelCalls.reduce(
     (sum, r) => sum + Math.max(0, num(r["n"])),
     0,
@@ -492,13 +491,13 @@ function buildModelCallRows(modelCalls: Row[]): ModelCallDatum[] {
       errorClass: rawErr ? sentenceCase(rawErr) : "",
       n,
       sharePct: total > 0 ? (n / total) * 100 : 0,
-      ttftP50: maybe(row["ttft_p50"]),
-      p50: maybe(row["p50"]),
+      ttftP50: Math.max(0, num(row["ttft_p50"])) || null,
+      p50: Math.max(0, num(row["p50"])) || null,
     };
   });
 }
 
-function compareModelCalls(
+export function compareModelCalls(
   a: ModelCallDatum,
   b: ModelCallDatum,
   key: ModelCallSortKey,
@@ -621,12 +620,10 @@ function ModelCallsPanel({ modelCalls }: { modelCalls: Row[] }) {
                         </div>
                       </td>
                       <td className="num">
-                        {r.ttftP50 !== null && r.ttftP50 > 0
-                          ? fmtSeconds(r.ttftP50)
-                          : "—"}
+                        {r.ttftP50 !== null ? fmtSeconds(r.ttftP50) : "—"}
                       </td>
                       <td className="num">
-                        {r.p50 !== null && r.p50 > 0 ? fmtSeconds(r.p50) : "—"}
+                        {r.p50 !== null ? fmtSeconds(r.p50) : "—"}
                       </td>
                     </tr>
                   );
