@@ -6,18 +6,16 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px 10px;
-  margin: 0 0 18px;
+  margin: 0 0 20px;
+  border-bottom: 1px solid var(--color-rule);
 }
 
 .cost-toolbar .section-tabs {
-  margin: 0;
   height: 34px;
 }
 
 .cost-toolbar .section-tab {
   height: 28px;
-  padding: 0 10px;
-  font-size: var(--type-caption-size);
   line-height: 1;
   white-space: nowrap;
 }
@@ -134,9 +132,9 @@
   height: 32px;
   width: 240px;
   padding: 0 10px;
-  border: 1px solid var(--color-rule);
-  border-radius: var(--rounded-sm);
-  background: var(--color-paper);
+  border: 1px solid var(--color-control-rule);
+  border-radius: var(--rounded-md);
+  background: var(--color-surface);
   color: var(--color-text);
   font-family: var(--type-label-family);
   font-size: var(--type-caption-size);
@@ -144,7 +142,7 @@
 
 .cost-search-input:focus-visible {
   outline: 2px solid var(--color-primary);
-  outline-offset: 1px;
+  outline-offset: 2px;
   background: var(--color-surface);
 }
 
@@ -210,7 +208,7 @@
 }
 
 .cost-scope-count {
-  font-family: var(--type-mono-family);
+  font-family: var(--type-sans-family);
   font-size: var(--type-caption-size);
   font-variant-numeric: tabular-nums;
   color: var(--color-muted);
@@ -231,17 +229,13 @@
   font: inherit;
   white-space: nowrap;
   cursor: pointer;
+  font-size: var(--type-label-size);
 }
 
 .cost-sort-btn:hover,
 .cost-sort-btn:focus-visible {
   color: var(--color-text);
   background: var(--color-paper);
-}
-
-.cost-sort-btn:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 1px;
 }
 
 .cost-sort-btn.active {
@@ -265,7 +259,7 @@
 
 .cost-num {
   text-align: right;
-  font-family: var(--type-mono-family);
+  font-family: var(--type-sans-family);
   font-size: var(--type-caption-size);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -315,7 +309,7 @@
 
 .cost-donut-share {
   display: block;
-  font-family: var(--type-mono-family);
+  font-family: var(--type-sans-family);
   font-size: var(--type-caption-size);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -336,7 +330,7 @@
 .cost-tier-head {
   padding: 6px 10px 10px;
   border-bottom: 1px solid var(--color-rule);
-  font-family: var(--type-mono-family);
+  font-family: var(--type-sans-family);
   font-size: var(--type-caption-size);
   font-weight: 500;
   color: var(--color-muted);
@@ -387,7 +381,7 @@
 
 .cost-name-cell .view-link {
   margin: 0;
-  font-family: var(--type-mono-family);
+  font-family: var(--type-sans-family);
   font-size: var(--type-caption-size);
   font-weight: 500;
   overflow: hidden;
@@ -494,7 +488,7 @@
 
 .cost-drawer-item dd {
   margin: 0;
-  font-family: var(--type-mono-family);
+  font-family: var(--type-sans-family);
   font-size: var(--type-caption-size);
   font-variant-numeric: tabular-nums;
   color: var(--color-text);
@@ -515,7 +509,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px 14px;
-  font-family: var(--type-mono-family);
+  font-family: var(--type-sans-family);
   font-size: var(--type-caption-size);
   color: var(--color-muted);
 }
@@ -554,7 +548,7 @@
   margin-top: 8px;
   padding-top: 10px;
   border-top: 1px solid var(--color-rule);
-  font-family: var(--type-mono-family);
+  font-family: var(--type-sans-family);
   font-size: var(--type-caption-size);
   color: var(--color-muted);
 }
@@ -566,7 +560,7 @@
   border-radius: var(--rounded-sm);
   background: var(--color-surface);
   color: var(--color-text-2);
-  font-family: var(--type-mono-family);
+  font-family: var(--type-sans-family);
   font-size: var(--type-caption-size);
   cursor: pointer;
 }
@@ -606,7 +600,7 @@
 
 .cost-tail-submeta-item dd {
   margin: 0;
-  font-family: var(--type-mono-family);
+  font-family: var(--type-sans-family);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--color-text);
@@ -628,8 +622,8 @@
   padding: 6px 8px 10px;
   border-bottom: 1px solid var(--color-rule);
   text-align: left;
-  font-family: var(--type-mono-family);
-  font-size: var(--type-caption-size);
+  font-family: var(--type-sans-family);
+  font-size: var(--type-label-size);
   font-weight: 500;
   color: var(--color-muted);
   white-space: nowrap;
@@ -641,7 +635,7 @@
 
 .cost-tail-table td {
   padding: 8px 8px;
-  border-bottom: 1px solid var(--color-rule);
+  border-bottom: 1px solid var(--color-rule-subtle);
   color: var(--color-text-2);
   white-space: nowrap;
   vertical-align: middle;
@@ -653,10 +647,6 @@
 
 .cost-tail-table tbody tr:last-child td {
   border-bottom: 0;
-}
-
-.cost-tail-table tbody tr.cost-tail-row:hover td {
-  background: var(--color-paper);
 }
 
 .cost-tail-table tr.cost-tail-drawer-row td {
@@ -677,7 +667,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-family: var(--type-mono-family);
+  font-family: var(--type-sans-family);
   font-size: var(--type-caption-size);
   color: var(--color-text-2);
 }

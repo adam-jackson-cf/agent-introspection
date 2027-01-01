@@ -1,44 +1,43 @@
 :root {
-  --color-primary: #16795f;
-  --color-ink: #f6f8f7;
-  --color-ink-wash: #edf3ef;
-  --color-chrome: #eff3f0;
-  --color-surface: #fcfdfc;
-  --color-paper: #f4f7f5;
-  --color-raised: #e8efe9;
-  --color-rule: #d4dfd9;
-  --color-rule-strong: #6c827b;
-  --color-text: #172623;
-  --color-text-2: #2d423c;
-  --color-muted: #516660;
-  --color-axis: #9eb0a8;
-  --color-selection: #e6f2ec;
-  --color-primary-soft: #126650;
-  --color-status-healthy: #15803d;
+  --color-primary: #0f6e55;
+  --color-ink: #f3f6f4;
+  --color-chrome: #ffffff;
+  --color-surface: #ffffff;
+  --color-paper: #f5f8f6;
+  --color-raised: #e9efeb;
+  --color-rule: #e0e7e3;
+  --color-rule-strong: #7d908a;
+  --color-text: #10201c;
+  --color-text-2: #2f433d;
+  --color-muted: #566a64;
+  --color-axis: #b7c4be;
+  --color-selection: #e2f1ea;
+  --color-primary-soft: #0c6049;
+  --color-status-healthy: #12784a;
   --color-status-no-events: #516660;
   --color-status-idle: #516660;
   --color-status-not-emitted: #516660;
-  --color-status-stray-explained: #b45309;
-  --color-status-possible-break: #c2410c;
-  --color-status-stray-unexplained: #b91c1c;
+  --color-status-stray-explained: #a86400;
+  --color-status-possible-break: #c43a1f;
+  --color-status-stray-unexplained: #a82a17;
   --color-status-alignment-aligned: #2d423c;
   --color-status-alignment-differs: #b45309;
   --color-status-alignment-not-emitted: #516660;
-  --color-trend-improving-resolved: #15803d;
-  --color-trend-improving-partial: #15803d;
+  --color-trend-improving-resolved: #12784a;
+  --color-trend-improving-partial: #12784a;
   --color-trend-persistent-flat: #516660;
-  --color-trend-worsening-emerging: #dc2626;
-  --color-trend-episodic-spike: #b45309;
+  --color-trend-worsening-emerging: #c43a1f;
+  --color-trend-episodic-spike: #a86400;
   --color-trend-insufficient-history: #516660;
   --color-chart-idle-bridge: #516660;
-  --color-cat-1: #16795f;
-  --color-cat-2: #2563eb;
-  --color-cat-3: #7c3aed;
-  --color-cat-4: #d97706;
-  --color-cat-5: #0284c7;
-  --color-cat-6: #e11d48;
-  --color-cat-7: #0d9488;
-  --color-cat-8: #4f46e5;
+  --color-cat-1: #0c8661;
+  --color-cat-2: #7d5bd0;
+  --color-cat-3: #d98a1f;
+  --color-cat-4: #2b7fd1;
+  --color-cat-5: #d0588f;
+  --color-cat-6: #7a9a1e;
+  --color-cat-7: #2aa6b8;
+  --color-cat-8: #5a4fb0;
   --color-cat-9: #516660;
   --color-cat-10: #475569;
   --color-cat-11: #9333ea;
@@ -49,18 +48,25 @@
   --color-effort-mixed: #b45309;
   --color-other: #6c827b;
   --color-shadow: #1726231a;
-  --color-theme-verification: #2563eb;
-  --color-theme-instruction: #7c3aed;
-  --color-theme-tools: #0d9488;
-  --color-theme-models: #4f46e5;
-  --color-theme-context: #0284c7;
-  --color-theme-friction: #e11d48;
-  --color-theme-cost: #d97706;
-  --color-theme-safety: #b91c1c;
+  --color-theme-verification: #2b7fd1;
+  --color-theme-instruction: #7d5bd0;
+  --color-theme-tools: #128f95;
+  --color-theme-models: #5a4fb0;
+  --color-theme-context: #3a9fc4;
+  --color-theme-friction: #d0588f;
+  --color-theme-cost: #d98a1f;
+  --color-theme-safety: #8a5a3c;
   --color-theme-pipeline: #516660;
-  --rounded-sm: 2px;
-  --rounded-md: 3px;
-  --rounded-lg: 4px;
+  --color-rule-subtle: #ebf0ed;
+  --color-control-rule: #c9d5cf;
+  --color-link-underline: #0c604959;
+  --color-tint-worsening: #fdf1ed;
+  --color-tint-spike: #fdf6e9;
+  --shadow-raised: 0 1px 2px #10201c1f;
+  --shadow-popover: 0 2px 6px #10201c14, 0 14px 40px #10201c24;
+  --rounded-sm: 5px;
+  --rounded-md: 7px;
+  --rounded-lg: 10px;
   --rounded-pill: 999px;
   --spacing-unit: 4px;
   --spacing-xs: 4px;
@@ -68,20 +74,23 @@
   --spacing-md: 16px;
   --spacing-lg: 24px;
   --spacing-xl: 32px;
-  --spacing-gutter: 16px;
+  --spacing-gutter: 20px;
   --spacing-page-x: 24px;
   --spacing-band-gap: 24px;
   --spacing-top-nav-max: 64px;
   --spacing-measure: 80ch;
   --spacing-content-max: 1380px;
+  --type-sans-family:
+    "Geist", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica,
+    sans-serif;
   --type-display-family:
     "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
   --type-page-title-family:
     "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
-  --type-page-title-size: 1.625rem;
+  --type-page-title-size: 2rem;
   --type-page-title-weight: 500;
-  --type-page-title-line-height: 1.15;
-  --type-page-title-letter-spacing: -0.02em;
+  --type-page-title-line-height: 1.1;
+  --type-page-title-letter-spacing: -0.022em;
   --type-band-title-family:
     "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
   --type-band-title-size: 1.125rem;
@@ -89,13 +98,13 @@
   --type-band-title-line-height: 1.25;
   --type-panel-title-family:
     "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
-  --type-panel-title-size: 1.0625rem;
+  --type-panel-title-size: 1.25rem;
   --type-panel-title-weight: 500;
   --type-panel-title-line-height: 1.3;
   --type-figure-lg-family:
     "Geist", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica,
     sans-serif;
-  --type-figure-lg-size: 1.25rem;
+  --type-figure-lg-size: 1.75rem;
   --type-figure-lg-weight: 600;
   --type-figure-lg-line-height: 1.15;
   --type-figure-lg-letter-spacing: -0.02em;
@@ -105,7 +114,7 @@
   --type-body-md-family:
     "Geist", -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica,
     sans-serif;
-  --type-body-md-size: 0.875rem;
+  --type-body-md-size: 0.90625rem;
   --type-body-md-weight: 400;
   --type-body-md-line-height: 1.5;
   --type-label-family:
@@ -124,7 +133,7 @@
   --type-caption-feature: "tnum" 1, "lnum" 1;
   --type-mono-family:
     "Geist Mono", "SFMono-Regular", ui-monospace, Menlo, monospace;
-  --type-mono-size: 0.75rem;
+  --type-mono-size: 0.78125rem;
   --type-mono-weight: 400;
   --type-mono-line-height: 1.45;
 }
